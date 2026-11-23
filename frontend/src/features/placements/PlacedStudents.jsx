@@ -18,6 +18,13 @@ import { normalizePlacementText } from '../../utils/placementRecords';
 import StudentLookupStatus, { useStudentLookup } from './StudentLookup';
 
 const TILE_COLORS = ['#3b82f6', 'var(--accent-primary)', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#0ea5e9', '#f43f5e'];
+const MAIN_PLACEMENT_COURSES = [
+  'Industrial Automation',
+  'BMS AND CCTV',
+  'Embedded and IoT',
+  'Digital Marketing',
+  'Information technology (IT)'
+];
 const MANUAL_PLACEMENT_STUDENT_FIELDS = {
   name: 'name', roll: 'roll', email: 'email', phone: 'phone', course: 'course', branch: 'branch'
 };
@@ -36,6 +43,20 @@ const getStandardCourse = (c) => {
   if (lower.includes('digital') || lower.includes('dm') || lower.includes('marketing')) return 'Digital Marketing';
   if (lower.includes('information technology') || /(^|[^a-z])it([^a-z]|$)/.test(lower) || lower.includes('python') || lower.includes('software') || lower.includes('data science') || lower.includes('data analytics') || lower.includes('artificial intelligence') || lower.includes('cyber security') || lower.includes('web development') || lower.includes('java') || lower.includes('php')) return 'Information technology (IT)';
   return 'Others';
+};
+const getPlacementMainCourse = value => {
+  const course = String(value || '').trim().toLowerCase().replace(/[_&/+\-]+/g, ' ').replace(/\s+/g, ' ');
+  if (course.includes('bms') || course.includes('cctv') || course.includes('building management')) return 'BMS AND CCTV';
+  if (course.includes('embedded') || course.includes('iot') || course.includes('internet of things') || course.includes('microcontroller') || course.includes('vlsi')) return 'Embedded and IoT';
+  if (course.includes('automation') || course.includes('industrial') || course.includes('plc') || course.includes('scada') || course.includes('robotics') || course.includes('mechatronics')) return 'Industrial Automation';
+  if (course.includes('digital') || course.includes('marketing') || /(^|[^a-z])dm([^a-z]|$)/.test(course) || ['seo', 'social media marketing', 'content marketing'].some(token => course.includes(token))) return 'Digital Marketing';
+  if (course.includes('information technology') || /(^|[^a-z])it([^a-z]|$)/.test(course)
+    || ['python', 'software', 'data science', 'data analytics', 'artificial intelligence', 'machine learning', 'cyber security', 'web development', 'java', 'php', 'full stack', 'mern', 'mean stack', 'cloud computing', 'networking', 'programming', 'dotnet', '.net'].some(token => course.includes(token))) {
+    return 'Information technology (IT)';
+  }
+  // Match the placement report's legacy fallback so the five main-course
+  // tiles account for all placement rows, including old blank/unknown labels.
+  return 'Information technology (IT)';
 };
 const normalizePlacementLookupStudent = student => ({
   ...student,
@@ -396,9 +417,10 @@ export default function PlacedStudents() {
       : allCoursesInBranch;
   const courseSummaryMatchesSearch = app => !searchQuery ||
     [app.name, app.company, app.roll, app.placementLocation].some(value => String(value || '').toLowerCase().includes(searchQuery.toLowerCase()));
-  const courseSummaryCounts = new Map();
+  const courseSummaryCounts = new Map(MAIN_PLACEMENT_COURSES.map(course => [course, 0]));
   allCoursePeriodApps.filter(courseSummaryMatchesSearch).forEach(app => {
-    const course = String(app.course || 'Unknown course').trim() || 'Unknown course';
+    const course = getPlacementMainCourse(app.course);
+    if (!courseSummaryCounts.has(course)) return;
     courseSummaryCounts.set(course, (courseSummaryCounts.get(course) || 0) + 1);
   });
   const filteredApps = activeMonthApps.filter(a => {
@@ -666,8 +688,9 @@ export default function PlacedStudents() {
                 <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.72rem', fontWeight: 700, textTransform: 'uppercase' }}>All courses</span>
                 <strong style={{ display: 'block', fontSize: '1.55rem', marginTop: 4 }}>{allCoursePeriodApps.filter(courseSummaryMatchesSearch).length}</strong>
               </button>
-              {[...courseSummaryCounts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([course, count], index) => {
-                const active = getStandardCourse(courseFilter) === getStandardCourse(course);
+              {MAIN_PLACEMENT_COURSES.map((course, index) => {
+                const count = courseSummaryCounts.get(course) || 0;
+                const active = courseFilter !== 'All' && getStandardCourse(courseFilter) === course;
                 const color = TILE_COLORS[index % TILE_COLORS.length];
                 return <button key={course} type="button" aria-pressed={active} onClick={() => setCourseFilter(active ? 'All' : course)} style={{ minWidth: 0, textAlign: 'left', cursor: 'pointer', color: 'var(--text-main)', background: active ? `linear-gradient(135deg, color-mix(in srgb, ${color} 22%, var(--card-bg)), var(--card-bg))` : 'var(--card-bg)', border: `1px solid ${active ? color : 'var(--card-border)'}`, borderLeft: `3px solid ${color}`, borderRadius: 12, padding: '13px 15px' }}>
                   <span style={{ display: 'block', overflow: 'hidden', color: 'var(--text-muted)', fontSize: '.72rem', fontWeight: 700, textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={course}>{course}</span>

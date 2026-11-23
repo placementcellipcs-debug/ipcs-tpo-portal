@@ -482,8 +482,10 @@ const getInterviewCcOptionsForBranch = branch => {
     if (wantedBranch && !rowBranches.includes('all') && !rowBranches.includes('allbranches') && !rowBranches.includes(wantedBranch)) return;
     add(getValByHeader(row, ['email', 'mailid']), getValByHeader(row, ['fullname', 'username', 'name']), role);
   });
-  add(getUserEmailById('U003') || 'gifty@ipcsglobal.com', 'Gifty', 'Administration');
-  add(getUserEmailById('U002') || 'rakesh@ipcsglobal.com', 'Rakesh', 'Administration');
+  // Keep the two requested administrators selectable even when legacy User
+  // rows contain a display label or another non-email value in the email cell.
+  add('gifty@ipcsglobal.com', 'Gifty', 'Administration');
+  add('rakesh@ipcsglobal.com', 'Rakesh', 'Administration');
   return [...recipients.values()].sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
 };
 
