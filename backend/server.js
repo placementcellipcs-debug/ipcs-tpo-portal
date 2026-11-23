@@ -143,7 +143,7 @@ app.use(cors({
       .split(',')
       .map(value => value.trim())
       .filter(Boolean);
-    const isTrustedPortalPreview = /^https:\/\/ipcs-tpo-portal-[a-z0-9-]+-placement5\.vercel\.app$/i.test(origin);
+    const isTrustedPortalPreview = /^https:\/\/ipcs-tpo-portal-[a-z0-9-]+\.vercel\.app$/i.test(origin);
     if ([...allowedOrigins, ...configuredOrigins].includes(origin) || isTrustedPortalPreview) {
       return callback(null, true);
     } else {
@@ -293,7 +293,13 @@ const publicInquiryRateLimit = createIpRateLimiter({ windowMs: 15 * 60 * 1000, m
 const mouSubmitRateLimit = createIpRateLimiter({ windowMs: 60 * 60 * 1000, max: 10, message: 'Too many signing attempts. Please wait and try again.' });
 // Many staff share the same office public IP. Keep brute-force protection per
 // login ID below, and set a higher aggregate ceiling for the whole network.
-const loginAddressRateLimit = createIpRateLimiter({ windowMs: LOGIN_WINDOW_MS, max: 300, message: 'Too many sign-in attempts from this network. Wait and try again.' });
+// A branch may put hundreds of staff behind one office IP. Keep an IP-wide
+// ceiling for abuse, but leave the tighter 10-attempt limit on each login ID.
+const loginAddressRateLimit = createIpRateLimiter({
+  windowMs: LOGIN_WINDOW_MS,
+  max: Math.max(300, Number(process.env.LOGIN_NETWORK_MAX_ATTEMPTS) || 1500),
+  message: 'Too many sign-in attempts from this network. Wait and try again.'
+});
 const interactionRateLimit = createIpRateLimiter({ windowMs: 60 * 1000, max: 120, message: 'Too many activity log batches. Please wait a moment.' });
 const publicInteractionRateLimit = createIpRateLimiter({ windowMs: 60 * 1000, max: 30, message: 'Too many activity log batches. Please wait a moment.' });
 const automationAuditRateLimit = createIpRateLimiter({ windowMs: 60 * 1000, max: 120, message: 'Too many automation audit batches. Please wait a moment.' });
@@ -323,6 +329,16 @@ app.use('/api', async (req, res, next) => {
     || requestPath === '/api/tpo/placed-students/delete';
   if (mysqlTrackerPath
     && String(process.env.MYSQL_PLACEMENT_TRACKER_ENABLED || '').trim().toLowerCase() === 'true') return next();
+
+  const mysqlStudentDirectoryPath = /^\/api\/(?:tpo\/students(?:\/|$)|admin\/student-edit-requests(?:\/|$))/.test(requestPath);
+  if (mysqlStudentDirectoryPath
+    && String(process.env.MYSQL_STUDENT_DIRECTORY_ENABLED || '').trim().toLowerCase() === 'true') return next();
+
+  if (requestPath.startsWith('/api/tpo/events')
+    && String(process.env.MYSQL_TPO_EVENTS_ENABLED || '').trim().toLowerCase() === 'true') return next();
+
+  if (requestPath.startsWith('/api/auth/')
+    && (useMysqlTpoAuth() || useMysqlTpoUserManagement())) return next();
 
   const mysqlDeleteApprovalPath = requestPath === '/api/tpo/delete-requests'
     || /^\/api\/tpo\/delete-requests\/[^/]+\/review$/.test(requestPath);
@@ -579,6 +595,7 @@ app.post('/api/tpo/applications/update-log', upload.single('offerLetterFile'), c
 app.post('/api/tpo/applications/update-placed', upload.single('offerLetterFile'), controllers.updatePlacedStudent);
 app.post('/api/tpo/applications/add', upload.single('offerLetterFile'), controllers.addApplication);
 app.post('/api/tpo/applications/direct-interview', controllers.addDirectInterview);
+app.get('/api/tpo/interview-recipients', requireSession('portal'), controllers.getInterviewCcOptions);
 app.post('/api/tpo/applications/email-student', controllers.emailStudent);
 app.get('/api/tpo/vacancies', controllers.getVacancies);
 app.get('/api/tpo/vacancies/form-options', requireSession('vacancies-write'), controllers.getVacancyFormOptions);
@@ -604,6 +621,7 @@ app.post('/api/tpo/delete-requests/:requestId/review', requireSession('portal'),
 app.get('/api/admin/student-edit-requests', requireSession('portal'), controllers.getStudentEditRequests);
 app.post('/api/admin/student-edit-requests/:requestId/review', requireSession('portal'), controllers.reviewStudentEditRequest);
 app.post('/api/tpo/talentino', controllers.getTalentino);
+app.post('/api/tpo/talentino/online-attendance/:requestId/review', requireSession('portal'), controllers.reviewOnlineTalentinoAttendance);
 app.post('/api/tpo/clients', controllers.getClients);
 app.get('/api/public/partners', controllers.getPublicPartners);
 app.get('/api/public/placement-team', controllers.getPublicPlacementTeam);
@@ -636,6 +654,8 @@ app.get('/api/tpo/test-daily-mail', requireSession('portal-admin'), controllers.
 // ADMIN ROUTES
 // ---------------------------------------------------------
 app.use('/api/admin', requireSession('portal-admin'));
+app.get('/api/admin/referral-mail/preview', controllers.getMonthlyReferralPreview);
+app.post('/api/admin/referral-mail/send', controllers.sendMonthlyReferralPreviewedBranch);
 app.get('/api/admin/users', controllers.getAdminUsers);
 app.post('/api/admin/users/add', controllers.addAdminUser);
 app.post('/api/admin/users/update', controllers.updateAdminUser);
@@ -815,6 +835,25 @@ if (runsBackgroundJobs) {
       logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Talentino branch report failed', resource: 'Talentino daily report', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
     }
   }, { scheduled: true, timezone: 'Asia/Kolkata' });
+
+  // Keep automatic referral sending off until an administrator has reviewed
+  // the live preview and enabled it explicitly in the deployment environment.
+  if (String(process.env.REFERRAL_MONTHLY_EMAIL_ENABLED || '').trim().toLowerCase() === 'true') {
+    cron.schedule('0 9 1 * *', async () => {
+      const requestId = randomUUID();
+      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report started', resource: 'Referral mail', result: 'Started', details: { schedule: '09:00 Asia/Kolkata' } });
+      try {
+        const result = await controllers.sendMonthlyReferralEmails();
+        logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report completed', resource: 'Referral mail', result: 'Success', details: result || {} });
+        console.log(`[REFERRAL MAIL] ${result?.period || 'previous month'} report run completed: ${result?.sent || 0} sent, ${result?.queued || 0} queued.`);
+      } catch (error) {
+        console.error('[REFERRAL MAIL] Monthly report run failed:', error.message);
+        logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report failed', resource: 'Referral mail', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
+      }
+    }, { scheduled: true, timezone: 'Asia/Kolkata' });
+  } else {
+    console.log('[REFERRAL MAIL] Automatic monthly sending is disabled; administrators can preview and manually send reviewed branches.');
+  }
 
   // Mail dashboards refresh independently of outgoing mail.
   startMailDashboardRefresh();

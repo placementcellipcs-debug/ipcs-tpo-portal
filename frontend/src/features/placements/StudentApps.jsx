@@ -21,6 +21,7 @@ const SOURCE_FILTERS = [
   { id: 'manual', label: 'Manual additions' }
 ];
 const normalizeText = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const normalizeBranch = value => normalizeText(value).replace(/branches?/g, '');
 const normalizeStatus = value => String(value || 'Applied').trim() || 'Applied';
 const getInitials = value => String(value || 'Student').trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toUpperCase();
 const getStandardCourse = value => {
@@ -68,8 +69,8 @@ export default function StudentApps() {
   const allowedBranches = useMemo(() => {
     const values = Array.isArray(tpoData?.assignedBranchesArray) && tpoData.assignedBranchesArray.length
       ? tpoData.assignedBranchesArray
-      : String(tpoData?.assignedBranchesArray || tpoData?.assignedBranches || '').split(/[\n,;]+/);
-    return values.map(normalizeText).filter(Boolean);
+      : [tpoData?.assignedBranchesArray || tpoData?.assignedBranches || tpoData?.sittingBranch || ''];
+    return [...new Set(values.flatMap(value => String(value || '').split(/[\n,;|]+/)).map(normalizeBranch).filter(Boolean))];
   }, [tpoData]);
 
   const loadRecords = useCallback(async (quiet = false) => {
@@ -151,8 +152,8 @@ export default function StudentApps() {
   }, [applications, driveRegistrations]);
 
   const scopedRecords = useMemo(() => allRecords.filter(record => {
-    const branch = normalizeText(record.branch);
-    if (!isSuperAdmin && (!branch || !allowedBranches.some(assigned => assigned === 'all' || assigned === 'allbranches' || branch.includes(assigned) || assigned.includes(branch)))) return false;
+    const branch = normalizeBranch(record.branch);
+    if (!isSuperAdmin && (!branch || !(allowedBranches.some(assigned => ['all', 'global', 'globalscope'].includes(assigned)) || allowedBranches.includes(branch)))) return false;
     if (isCourseSpecific && getStandardCourse(record.course) !== getStandardCourse(displayCourse)) return false;
     return true;
   }), [allRecords, isSuperAdmin, allowedBranches, isCourseSpecific, displayCourse]);
@@ -163,7 +164,7 @@ export default function StudentApps() {
     if (sourceFilter === 'application' && (record.sourceType !== 'application' || isManual(record))) return false;
     if (sourceFilter === 'manual' && !isManual(record)) return false;
     if (sourceFilter === 'drive' && record.sourceType !== 'drive') return false;
-    if (branchFilter !== 'all' && record.branch !== branchFilter) return false;
+    if (branchFilter !== 'all' && normalizeBranch(record.branch) !== normalizeBranch(branchFilter)) return false;
     if (courseFilter !== 'all' && getStandardCourse(record.course) !== courseFilter) return false;
     if (statusFilter !== 'all' && (record.isEmptyDrive || record.status !== statusFilter)) return false;
     const date = parseDate(recordDate(record));

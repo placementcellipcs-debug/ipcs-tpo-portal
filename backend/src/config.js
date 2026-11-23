@@ -1120,17 +1120,20 @@ const getStandardCourse = (c) => {
 };
 
 const normalizeAssignmentList = value => {
-  const values = Array.isArray(value) ? value : String(value || '').split(/[\n,;]+/);
-  return values.map(item => String(item || '').trim().replace(/^\d+\.\s*/, '').toLowerCase()).filter(item => item && !/^(?:[-–—]|n\/a|none)$/i.test(item));
+  const values = Array.isArray(value) ? value : [value];
+  return values.flatMap(item => String(item || '').split(/[\n,;|]+/))
+    .map(item => String(item || '').trim().replace(/^\d+\.\s*/, '').toLowerCase())
+    .filter(item => item && !/^(?:[-–—]|n\/a|none)$/i.test(item));
 };
 
 function checkBranchMatch(branch, tpoBranchesArray) {
   const branches = normalizeAssignmentList(tpoBranchesArray);
   if (!branch || !branches.length) return false;
-  let cleanSB = branch.toString().toLowerCase().trim();
-  const isAllBranches = value => ['all', 'allbranch', 'allbranches', 'global', 'globalscope'].includes(String(value || '').toLowerCase().replace(/\s+/g, ''));
-  if (branches.some(isAllBranches) || isAllBranches(cleanSB)) return true;
-  return branches.some(b => cleanSB === b || cleanSB.includes(b) || b.includes(cleanSB));
+  const branchKey = value => String(value || '').toLowerCase().trim().replace(/\bbranches?\b/g, '').replace(/[^a-z0-9]/g, '');
+  const isAllBranches = value => ['all', 'global', 'globalscope'].includes(branchKey(value));
+  if (branches.some(isAllBranches) || isAllBranches(branch)) return true;
+  const requestedBranch = branchKey(branch);
+  return Boolean(requestedBranch && branches.some(value => branchKey(value) === requestedBranch));
 }
 
 function hasAccess(rowBranch, rowCourse, role, assignedBranchesArray, assignedCourse, department = '') {

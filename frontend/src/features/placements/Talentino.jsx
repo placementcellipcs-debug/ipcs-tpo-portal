@@ -10,7 +10,7 @@ import { formatPortalDate } from '../../utils/dateFormat';
 const TILE_COLORS = ['var(--accent-primary)', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#0ea5e9', '#f43f5e'];
 
 export default function Talentino() {
-  const [data, setData] = useState({ dates: [], records: [], sessions: [] });
+  const [data, setData] = useState({ dates: [], records: [], sessions: [], onlineAttendanceRequests: [] });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -21,6 +21,8 @@ export default function Talentino() {
   const [dateFilter, setDateFilter] = useState('All Dates');
   const [monthFilter, setMonthFilter] = useState('All Months');
   const [searchQuery, setSearchQuery] = useState('');
+  const [reviewingRequestId, setReviewingRequestId] = useState('');
+  const [reviewError, setReviewError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -45,7 +47,7 @@ export default function Talentino() {
         }, { timeout: 30000 });
         if (!response.data?.success) throw new Error(response.data?.message || 'Talentino data could not be loaded.');
         if (!cancelled) setDataMeta(response.data.dataMeta || null);
-        if (!cancelled) setData({ dates: response.data.dates || [], records: response.data.records || [], sessions: response.data.sessions || [] });
+        if (!cancelled) setData({ dates: response.data.dates || [], records: response.data.records || [], sessions: response.data.sessions || [], onlineAttendanceRequests: response.data.onlineAttendanceRequests || [] });
       } catch (error) { 
         console.error("Failed to fetch talentino records", error); 
         if (!cancelled) setLoadError(error.response?.data?.message || error.message || 'Could not load Talentino records. Please try again.');
@@ -143,6 +145,40 @@ export default function Talentino() {
     const haystack = [session.tpo, session.branch, session.date].join(' ').toLowerCase();
     return matchDate && haystack.includes(searchQuery.trim().toLowerCase());
   });
+  const visibleOnlineRequests = (data.onlineAttendanceRequests || []).filter(request => !selectedBranch || branchMatches(request.branch));
+  const reviewOnlineAttendance = async (requestId, status) => {
+    setReviewError('');
+    setReviewingRequestId(requestId);
+    try {
+      const response = await axios.post(`${API_BASE}/api/tpo/talentino/online-attendance/${encodeURIComponent(requestId)}/review`, { status });
+      if (!response.data?.success) throw new Error(response.data?.message || 'Attendance review could not be saved.');
+      setReloadKey(value => value + 1);
+    } catch (error) {
+      setReviewError(error.response?.data?.message || error.message || 'Attendance review could not be saved.');
+    } finally {
+      setReviewingRequestId('');
+    }
+  };
+  const renderOnlineAttendanceQueue = () => visibleOnlineRequests.length > 0 && (
+    <section aria-label="Online Talentino attendance review" style={{ margin: '18px 0 24px', padding: '18px', border: '1px solid rgba(45,212,191,.3)', borderRadius: '16px', background: 'var(--card-bg)' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '12px', marginBottom: '14px', flexWrap: 'wrap' }}>
+        <div><h2 style={{ margin: 0, color: 'var(--text-main)', fontSize: '1.05rem' }}>Online attendance awaiting review</h2><p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '.82rem' }}>Confirm each student as Present or Absent before it becomes an attendance record.</p></div>
+        <strong style={{ color: 'var(--accent-primary)', fontSize: '.85rem' }}>{visibleOnlineRequests.length} pending</strong>
+      </div>
+      {reviewError && <div role="alert" style={{ marginBottom: '12px', color: '#fecaca', background: 'rgba(127,29,29,.22)', border: '1px solid rgba(248,113,113,.35)', borderRadius: '9px', padding: '10px 12px' }}>{reviewError}</div>}
+      <div style={{ display: 'grid', gap: '10px' }}>
+        {visibleOnlineRequests.map(request => <article key={request.requestId} style={{ display: 'grid', gridTemplateColumns: 'minmax(190px,1.3fr) minmax(150px,1fr) minmax(130px,.8fr) auto', alignItems: 'center', gap: '12px', padding: '13px', border: '1px solid var(--card-border)', borderRadius: '12px', background: 'color-mix(in srgb, var(--bg-dark) 60%, transparent)' }}>
+          <div><strong style={{ display: 'block', color: 'var(--text-main)' }}>{request.name || 'Student'}</strong><span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.78rem', marginTop: '3px' }}>{request.email || request.roll || 'Student account'}</span></div>
+          <div style={{ color: 'var(--text-muted)', fontSize: '.82rem' }}><strong style={{ color: 'var(--text-main)' }}>{request.branch}</strong><br />{request.course || 'Course not recorded'}</div>
+          <div style={{ color: 'var(--text-muted)', fontSize: '.8rem' }}>{request.sessionTitle || 'Talentino Online'}<br />{request.sessionDate || 'Date not recorded'}</div>
+          <div style={{ display: 'flex', gap: '7px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button type="button" disabled={Boolean(reviewingRequestId)} onClick={() => reviewOnlineAttendance(request.requestId, 'Present')} style={{ padding: '8px 11px', border: 0, borderRadius: '8px', background: '#0c957c', color: '#fff', fontWeight: 800, cursor: 'pointer', opacity: reviewingRequestId ? .65 : 1 }}>{reviewingRequestId === request.requestId ? 'Saving…' : 'Present'}</button>
+            <button type="button" disabled={Boolean(reviewingRequestId)} onClick={() => reviewOnlineAttendance(request.requestId, 'Absent')} style={{ padding: '8px 11px', border: '1px solid rgba(248,113,113,.4)', borderRadius: '8px', background: 'rgba(127,29,29,.25)', color: '#fecaca', fontWeight: 800, cursor: 'pointer', opacity: reviewingRequestId ? .65 : 1 }}>Absent</button>
+          </div>
+        </article>)}
+      </div>
+    </section>
+  );
 
   if (!selectedBranch) {
     return (
@@ -151,7 +187,7 @@ export default function Talentino() {
           <h1 style={{ fontSize: '2.2rem', marginBottom: '5px', textAlign: 'center', marginTop: '20px' }}>Talentino Tracker</h1>
           <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem', textAlign: 'center' }}>Review sessions, participation, and ratings across your assigned branches.</p>
           {dataMeta && <DataSourceStatus
-            source="Talentino_Attendance and Talentino_Schedule"
+            source="Talentino_Attendance, Talentino_Schedule, and Online Attendance"
             detail={`${dataMeta.visibleAttendanceRows} attendance record(s) and ${dataMeta.visibleScheduledSessions} session(s) match your access. Attendance sync: ${dataMeta.attendanceHealthy ? 'healthy' : 'not confirmed'}; schedule sync: ${dataMeta.scheduleHealthy ? 'healthy' : 'not confirmed'}.${dataMeta.scheduleBackfillAdded ? ` Imported ${dataMeta.scheduleBackfillAdded} older Talentino event(s) into the schedule.` : ''}${dataMeta.scheduleSyncError ? ` Sync warning: ${dataMeta.scheduleSyncError}` : ''}`}
             health={dataMeta.attendanceHealthy && dataMeta.scheduleHealthy}
             lastSyncedAt={{ Attendance: dataMeta.attendanceLastSuccessfulSyncAt, Schedule: dataMeta.scheduleLastSuccessfulSyncAt }}
@@ -159,6 +195,7 @@ export default function Talentino() {
             onRefresh={() => setReloadKey(value => value + 1)}
             refreshing={loading}
           />}
+          {renderOnlineAttendanceQueue()}
           
           {loading ? (
             <div style={{ textAlign: 'center', marginTop: '4rem', color: 'var(--accent-primary)' }}><CircleNotch size={50} className="ph-spin" /></div>
@@ -222,7 +259,7 @@ export default function Talentino() {
           Viewing student performance records for {selectedBranch}.
         </p>
         {dataMeta && <DataSourceStatus
-          source="Talentino_Attendance and Talentino_Schedule"
+          source="Talentino_Attendance, Talentino_Schedule, and Online Attendance"
           detail={`${dataMeta.visibleAttendanceRows} attendance record(s) and ${dataMeta.visibleScheduledSessions} session(s) match your access. Attendance sync: ${dataMeta.attendanceHealthy ? 'healthy' : 'not confirmed'}; schedule sync: ${dataMeta.scheduleHealthy ? 'healthy' : 'not confirmed'}.${dataMeta.scheduleBackfillAdded ? ` Imported ${dataMeta.scheduleBackfillAdded} older Talentino event(s) into the schedule.` : ''}${dataMeta.scheduleSyncError ? ` Sync warning: ${dataMeta.scheduleSyncError}` : ''}`}
           health={dataMeta.attendanceHealthy && dataMeta.scheduleHealthy}
           lastSyncedAt={{ Attendance: dataMeta.attendanceLastSuccessfulSyncAt, Schedule: dataMeta.scheduleLastSuccessfulSyncAt }}
@@ -230,6 +267,7 @@ export default function Talentino() {
           onRefresh={() => setReloadKey(value => value + 1)}
           refreshing={loading}
         />}
+        {renderOnlineAttendanceQueue()}
 
         <div style={{ display: 'flex', gap: '15px', marginBottom: '20px', flexWrap: 'wrap', alignItems: 'center' }}>
           <select className="sleek-input" style={{ width: '200px', background: 'var(--card-bg)', border: '1px solid var(--card-border)' }} value={dateFilter} onChange={(e) => setDateFilter(e.target.value)}>
@@ -257,6 +295,7 @@ export default function Talentino() {
               <div style={{ display: 'grid', gap: '7px', marginTop: '11px', color: 'var(--text-muted)', fontSize: '.8rem' }}>
                 <span><b>Conducted by:</b> {session.tpo || 'Not recorded'}</span>
                 <span><b>Conducted in:</b> {session.branch || 'Not recorded'}</span>
+                <span><b>Mode:</b> {session.attendanceMode || 'Offline'}</span>
               </div>
             </article>)}
           </div> : <p style={{ margin: 0, padding: '12px 4px', color: 'var(--text-muted)', textAlign: 'center', fontSize: '.86rem' }}>No scheduled Talentino sessions match this branch, month, and search.</p>}
@@ -264,11 +303,12 @@ export default function Talentino() {
 
         <div style={{ width: '100%', overflowX: 'auto' }}>
           
-          <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr 1fr 2fr', padding: '10px 20px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.4fr .8fr .9fr .65fr .7fr 1.6fr', padding: '10px 20px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             <div>STUDENT</div>
             <div>BRANCH</div>
             <div>DATE</div>
             <div>RATING</div>
+            <div>STATUS</div>
             <div>NOTES</div>
           </div>
 
@@ -283,7 +323,7 @@ export default function Talentino() {
               <div 
                 key={idx} 
                 style={{ 
-                  display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr 1fr 2fr', alignItems: 'center', 
+                  display: 'grid', gridTemplateColumns: '1.4fr .8fr .9fr .65fr .7fr 1.6fr', alignItems: 'center', 
                   background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: '12px', 
                   padding: '16px 20px', marginBottom: '10px', transition: 'background 0.2s'
                 }}
@@ -306,6 +346,7 @@ export default function Talentino() {
                     'Not Rated'
                   )}
                 </div>
+                <div style={{ color: r.attendanceStatus === 'Absent' ? '#f87171' : '#34d399', fontSize: '0.78rem', fontWeight: 800 }}>{r.attendanceMode === 'Online' ? `${r.attendanceMode} · ${r.attendanceStatus}` : r.attendanceStatus || 'Present'}</div>
                 <div style={{ color: '#cbd5e1', fontSize: '0.9rem', lineHeight: '1.4' }}>
                   {r.notes || 'None'}
                 </div>

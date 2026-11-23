@@ -117,13 +117,17 @@ export default function PlacedStudents() {
   const courseValues = (Array.isArray(rawCourse) ? rawCourse : String(rawCourse).split(/[\n,;]+/)).map(course => String(course).trim()).filter(Boolean);
   const assignedCoursesArray = courseValues.some(course => /^all( courses)?$/i.test(course)) ? ['All'] : [...new Set(courseValues.map(getStandardCourse).filter(Boolean))];
   
-  const assignedBranchesArray = Array.isArray(tpoData?.assignedBranchesArray)
-    ? tpoData.assignedBranchesArray.map(branch => String(branch).trim().toLowerCase()).filter(Boolean)
-    : String(tpoData?.assignedBranchesArray || '').split(/[\n,;]+/).map(branch => branch.trim().replace(/^\d+\.\s*/, '').toLowerCase()).filter(Boolean);
-  const hasAssignedBranch = branch => isAdmin || isPlacementTeam || assignedBranchesArray.some(assigned => ['all', 'allbranch', 'allbranches'].includes(assigned.replace(/\s+/g, ''))) || assignedBranchesArray.some(assigned => {
-    const rowBranch = String(branch || '').trim().toLowerCase();
-    return rowBranch && (rowBranch === assigned || rowBranch.includes(assigned) || assigned.includes(rowBranch));
-  });
+  const assignedBranchesArray = Array.isArray(tpoData?.assignedBranchesArray) && tpoData.assignedBranchesArray.length
+    ? tpoData.assignedBranchesArray
+    : [tpoData?.assignedBranchesArray || tpoData?.assignedBranches || tpoData?.sittingBranch || ''];
+  const branchKey = value => String(value || '').trim().toLowerCase().replace(/\bbranches?\b/g, '').replace(/[^a-z0-9]/g, '');
+  const assignedBranchKeys = [...new Set(assignedBranchesArray.flatMap(value => String(value || '').split(/[\n,;|]+/))
+    .map(value => branchKey(value.replace(/^\d+\.\s*/, ''))).filter(Boolean))];
+  const hasAssignedBranch = branch => {
+    if (isAdmin || isPlacementTeam) return true;
+    const wanted = branchKey(branch);
+    return Boolean(wanted && (assignedBranchKeys.some(value => ['all', 'global', 'globalscope'].includes(value)) || assignedBranchKeys.includes(wanted)));
+  };
   const [selectedMonth, setSelectedMonth] = useState(() => searchParams.get('international') === '1' ? 'all' : '');
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
@@ -312,14 +316,11 @@ export default function PlacedStudents() {
     if (isCourseSpecific && assignedCoursesArray[0] !== 'All') {
       if (!assignedCoursesArray.some(ac => getStandardCourse(a.course) === ac)) return false;
     }
-    if (isTpo) return a.tpoName
-      ? [tpoData?.name, tpoData?.email].map(normalizePlacementText).includes(normalizePlacementText(a.tpoName))
-      : hasAssignedBranch(a.branch);
+    if (isTpo) return hasAssignedBranch(a.branch);
     return hasAssignedBranch(a.branch);
   });
 
   const globallyFiltered = scopedApps.filter(a => {
-    let cMatch = courseFilter === 'All' || getStandardCourse(a.course) === getStandardCourse(courseFilter);
     const internationalMatch = placementFilter === 'All'
       || (placementFilter === 'International' ? a.isInternationalPlacement : !a.isInternationalPlacement);
     let sMatch = true;
@@ -336,12 +337,18 @@ export default function PlacedStudents() {
       else if (statusFilter === 'Placed') sMatch = stat.includes('placed');
     }
     
-    return cMatch && sMatch && internationalMatch;
+    return sMatch && internationalMatch;
   });
   const branchList = [...new Set(globallyFiltered.map(app => app.branch || 'Unknown'))].sort((a, b) => a.localeCompare(b));
-  const branchFilteredApps = branchFilter === 'All'
+  const courseFilteredApps = courseFilter === 'All'
     ? globallyFiltered
-    : globallyFiltered.filter(app => String(app.branch || 'Unknown').trim().toLowerCase() === branchFilter.trim().toLowerCase());
+    : globallyFiltered.filter(app => getStandardCourse(app.course) === getStandardCourse(courseFilter));
+  const branchFilteredApps = branchFilter === 'All'
+    ? courseFilteredApps
+    : courseFilteredApps.filter(app => branchKey(app.branch || 'Unknown') === branchKey(branchFilter));
+  const allCoursesInBranch = branchFilter === 'All'
+    ? globallyFiltered
+    : globallyFiltered.filter(app => branchKey(app.branch || 'Unknown') === branchKey(branchFilter));
 
   const getMonthKey = app => {
     const date = parseDate(app.datePlaced || app.date);
@@ -379,6 +386,21 @@ export default function PlacedStudents() {
         return Boolean(dateKey) && (!rangeStart || dateKey >= rangeStart) && (!rangeEnd || dateKey <= rangeEnd);
       })
       : [];
+  const allCoursePeriodApps = selectedMonth
+    ? selectedMonth === 'all' ? allCoursesInBranch : allCoursesInBranch.filter(app => getMonthKey(app) === selectedMonth)
+    : dateRangeActive && dateRangeValid
+      ? allCoursesInBranch.filter(app => {
+        const dateKey = getDateKey(app.datePlaced || app.date);
+        return Boolean(dateKey) && (!rangeStart || dateKey >= rangeStart) && (!rangeEnd || dateKey <= rangeEnd);
+      })
+      : allCoursesInBranch;
+  const courseSummaryMatchesSearch = app => !searchQuery ||
+    [app.name, app.company, app.roll, app.placementLocation].some(value => String(value || '').toLowerCase().includes(searchQuery.toLowerCase()));
+  const courseSummaryCounts = new Map();
+  allCoursePeriodApps.filter(courseSummaryMatchesSearch).forEach(app => {
+    const course = String(app.course || 'Unknown course').trim() || 'Unknown course';
+    courseSummaryCounts.set(course, (courseSummaryCounts.get(course) || 0) + 1);
+  });
   const filteredApps = activeMonthApps.filter(a => {
     return searchQuery === '' || 
       (a.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
@@ -632,6 +654,29 @@ export default function PlacedStudents() {
             </button>
           )}
         </div>
+
+        {!loading && !loadError && (
+          <section aria-label="Placement totals by course" style={{ margin: '0 0 18px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+              <h2 style={{ margin: 0, fontSize: '1rem', color: 'var(--text-main)' }}>Placements by course</h2>
+              <span style={{ color: 'var(--text-muted)', fontSize: '.78rem' }}>{dateRangeActive ? dateRangeLabel : selectedMonth ? formatMonthKey(selectedMonth) : 'All placement dates'} · updates with filters</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 10 }}>
+              <button type="button" aria-pressed={courseFilter === 'All'} onClick={() => setCourseFilter('All')} style={{ textAlign: 'left', cursor: 'pointer', color: 'var(--text-main)', background: courseFilter === 'All' ? 'linear-gradient(135deg, rgba(16,185,129,.18), var(--card-bg))' : 'var(--card-bg)', border: `1px solid ${courseFilter === 'All' ? 'rgba(16,185,129,.55)' : 'var(--card-border)'}`, borderRadius: 12, padding: '13px 15px' }}>
+                <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.72rem', fontWeight: 700, textTransform: 'uppercase' }}>All courses</span>
+                <strong style={{ display: 'block', fontSize: '1.55rem', marginTop: 4 }}>{allCoursePeriodApps.filter(courseSummaryMatchesSearch).length}</strong>
+              </button>
+              {[...courseSummaryCounts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([course, count], index) => {
+                const active = getStandardCourse(courseFilter) === getStandardCourse(course);
+                const color = TILE_COLORS[index % TILE_COLORS.length];
+                return <button key={course} type="button" aria-pressed={active} onClick={() => setCourseFilter(active ? 'All' : course)} style={{ minWidth: 0, textAlign: 'left', cursor: 'pointer', color: 'var(--text-main)', background: active ? `linear-gradient(135deg, color-mix(in srgb, ${color} 22%, var(--card-bg)), var(--card-bg))` : 'var(--card-bg)', border: `1px solid ${active ? color : 'var(--card-border)'}`, borderLeft: `3px solid ${color}`, borderRadius: 12, padding: '13px 15px' }}>
+                  <span style={{ display: 'block', overflow: 'hidden', color: 'var(--text-muted)', fontSize: '.72rem', fontWeight: 700, textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={course}>{course}</span>
+                  <strong style={{ display: 'block', fontSize: '1.55rem', marginTop: 4 }}>{count}</strong>
+                </button>;
+              })}
+            </div>
+          </section>
+        )}
 
         {loading ? (
           <div style={{ textAlign: 'center', marginTop: '4rem', color: '#10b981' }}>

@@ -12,12 +12,13 @@ const isKnownProductionPortal = [
   'talenzo.ipcsglobal.info',
   'ipcs-tpo-portal.vercel.app'
 ].includes(hostname);
+const isPortalVercelPreview = hostname.startsWith('ipcs-tpo-portal-') && hostname.endsWith('.vercel.app');
 
 export const API_BASE = 
   import.meta.env.VITE_API_BASE || 
   (isLocal 
     ? 'http://localhost:5000' 
-    : isKnownProductionPortal ? 'https://api-placement.ipcstalenzo.com' : '');
+    : isKnownProductionPortal || isPortalVercelPreview ? 'https://api-placement.ipcstalenzo.com' : '');
 
 if (typeof window !== 'undefined' && !window.__ipcsSessionInterceptorInstalled) {
   const getPortalVisitorId = () => {

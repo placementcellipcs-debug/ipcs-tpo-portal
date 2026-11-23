@@ -1,4 +1,4 @@
-const mysqlEnabled = () => String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() === 'true';
+const sheetWritesDisabled = () => String(process.env.MYSQL_SHEETS_WRITE_DISABLED || '').trim().toLowerCase() === 'true';
 
 const WRITE_METHODS = new Set([
   'addRow', 'addRows', 'addSheet', 'addWorksheet', 'delete', 'deleteRows', 'deleteSheet',
@@ -8,7 +8,7 @@ const WRITE_METHODS = new Set([
 const proxyCache = new WeakMap();
 
 const assertGoogleSheetsWriteAllowed = () => {
-  if (!mysqlEnabled()) return;
+  if (!sheetWritesDisabled()) return;
   const error = new Error('Google Sheets writes are disabled while MySQL is the portal backend. This workflow needs its MySQL save path enabled.');
   error.code = 'MYSQL_SHEETS_WRITE_DISABLED';
   error.status = 503;

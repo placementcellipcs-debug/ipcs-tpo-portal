@@ -22,9 +22,10 @@ const MAIN_PLACEMENT_COURSES = [
 
 const parseDate = dateStr => parsePortalDateTime(dateStr);
 const getFirstAssignedBranch = branches => {
-  const values = Array.isArray(branches) ? branches : String(branches || '').split(/[\n,;]+/);
+  const values = Array.isArray(branches) ? branches : String(branches || '').split(/[\n,;|]+/);
   return values.map(value => String(value || '').trim()).find(value => value && !/^all(?:\s+branches)?$/i.test(value)) || '';
 };
+const eventBranchKey = value => String(value || '').trim().toLowerCase().replace(/\bbranches?\b/g, '').replace(/[^a-z0-9]/g, '');
 
 export default function Events() {
   const tpoDataStr = localStorage.getItem('tpoData');
@@ -33,7 +34,7 @@ export default function Events() {
   const isDesigner = ['DESIGN', 'MEDIA', 'CREATIVE'].some(part => eventRole.includes(part));
   const isTpo = eventRole.includes('TPO') || eventRole.includes('PLACEMENT OFFICER');
   const canManageEvents = isPortalAdminAccount(tpoData) || eventRole.includes('TPO') || eventRole.includes('PLACEMENT OFFICER');
-  const defaultTalentinoBranch = getFirstAssignedBranch(tpoData?.assignedBranchesArray);
+  const defaultTalentinoBranch = getFirstAssignedBranch(tpoData?.assignedBranchesArray || tpoData?.assignedBranches || tpoData?.sittingBranch);
   
   const [events, setEvents] = useState([]);
   const [branchList, setBranchList] = useState([]); 
@@ -51,7 +52,7 @@ export default function Events() {
   
   const [newEvent, setNewEvent] = useState({ 
     date: '', time: '', branch: 'All Branches',
-    type: 'Placement Drive', title: '', description: '', location: '', course: ''
+    type: 'Placement Drive', title: '', description: '', location: '', course: '', attendanceMode: 'Offline'
   });
   const [posterFile, setPosterFile] = useState(null);
 
@@ -134,6 +135,9 @@ export default function Events() {
     if (!newEvent.title || !newEvent.date || !newEvent.type || (newEvent.type === 'Placement Drive' && !newEvent.course)) {
       return alert("Please fill in the Event Title, Date, Event Type, and Course for placement drives.");
     }
+    if (newEvent.type === 'Talentino' && newEvent.attendanceMode === 'Online' && (!newEvent.branch || /^all(?:\s+branches)?$/i.test(String(newEvent.branch).trim()))) {
+      return alert('Choose a specific branch for an online Talentino session.');
+    }
     
     setEventActionNotice(null);
     setIsSaving(true);
@@ -156,7 +160,7 @@ export default function Events() {
           type: res.data.mailStatus === 'FAILED' ? 'warning' : 'success',
           message: res.data.message || 'Event saved.'
         });
-        setNewEvent({ date: '', time: '', branch: 'All Branches', type: 'Placement Drive', title: '', description: '', location: '', course: '' });
+        setNewEvent({ date: '', time: '', branch: 'All Branches', type: 'Placement Drive', title: '', description: '', location: '', course: '', attendanceMode: 'Offline' });
         setPosterFile(null);
         fetchEvents(); 
         if (res.data.mailStatus === 'PENDING') void monitorEventNotification(res.data.eventId);
@@ -237,16 +241,18 @@ export default function Events() {
   };
 
   const isVisibleEvent = (e) => {
-    if (isDesigner || isTpo) return true;
-    const userBranches = tpoData?.assignedBranchesArray || [];
-    const isSuper = tpoData?.accessType === 'superadmin';
-    
-    if (isSuper || userBranches.length === 0 || userBranches.includes('all') || userBranches.includes('All')) return true;
+    const isSuper = isPortalAdminAccount(tpoData);
+    if (isDesigner || isSuper) return true;
+    const values = Array.isArray(tpoData?.assignedBranchesArray) && tpoData.assignedBranchesArray.length
+      ? tpoData.assignedBranchesArray
+      : [tpoData?.assignedBranchesArray || tpoData?.assignedBranches || tpoData?.sittingBranch || ''];
+    const userBranches = values.flatMap(value => String(value || '').split(/[\n,;|]+/)).map(eventBranchKey).filter(Boolean);
+    if (userBranches.some(branch => ['all', 'global', 'globalscope'].includes(branch))) return true;
     
     if ((e.type || '').toLowerCase().includes('talentino')) {
-      const evtBranch = (e.branch || '').toLowerCase();
-      if (evtBranch === 'all branches' || evtBranch === 'all') return true;
-      return userBranches.some(b => evtBranch.includes(b.toLowerCase()) || b.toLowerCase().includes(evtBranch));
+      const evtBranch = eventBranchKey(e.branch);
+      if (['all', 'global', 'globalscope'].includes(evtBranch)) return true;
+      return Boolean(evtBranch && userBranches.includes(evtBranch));
     }
     return true; 
   };
@@ -506,6 +512,7 @@ export default function Events() {
                   setNewEvent(current => ({
                     ...current,
                     type,
+                    attendanceMode: 'Offline',
                     course: type === 'Placement Drive' ? current.course : '',
                     branch: type === 'Talentino' && /^all(?:\s+branches)?$/i.test(String(current.branch || '').trim())
                       ? defaultTalentinoBranch || current.branch
@@ -518,9 +525,19 @@ export default function Events() {
               </div>
               <div className="form-group">
                 <label style={{ display: 'block', fontSize: '0.8rem', color: '#94a3b8', marginBottom: '5px', fontWeight: 'bold' }}>Event Location</label>
-                <input type="text" className="sleek-input" style={{ width: '100%' }} value={newEvent.location} onChange={e => setNewEvent({...newEvent, location: e.target.value})} placeholder="e.g. Bangalore Branch, Online" />
+                <input type="text" className="sleek-input" style={{ width: '100%' }} value={newEvent.location} onChange={e => setNewEvent({...newEvent, location: e.target.value})} placeholder={newEvent.type === 'Talentino' && newEvent.attendanceMode === 'Online' ? 'Meeting link or online platform' : 'e.g. Bangalore Branch'} />
               </div>
             </div>
+
+            {newEvent.type === 'Talentino' && (
+              <div className="form-group" style={{ marginBottom: '15px' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: '#94a3b8', marginBottom: '5px', fontWeight: 'bold' }}>Session Mode</label>
+                <select className="sleek-input" style={{ width: '100%' }} value={newEvent.attendanceMode} onChange={e => setNewEvent(current => ({ ...current, attendanceMode: e.target.value }))}>
+                  <option value="Offline">Offline · existing branch attendance</option>
+                  <option value="Online">Online · student check-in for TPO review</option>
+                </select>
+              </div>
+            )}
 
             {newEvent.type === 'Placement Drive' && (
               <div className="form-group" style={{ marginBottom: '15px' }}>
@@ -535,7 +552,7 @@ export default function Events() {
             <div className="form-group" style={{ marginBottom: '15px' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', color: '#94a3b8', marginBottom: '5px', fontWeight: 'bold' }}>Eligible Branch</label>
               <select className="sleek-input" style={{ width: '100%' }} value={newEvent.branch} onChange={e => setNewEvent({...newEvent, branch: e.target.value})}>
-                <option value="All Branches">All Branches</option>
+                {!(newEvent.type === 'Talentino' && newEvent.attendanceMode === 'Online') && <option value="All Branches">All Branches</option>}
                 {branchList.map((branchName, idx) => (
                   <option key={idx} value={branchName}>{branchName}</option>
                 ))}

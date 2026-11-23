@@ -193,6 +193,14 @@ export default function Reports() {
   const [selectedReportCcEmails, setSelectedReportCcEmails] = useState([]);
   const [showReportCcPicker, setShowReportCcPicker] = useState(false);
   const [reportRecipientSearch, setReportRecipientSearch] = useState('');
+  const previousMonthDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const previousMonthKey = `${previousMonthDate.getFullYear()}-${String(previousMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  const [referralMonth, setReferralMonth] = useState(previousMonthKey);
+  const [referralPreview, setReferralPreview] = useState(null);
+  const [selectedReferralBranch, setSelectedReferralBranch] = useState('');
+  const [loadingReferralPreview, setLoadingReferralPreview] = useState(false);
+  const [sendingReferral, setSendingReferral] = useState(false);
+  const [referralPreviewError, setReferralPreviewError] = useState('');
   const [toast, setToast] = useState(null);
   const mainCourses = REPORT_MAIN_COURSES;
 
@@ -366,14 +374,13 @@ export default function Reports() {
     if (!tpoData) return false;
     if (isSuperAdmin && !selectedReportTpo) return true;
     const scopeUser = selectedReportTpo || tpoData;
-    const assignedBranches = Array.isArray(scopeUser.assignedBranchesArray)
+    const assignedValues = Array.isArray(scopeUser.assignedBranchesArray) && scopeUser.assignedBranchesArray.length
       ? scopeUser.assignedBranchesArray
-      : String(scopeUser.assignedBranchesArray || scopeUser.assignedBranches || scopeUser.sittingBranch || '').split(/[\n,;]+/);
-    const target = String(b || '').trim().toLowerCase();
-    return assignedBranches.some(value => {
-      const assigned = String(value || '').trim().toLowerCase();
-      return assigned === 'all' || assigned === 'all branches' || Boolean(assigned && target && (target.includes(assigned) || assigned.includes(target)));
-    });
+      : [scopeUser.assignedBranchesArray || scopeUser.assignedBranches || scopeUser.sittingBranch || ''];
+    const key = value => String(value || '').trim().toLowerCase().replace(/\bbranches?\b/g, '').replace(/[^a-z0-9]/g, '');
+    const assignedBranches = assignedValues.flatMap(value => String(value || '').split(/[\n,;|]+/)).map(key).filter(Boolean);
+    const target = key(b);
+    return Boolean(target && (assignedBranches.some(value => ['all', 'global', 'globalscope'].includes(value)) || assignedBranches.includes(target)));
   };
 
   const displayMonthName = new Date(monthFilter + '-01').toLocaleString('default', { month: 'long', year: 'numeric' });
@@ -734,11 +741,55 @@ export default function Reports() {
     }
   };
 
+  const loadReferralPreview = async () => {
+    if (!isSuperAdmin || !referralMonth || loadingReferralPreview) return;
+    setLoadingReferralPreview(true);
+    setReferralPreviewError('');
+    try {
+      const response = await axios.get(`${API_BASE}/api/admin/referral-mail/preview`, { params: { month: referralMonth }, timeout: 60000 });
+      if (!response.data?.success) throw new Error(response.data?.message || 'The referral preview could not be prepared.');
+      const reports = Array.isArray(response.data.reports) ? response.data.reports : [];
+      setReferralPreview({ ...response.data, reports });
+      setSelectedReferralBranch(current => reports.some(report => report.branch === current) ? current : reports[0]?.branch || '');
+    } catch (error) {
+      setReferralPreview(null);
+      setReferralPreviewError(error.response?.data?.message || error.message || 'The referral preview could not be prepared.');
+    } finally {
+      setLoadingReferralPreview(false);
+    }
+  };
+
+  const sendReviewedReferral = async () => {
+    const report = referralPreview?.reports?.find(item => item.branch === selectedReferralBranch);
+    if (!report || sendingReferral || !report.recipient || report.sendBlocked) return;
+    const confirmed = window.confirm(`Send the ${referralPreview.monthLabel} referral email for ${report.branch}?\n\nTo: ${report.recipient}\nCC: ${report.cc.join(', ') || 'None'}\nStudents: ${report.registeredStudents}\nReferrals: ${report.referralCount}\n\nThe email will be sent only for this branch.`);
+    if (!confirmed) return;
+    setSendingReferral(true);
+    try {
+      const response = await axios.post(`${API_BASE}/api/admin/referral-mail/send`, { month: referralPreview.period, branch: report.branch, reviewHash: report.reviewHash }, { timeout: 60000 });
+      if (!response.data?.success) throw new Error(response.data?.message || 'The referral email could not be sent.');
+      const delivery = response.data.deliveries?.[0];
+      const message = delivery?.reason || `${report.branch}: ${delivery?.status || 'processed'} (${delivery?.students ?? report.registeredStudents} students, ${delivery?.referrals ?? report.referralCount} referrals).`;
+      setToast({ type: delivery?.status === 'failed' || delivery?.status === 'review' ? 'error' : 'success', title: 'Referral email processed', message });
+      await loadReferralPreview();
+    } catch (error) {
+      const message = error.response?.data?.message || error.message || 'The referral email could not be sent.';
+      setReferralPreviewError(message);
+      setToast({ type: 'error', title: 'Referral email was not sent', message });
+    } finally {
+      setSendingReferral(false);
+    }
+  };
+
+  const selectedReferralReport = referralPreview?.reports?.find(item => item.branch === selectedReferralBranch) || null;
+
   const reportStyles = `
     .rt-tabs { display: flex; gap: 15px; margin-bottom: 30px; overflow-x: auto; padding-bottom: 10px; }
     .rt-tab { background: var(--card-bg); border: 1px solid var(--card-border); color: var(--text-muted); padding: 14px 28px; border-radius: 30px; cursor: pointer; white-space: nowrap; font-weight: bold; font-size: 1.05rem; transition: all 0.2s; display: flex; align-items: center; gap: 10px; }
     .rt-tab:hover { background: #1e293b; color: #fff; }
     .rt-tab.active { background: rgba(56, 189, 248, 0.15); color: var(--accent-primary); border-color: var(--accent-primary); box-shadow: 0 4px 15px rgba(56, 189, 248, 0.2); }
+    .referral-preview-grid { display: grid; grid-template-columns: minmax(230px, .72fr) minmax(0, 1.7fr); gap: 14px; margin-top: 16px; }
+    @media (max-width: 820px) { .referral-preview-grid { grid-template-columns: minmax(0, 1fr); } }
     .report-cc-search { display: flex; align-items: center; gap: 9px; width: 100%; box-sizing: border-box; margin: 0 0 9px; padding: 10px 11px; border: 1px solid rgba(148,163,184,.22); border-radius: 9px; background: #0b1220; }
     .report-cc-search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: #e5edf7; font: inherit; font-size: .86rem; }
     .report-cc-search input::placeholder { color: #718096; }
@@ -949,6 +1000,59 @@ export default function Reports() {
             </>}
           </div>
         </div>
+
+        {isSuperAdmin && <section aria-label="Monthly referral email preview" style={{ marginBottom: 22, padding: 20, borderRadius: 16, border: '1px solid rgba(45,212,191,.28)', background: 'linear-gradient(145deg, rgba(15,32,47,.96), rgba(15,21,35,.98))', boxShadow: '0 12px 32px rgba(0,0,0,.18)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 240, flex: 1 }}>
+              <span style={{ color: '#5eead4', fontSize: '.7rem', letterSpacing: '.12em', fontWeight: 850 }}>ADMIN · REFERRAL MAIL</span>
+              <h2 style={{ margin: '5px 0', color: '#f1f5f9', fontSize: '1.2rem' }}>Review before sending</h2>
+              <p style={{ margin: 0, color: '#9caec2', fontSize: '.84rem', lineHeight: 1.55 }}>Preview is read-only. Choose a completed month, inspect each branch’s recipient and email, then send one reviewed branch at a time.</p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+              <label style={{ display: 'grid', gap: 4, color: '#9caec2', fontSize: '.68rem', fontWeight: 800, letterSpacing: '.06em' }}>
+                MONTH
+                <input aria-label="Referral report month" type="month" value={referralMonth} max={previousMonthKey} onChange={event => { setReferralMonth(event.target.value); setReferralPreview(null); setSelectedReferralBranch(''); }} style={{ minHeight: 39, padding: '7px 10px', border: '1px solid #334155', borderRadius: 8, color: '#f8fafc', background: '#0b1220', font: 'inherit', colorScheme: 'dark' }} />
+              </label>
+              <button type="button" onClick={loadReferralPreview} disabled={loadingReferralPreview || sendingReferral || !referralMonth} style={{ alignSelf: 'end', display: 'inline-flex', alignItems: 'center', gap: 7, minHeight: 39, padding: '9px 13px', border: '1px solid rgba(45,212,191,.4)', borderRadius: 9, color: '#99f6e4', background: 'rgba(13,148,136,.18)', fontWeight: 800, cursor: loadingReferralPreview ? 'wait' : 'pointer', opacity: loadingReferralPreview ? .65 : 1 }}>
+                {loadingReferralPreview ? <CircleNotch size={16} className="ph-spin" /> : <MagnifyingGlass size={16} />} {loadingReferralPreview ? 'Preparing…' : 'Build preview'}
+              </button>
+            </div>
+          </div>
+
+          {referralPreviewError && <div role="alert" style={{ marginTop: 13, padding: '10px 12px', borderRadius: 9, border: '1px solid rgba(248,113,113,.35)', color: '#fecaca', background: 'rgba(127,29,29,.2)', fontSize: '.84rem' }}>{referralPreviewError}</div>}
+
+          {referralPreview && <div className="referral-preview-grid">
+            <div style={{ minWidth: 0, padding: 14, borderRadius: 12, border: '1px solid rgba(148,163,184,.16)', background: 'rgba(2,6,23,.34)' }}>
+              <div style={{ color: '#94a3b8', fontSize: '.68rem', fontWeight: 800, letterSpacing: '.08em' }}>REPORT SNAPSHOT</div>
+              <strong style={{ display: 'block', marginTop: 5, color: '#f8fafc' }}>{referralPreview.monthLabel}</strong>
+              <div style={{ marginTop: 5, color: '#94a3b8', fontSize: '.76rem' }}>Source: {referralPreview.source} · {referralPreview.reports.length} branches</div>
+              {!referralPreview.reports.length ? <p style={{ color: '#fcd34d', fontSize: '.84rem', lineHeight: 1.5 }}>No registrations with a branch were found for this month.</p> : <>
+                <label style={{ display: 'grid', gap: 6, marginTop: 15, color: '#a5b4c6', fontSize: '.7rem', fontWeight: 800 }}>
+                  BRANCH TO REVIEW
+                  <select aria-label="Choose branch referral report" value={selectedReferralBranch} onChange={event => setSelectedReferralBranch(event.target.value)} style={{ width: '100%', minHeight: 39, padding: '8px 10px', border: '1px solid #334155', borderRadius: 8, color: '#f8fafc', background: '#0b1220' }}>
+                    {referralPreview.reports.map(report => <option key={report.branch} value={report.branch}>{report.branch}</option>)}
+                  </select>
+                </label>
+                {selectedReferralReport && <>
+                  <div style={{ display: 'grid', gap: 7, marginTop: 14, color: '#cbd5e1', fontSize: '.78rem', overflowWrap: 'anywhere' }}>
+                    <div><b style={{ color: '#5eead4' }}>To</b> · {selectedReferralReport.recipient || 'No branch email or branch manager found'}</div>
+                    <div><b style={{ color: '#5eead4' }}>CC</b> · {selectedReferralReport.cc.join(', ') || 'None'}</div>
+                    <div><b style={{ color: '#5eead4' }}>Registered students</b> · {selectedReferralReport.registeredStudents}</div>
+                    <div><b style={{ color: '#5eead4' }}>Referrals</b> · {selectedReferralReport.referralCount}</div>
+                    <div><b style={{ color: '#5eead4' }}>Delivery state</b> · {selectedReferralReport.status}</div>
+                  </div>
+                  {selectedReferralReport.mailLedgerError && <div role="alert" style={{ marginTop: 11, padding: '9px 10px', borderRadius: 8, border: '1px solid rgba(248,113,113,.32)', color: '#fecaca', background: 'rgba(127,29,29,.18)', fontSize: '.74rem', lineHeight: 1.45 }}>The MySQL email ledger is not reachable, so this is preview-only and sending is disabled. Check database access before enabling the mail queue.</div>}
+                  <button type="button" onClick={sendReviewedReferral} disabled={sendingReferral || !selectedReferralReport.recipient || selectedReferralReport.sendBlocked} style={{ width: '100%', marginTop: 16, display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: 8, minHeight: 42, padding: '10px 12px', border: '1px solid rgba(52,211,153,.42)', borderRadius: 9, color: selectedReferralReport.sendBlocked ? '#94a3b8' : '#a7f3d0', background: selectedReferralReport.sendBlocked ? 'rgba(71,85,105,.18)' : 'linear-gradient(120deg, rgba(16,185,129,.24), rgba(14,165,233,.2))', fontWeight: 850, cursor: sendingReferral || selectedReferralReport.sendBlocked ? 'not-allowed' : 'pointer', opacity: sendingReferral ? .65 : 1 }}>
+                    {sendingReferral ? <CircleNotch size={16} className="ph-spin" /> : <PaperPlaneTilt size={16} weight="fill" />}
+                    {sendingReferral ? 'Sending…' : selectedReferralReport.sendBlocked ? 'Already sent or queued' : 'Send this reviewed branch'}
+                  </button>
+                  <small style={{ display: 'block', marginTop: 8, color: '#8092a8', fontSize: '.7rem', lineHeight: 1.45 }}>A confirmation appears before delivery. Automatic monthly sending is currently off until an admin enables it after review.</small>
+                </>}
+              </>}
+            </div>
+            {selectedReferralReport ? <iframe title={`${selectedReferralReport.branch} referral email preview`} sandbox="" srcDoc={selectedReferralReport.emailHtml} style={{ width: '100%', height: 570, border: '1px solid rgba(148,163,184,.2)', borderRadius: 12, background: '#edf2f7' }} /> : <div style={{ minHeight: 240, display: 'grid', placeItems: 'center', border: '1px dashed rgba(148,163,184,.22)', borderRadius: 12, color: '#94a3b8' }}>Build a preview to view the email.</div>}
+          </div>}
+        </section>}
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', marginBottom: '18px', padding: '14px 18px', borderRadius: '12px', border: '1px solid rgba(245,158,11,.28)', background: 'rgba(120,75,17,.12)' }}>
           <span style={{ color: '#fcd79a', fontWeight: 750 }}>{selectedReportTpo ? `Eligible pending · assigned branches for ${selectedReportTpo.userName || selectedReportTpo.name}` : 'Portal-wide placement pending'} · only students marked Pending / Placement Needed at 90%+ course completion</span>

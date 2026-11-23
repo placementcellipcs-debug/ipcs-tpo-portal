@@ -87,13 +87,19 @@ export default function StudentsDirectory() {
   const [dataMeta, setDataMeta] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   
-  const assignedBranchesArray = Array.isArray(tpoData?.assignedBranchesArray)
-    ? tpoData.assignedBranchesArray.map(branch => String(branch).trim().toLowerCase()).filter(Boolean)
-    : String(tpoData?.assignedBranchesArray || '').split(/[\n,;]+/).map(branch => branch.trim().replace(/^\d+\.\s*/, '').toLowerCase()).filter(Boolean);
-  const hasAssignedBranch = branch => assignedBranchesArray.includes('all') || assignedBranchesArray.some(assigned => {
-    const rowBranch = String(branch || '').trim().toLowerCase();
-    return rowBranch && (rowBranch === assigned || rowBranch.includes(assigned) || assigned.includes(rowBranch));
-  });
+  const upperRole = (tpoData?.role || '').toUpperCase();
+  const isSuperAdmin = tpoData?.accessType === 'superadmin' || upperRole.includes('ADMIN') || upperRole.includes('GENERAL MANAGER') || upperRole.includes('ZONAL PLACEMENT HEAD') || upperRole === 'TECHNICAL HEAD';
+  const assignedBranchesArray = Array.isArray(tpoData?.assignedBranchesArray) && tpoData.assignedBranchesArray.length
+    ? tpoData.assignedBranchesArray
+    : [tpoData?.assignedBranchesArray || tpoData?.assignedBranches || tpoData?.sittingBranch || ''];
+  const branchKey = value => String(value || '').trim().toLowerCase().replace(/\bbranches?\b/g, '').replace(/[^a-z0-9]/g, '');
+  const assignedBranchKeys = [...new Set(assignedBranchesArray.flatMap(value => String(value || '').split(/[\n,;|]+/))
+    .map(value => branchKey(value.replace(/^\d+\.\s*/, ''))).filter(Boolean))];
+  const hasAssignedBranch = branch => {
+    if (isSuperAdmin) return true;
+    const wanted = branchKey(branch);
+    return Boolean(wanted && (assignedBranchKeys.some(value => ['all', 'global', 'globalscope'].includes(value)) || assignedBranchKeys.includes(wanted)));
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [courseFilter, setCourseFilter] = useState('All');
@@ -141,8 +147,6 @@ export default function StudentsDirectory() {
     return () => window.removeEventListener('ipcs:approval-notification', handleApprovalNotification);
   }, []);
 
-  const upperRole = (tpoData?.role || '').toUpperCase();
-  const isSuperAdmin = tpoData?.accessType === 'superadmin' || upperRole.includes('ADMIN') || upperRole.includes('GENERAL MANAGER') || upperRole.includes('ZONAL PLACEMENT HEAD') || upperRole === 'TECHNICAL HEAD';
   const isTpo = upperRole === 'TPO' || upperRole.includes('PLACEMENT OFFICER');
   const isRth = /(^|[^A-Z0-9])RTH([^A-Z0-9]|$)/.test(upperRole) || upperRole.includes('REGIONAL TECHNICAL HEAD');
   const isTth = /(^|[^A-Z0-9])TTH([^A-Z0-9]|$)/.test(upperRole) || upperRole.includes('TERRITORY TECHNICAL HEAD');
@@ -408,24 +412,33 @@ export default function StudentsDirectory() {
   });
 
   const matchesDirectorySearch = student => {
-    const query = String(searchQuery || '').trim().toLowerCase();
+    const query = String(searchQuery || '').trim().toLocaleLowerCase('en-US');
     if (!query) return true;
-    const digits = query.replace(/\D/g, '');
-    return [student.name, student.roll, student.phone, student.email]
-      .some(value => String(value || '').toLowerCase().includes(query))
-      || (digits.length > 0 && String(student.phone || '').replace(/\D/g, '').includes(digits));
+    if (query.includes('@')) return String(student.email || '').trim().toLocaleLowerCase('en-US') === query;
+
+    const phoneQuery = query.replace(/[\s()+.-]/g, '');
+    if (/^\d{7,15}$/.test(phoneQuery)) {
+      const wanted = phoneQuery.length >= 10 ? phoneQuery.slice(-10) : phoneQuery;
+      const phone = String(student.phone || '').replace(/\D/g, '');
+      return phoneQuery.length >= 10 ? phone.endsWith(wanted) : phone === wanted;
+    }
+
+    return [student.name, student.roll]
+      .some(value => String(value || '').toLocaleLowerCase('en-US').includes(query));
   };
   const directorySearchMatches = globallyFiltered.filter(matchesDirectorySearch);
 
   const branchData = {};
-  (canViewStudentDirectoryDetails ? scopedStudents : globallyFiltered).forEach(s => {
+  (searchQuery.trim()
+    ? directorySearchMatches
+    : canViewStudentDirectoryDetails ? scopedStudents : globallyFiltered).forEach(s => {
     const b = s.branch || 'Unknown';
     branchData[b] = (branchData[b] || 0) + 1;
   });
   const branchList = Object.keys(branchData).sort();
 
-  const activeStudents = selectedBranch ? globallyFiltered.filter(s => s.branch === selectedBranch) : [];
-  const branchStudentsInCourse = selectedBranch ? scopedStudents.filter(s => s.branch === selectedBranch
+  const activeStudents = selectedBranch ? globallyFiltered.filter(s => branchKey(s.branch) === branchKey(selectedBranch)) : [];
+  const branchStudentsInCourse = selectedBranch ? scopedStudents.filter(s => branchKey(s.branch) === branchKey(selectedBranch)
     && (courseFilter === 'All' || getStandardCourse(s.course) === getStandardCourse(courseFilter))) : [];
 
   const branchStats = {
@@ -434,17 +447,7 @@ export default function StudentsDirectory() {
     noNeed: branchStudentsInCourse.filter(isStudentNoPlacementNeeded).length
   };
 
-  let filteredAndSorted = activeStudents.filter(s => {
-    const safeSearch = (searchQuery || '').trim().toLowerCase();
-    if (!safeSearch) return true;
-    const safeName = (s.name || '').toString().toLowerCase();
-    const safeRoll = (s.roll || '').toString().toLowerCase();
-    const safePhone = (s.phone || '').toString().replace(/\D/g, '');
-    const safeEmail = (s.email || '').toString().toLowerCase();
-    const digitsOnlySearch = safeSearch.replace(/\D/g, '');
-    return safeName.includes(safeSearch) || safeRoll.toLowerCase().includes(safeSearch) || safeEmail.includes(safeSearch)
-      || (digitsOnlySearch.length > 0 && safePhone.includes(digitsOnlySearch));
-  });
+  let filteredAndSorted = activeStudents.filter(matchesDirectorySearch);
 
   if (sortOrder === 'az') filteredAndSorted.sort((a, b) => (a.name || '').toString().localeCompare((b.name || '').toString()));
   if (sortOrder === 'za') filteredAndSorted.sort((a, b) => (b.name || '').toString().localeCompare((a.name || '').toString()));
@@ -491,7 +494,7 @@ export default function StudentsDirectory() {
 
         {selectedBranch && (
           <div className="universal-kpi-bar" style={{ marginBottom: '1.5rem', gridTemplateColumns: canViewStudentDirectoryDetails ? 'repeat(auto-fit, minmax(180px, 1fr))' : 'repeat(3, 1fr)' }}>
-            {canViewStudentDirectoryDetails && <div className="kpi-card" style={{ background: 'var(--bg-dark)' }}><div><div className="kpi-val">{scopedStudents.filter(s => s.branch === selectedBranch).length}</div><div className="kpi-label">Students in this branch</div></div><div className="kpi-icon" style={{ background: 'rgba(56, 189, 248, 0.15)', color: 'var(--accent-primary)' }}><UsersThree weight="fill"/></div></div>}
+            {canViewStudentDirectoryDetails && <div className="kpi-card" style={{ background: 'var(--bg-dark)' }}><div><div className="kpi-val">{scopedStudents.filter(s => branchKey(s.branch) === branchKey(selectedBranch)).length}</div><div className="kpi-label">Students in this branch</div></div><div className="kpi-icon" style={{ background: 'rgba(56, 189, 248, 0.15)', color: 'var(--accent-primary)' }}><UsersThree weight="fill"/></div></div>}
             <div className="kpi-card" style={{ background: 'var(--bg-dark)' }}><div><div className="kpi-val">{branchStats.pending}</div><div className="kpi-label">Placement Pending</div></div><div className="kpi-icon" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}><ClockClockwise weight="fill"/></div></div>
             <div className="kpi-card" style={{ background: 'var(--bg-dark)' }}><div><div className="kpi-val">{branchStats.notResponding}</div><div className="kpi-label">Not Responding</div></div><div className="kpi-icon" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444' }}><UserMinus weight="fill"/></div></div>
             <div className="kpi-card" style={{ background: 'var(--bg-dark)' }}><div><div className="kpi-val">{branchStats.noNeed}</div><div className="kpi-label">Placement Not Needed</div></div><div className="kpi-icon" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#a855f7' }}><Prohibit weight="fill"/></div></div>

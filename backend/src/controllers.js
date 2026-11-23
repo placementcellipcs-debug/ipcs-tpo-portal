@@ -282,19 +282,27 @@ const migrateLegacyPassword = async (cachedRow, legacyPassword, suppliedPassword
   }
 };
 
-const normalizeBranch = (branch) => (branch || '').toLowerCase().replace(/branch/g, '').trim();
+const normalizeBranch = branch => {
+  const value = String(branch || '').trim().toLowerCase();
+  if (/^all(?:\s+branches?)?$/.test(value)) return 'all';
+  return value.replace(/\bbranch\b/g, '').trim();
+};
+const branchScopeKeys = value => (Array.isArray(value) ? value : [value])
+  .flatMap(item => String(item || '').split(/[\n,;|]+/))
+  .map(item => normalizePlacementText(normalizeBranch(item)))
+  .filter(Boolean);
 const getAssignedBranchKeys = user => {
   const values = [
     ...(Array.isArray(user?.assignedBranchesArray) ? user.assignedBranchesArray : []),
     ...String(user?.assignedBranches || '').split(/[\n,;]+/),
     user?.sittingBranch
   ];
-  return [...new Set(values.map(normalizePlacementText).filter(Boolean))];
+  return [...new Set(branchScopeKeys(values))];
 };
 const userHasBranch = (user, branch) => {
-  const rowBranch = normalizePlacementText(branch);
+  const rowBranch = normalizePlacementText(normalizeBranch(branch));
   const assigned = getAssignedBranchKeys(user);
-  return Boolean(rowBranch && assigned.some(value => value === 'all' || value === 'allbranches' || rowBranch === value || rowBranch.includes(value) || value.includes(rowBranch)));
+  return Boolean(rowBranch && assigned.some(value => value === 'all' || value === 'allbranches' || rowBranch === value));
 };
 
 // 🚨 NEW: SMART DATE PARSER FOR GOOGLE SHEETS
@@ -413,10 +421,11 @@ const getAssignedTpoEmail = (branch) => {
   if (!searchBranch) return '';
 
   for (let row of cache.contacts) {
-    const assigned = getValByHeader(row, ['assignedbranches']).toLowerCase();
-    const sitting = getValByHeader(row, ['sittingbranch']).toLowerCase();
-    
-    if (assigned.includes('all') || assigned.includes(searchBranch) || sitting.includes(searchBranch)) {
+    const branchKeys = branchScopeKeys([
+      getValByHeader(row, ['assignedbranches']),
+      getValByHeader(row, ['sittingbranch'])
+    ]);
+    if (branchKeys.some(key => key === 'all' || key === 'allbranches' || key === normalizePlacementText(searchBranch))) {
       return getValByHeader(row, ['mailid', 'email']);
     }
   }
@@ -431,15 +440,51 @@ const getBranchManagerEmail = (branch) => {
 
   for (let row of cache.users) {
     const rawRole = getValByHeader(row, ['role']).toLowerCase().replace(/\s/g, '');
-    const br1 = getValByHeader(row, ['sittingbranch']).toLowerCase();
-    const br2 = getValByHeader(row, ['assignedbranches']).toLowerCase();
-    
-    if (rawRole.includes('branchmanager') && (br1.includes(searchBranch) || br2.includes(searchBranch) || searchBranch === 'all')) {
+    const branchKeys = branchScopeKeys([
+      getValByHeader(row, ['sittingbranch']),
+      getValByHeader(row, ['assignedbranches'])
+    ]);
+    if (rawRole.includes('branchmanager') && (branchKeys.includes(normalizePlacementText(searchBranch)) || searchBranch === 'all')) {
       const email = String(getValByHeader(row, ['mailid', 'email']) || '').trim();
       if (email) return email;
     }
   }
   return '';
+};
+
+const getInterviewCcOptionsForBranch = branch => {
+  const cache = getCache();
+  const wantedBranch = normalizePlacementText(normalizeBranch(branch));
+  const recipients = new Map();
+  const add = (emailValue, name, role) => {
+    const email = referralEmailAddress(emailValue);
+    if (!email) return;
+    const current = recipients.get(email);
+    recipients.set(email, current || { email, name: String(name || email).trim(), role: String(role || 'IPCS team').trim() });
+  };
+  const qualifyingRole = role => {
+    const normalized = String(role || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+    const tokens = new Set(normalized.split(/\s+/));
+    return normalized.includes('BRANCH MANAGER')
+      || /(?:TECHNICAL|TECH) (?:LEAD|HEAD)/.test(normalized)
+      || /(?:REGIONAL|TERRITORY) TECHNICAL HEAD/.test(normalized)
+      || /(?:TEAM LEAD|TRAINING HEAD|TRAINING MANAGER|REGIONAL MANAGER|TERRITORY MANAGER|RELATIONSHIP MANAGER)/.test(normalized)
+      || ['TL', 'RTH', 'TTH', 'TH', 'TM', 'RM'].some(token => tokens.has(token));
+  };
+  (cache?.users || []).forEach(row => {
+    const role = getValByHeader(row, ['role', 'accountrole']);
+    const status = getValByHeader(row, ['status', 'accountstatus']).toLowerCase();
+    if (!qualifyingRole(role) || /inactive|disabled|terminated|resigned|removed|left/.test(status)) return;
+    const rowBranches = branchScopeKeys([
+      getValByHeader(row, ['sittingbranch']),
+      getValByHeader(row, ['assignedbranches'])
+    ]);
+    if (wantedBranch && !rowBranches.includes('all') && !rowBranches.includes('allbranches') && !rowBranches.includes(wantedBranch)) return;
+    add(getValByHeader(row, ['email', 'mailid']), getValByHeader(row, ['fullname', 'username', 'name']), role);
+  });
+  add(getUserEmailById('U003') || 'gifty@ipcsglobal.com', 'Gifty', 'Administration');
+  add(getUserEmailById('U002') || 'rakesh@ipcsglobal.com', 'Rakesh', 'Administration');
+  return [...recipients.values()].sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
 };
 
 const getAllTpoEmails = () => {
@@ -719,25 +764,281 @@ const sendCompanyOpeningDailyReport = async ({ reportDate, openingRows, cache })
   }
 };
 
-const sendMailAndLog = async (mailOptions, logDetails) => {
-  const mysqlBackendActive = String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() === 'true';
+const sendMailAndLog = async (mailOptions, logDetails, sendDetails = {}) => {
+  const mysqlEmailPersistence = String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
   try {
     const result = await sendIPCSMail(mailOptions, {
       category: logDetails?.category || 'placement',
       queueContext: logDetails?.queueContext,
-      logDetails
+      logDetails,
+      ...sendDetails
     });
-    if (!mysqlBackendActive) {
+    if (!mysqlEmailPersistence) {
       await logMailToSheet(logDetails?.name, logDetails?.email, logDetails?.type, mailOptions.subject, result?.queued ? `Queued: ${result.queueId}` : 'Success');
     }
     return result || { queued: false };
   } catch (err) {
-    if (!mysqlBackendActive) {
+    if (!mysqlEmailPersistence) {
       await logMailToSheet(logDetails?.name, logDetails?.email, logDetails?.type, mailOptions.subject, `${mailErrorStatus(err)}: ${err.message}`);
     }
     console.error("Mail Dispatch Error:", err);
     throw err;
   }
+};
+
+const REFERRAL_MAIL_LOG_HEADERS = ['Period', 'Branch', 'Idempotency Key', 'Status', 'Registered Students', 'Referrals Listed', 'Recipient', 'Delivery Reference', 'Updated At', 'Error'];
+const referralEmailAddress = value => {
+  const email = String(value || '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+};
+const getReferralBranchRecipient = async (branch, cache) => {
+  const wanted = normalizePlacementText(normalizeBranch(branch));
+  if (useMysqlTpoUserManagement()) {
+    const branches = await mysqlBranches.listBranches();
+    const branchRow = branches.find(row => normalizePlacementText(normalizeBranch(row.branch)) === wanted);
+    const configuredEmail = referralEmailAddress(branchRow?.email);
+    if (configuredEmail) return configuredEmail;
+    const recipients = await mysqlEvents.eventRecipients({ branch });
+    return referralEmailAddress(recipients?.branchManager);
+  }
+  const branchRow = (cache?.branches || []).find(row => {
+    const value = getValByHeader(row, ['branch', 'branchname', 'name']);
+    return normalizePlacementText(normalizeBranch(value)) === wanted;
+  });
+  return referralEmailAddress(getValByHeader(branchRow, ['email', 'branch email', 'branchmail', 'mailid']))
+    || referralEmailAddress(getBranchManagerEmail(branch));
+};
+const referralPeriodKey = date => {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}`;
+};
+const previousIndiaMonth = now => {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(now);
+  const values = Object.fromEntries(parts.map(part => [part.type, Number(part.value)]));
+  const start = new Date(Date.UTC(values.year, values.month - 2, 1, 12));
+  return { key: referralPeriodKey(start), label: start.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' }) };
+};
+const ensureReferralMailLog = async () => {
+  await loadDocInfo();
+  let sheet = doc.sheetsByTitle.Referral_Mailing_Log;
+  if (!sheet) sheet = await doc.addSheet({ title: 'Referral_Mailing_Log', headerValues: REFERRAL_MAIL_LOG_HEADERS });
+  if (!Array.isArray(sheet._headerValues) || !sheet._headerValues.length) await sheet.loadHeaderRow();
+  const headers = [...(sheet.headerValues || [])];
+  const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const missing = REFERRAL_MAIL_LOG_HEADERS.filter(header => !headers.some(existing => normalize(existing) === normalize(header)));
+  if (missing.length) {
+    const requiredColumns = headers.length + missing.length;
+    if ((Number(sheet.columnCount) || 0) < requiredColumns) await sheet.resize({ columnCount: requiredColumns });
+    await sheet.setHeaderRow([...headers, ...missing]);
+    await sheet.loadHeaderRow();
+  }
+  return sheet;
+};
+const updateReferralMailLog = async (row, updates) => {
+  Object.entries(updates).forEach(([key, value]) => row.set(key, value ?? ''));
+  await row.save();
+};
+const referralMailHtml = (branch, monthLabel, students, referralCount) => {
+  const rows = students.map((student, index) => {
+    const referrals = [
+      { name: student.friend1Name, phone: student.friend1Phone },
+      { name: student.friend2Name, phone: student.friend2Phone }
+    ];
+    const referralCells = referrals.map((referral, referralIndex) => `<div style="margin:0 0 7px;padding:9px 11px;background:#f4f7fb;border:1px solid #e5ebf2;border-radius:8px"><span style="display:block;color:#7a8797;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase">Referral ${referralIndex + 1}</span><strong style="color:#14263b;font-size:12px">${escapeEventHtml(referral.name || 'Not provided')}</strong><span style="display:block;color:#53657a;font-size:11px;margin-top:2px">${escapeEventHtml(referral.phone || 'No contact provided')}</span></div>`).join('');
+    return `<tr><td style="padding:13px 12px;border-bottom:1px solid #e8edf3;color:#6b7b8d;font-size:11px;vertical-align:top">${index + 1}</td><td style="padding:13px 12px;border-bottom:1px solid #e8edf3;vertical-align:top"><strong style="display:block;color:#14263b;font-size:13px">${escapeEventHtml(student.name || 'Student')}</strong><span style="display:block;color:#53657a;font-size:11px;margin-top:4px">${escapeEventHtml(student.course || 'Course not recorded')}</span><span style="display:block;color:#53657a;font-size:11px;margin-top:3px">${escapeEventHtml(student.phone || 'Contact not recorded')}</span></td><td style="padding:13px 12px;border-bottom:1px solid #e8edf3;vertical-align:top">${referralCells}</td></tr>`;
+  }).join('');
+  return `<div style="margin:0;padding:28px 12px;background:#edf2f7;font-family:Arial,Helvetica,sans-serif;color:#26384b"><table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;max-width:820px;margin:0 auto;background:#fff;border:1px solid #dce5ed;border-radius:16px;overflow:hidden"><tr><td style="padding:27px 30px;background:#102b3e;border-bottom:4px solid #1ab6a5"><div style="font-size:11px;letter-spacing:.18em;font-weight:700;color:#79ded0">IPCS GLOBAL · TALENZO</div><h1 style="margin:10px 0 5px;color:#fff;font-size:24px;line-height:1.2">Monthly student referrals</h1><div style="color:#c8d8e5;font-size:14px">${escapeEventHtml(branch)} · ${escapeEventHtml(monthLabel)}</div></td></tr><tr><td style="padding:27px 30px"><p style="margin:0 0 9px;font-size:15px;color:#14263b;font-weight:700">Dear Branch Team,</p><p style="margin:0 0 20px;color:#526477;font-size:13px;line-height:1.7">Here is the monthly account-registration referral list for <strong>${escapeEventHtml(branch)}</strong>. Please follow up with the students and their referrals through the appropriate branch team.</p><table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin-bottom:21px"><tr><td style="width:50%;padding:15px 17px;background:#eef8f6;border:1px solid #d8eee9;border-radius:10px"><span style="display:block;color:#55756f;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase">Students registered</span><strong style="display:block;margin-top:5px;color:#087c70;font-size:25px">${students.length}</strong></td><td style="width:12px"></td><td style="width:50%;padding:15px 17px;background:#f1f3fc;border:1px solid #e0e5f5;border-radius:10px"><span style="display:block;color:#68749c;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase">Referrals provided</span><strong style="display:block;margin-top:5px;color:#495cb0;font-size:25px">${referralCount}</strong></td></tr></table><table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border:1px solid #e4eaf0;border-radius:10px;overflow:hidden"><thead><tr style="background:#f4f7fa"><th align="left" style="padding:11px 12px;color:#4a5c70;font-size:10px;letter-spacing:.08em;text-transform:uppercase">No.</th><th align="left" style="padding:11px 12px;color:#4a5c70;font-size:10px;letter-spacing:.08em;text-transform:uppercase">Registered student</th><th align="left" style="padding:11px 12px;color:#4a5c70;font-size:10px;letter-spacing:.08em;text-transform:uppercase">Referrals</th></tr></thead><tbody>${rows}</tbody></table><p style="margin:22px 0 0;color:#526477;font-size:13px;line-height:1.6">Thank you for helping IPCS students grow their professional networks.</p><p style="margin:14px 0 0;color:#526477;font-size:13px">Regards,<br><strong style="color:#14263b">IPCS Global · Student Relations</strong></p></td></tr><tr><td style="padding:13px 30px;background:#f7f9fb;color:#8290a0;font-size:10px">Automated monthly report · ${escapeEventHtml(monthLabel)} · Please reply to the sender for corrections.</td></tr></table></div>`;
+};
+const referralPeriod = (requestedPeriod, now) => {
+  const supplied = String(requestedPeriod || '').trim();
+  if (supplied && !/^\d{4}-(0[1-9]|1[0-2])$/.test(supplied)) {
+    throw Object.assign(new Error('Choose a valid completed month in YYYY-MM format.'), { status: 400 });
+  }
+  const period = supplied || previousIndiaMonth(now).key;
+  if (period >= referralPeriodKey(now)) {
+    throw Object.assign(new Error('Referral reports can only be prepared for a completed month.'), { status: 400 });
+  }
+  const [year, month] = period.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, 1, 12));
+  return { key: period, label: date.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' }) };
+};
+const referralMailText = (branch, monthLabel, students, referralCount) => [
+  `Monthly student referrals — ${branch} — ${monthLabel}`, '',
+  `Students registered: ${students.length}`, `Referrals provided: ${referralCount}`, '',
+  ...students.flatMap((student, index) => [
+    `${index + 1}. ${student.name || 'Student'} · ${student.course || 'Course not recorded'} · ${student.phone || 'Contact not recorded'}`,
+    `   Referral 1: ${student.friend1Name || 'Not provided'} · ${student.friend1Phone || 'No contact provided'}`,
+    `   Referral 2: ${student.friend2Name || 'Not provided'} · ${student.friend2Phone || 'No contact provided'}`,
+    ''
+  ])
+].join('\n');
+const collectMonthlyReferralReports = async ({ now = new Date(), period: requestedPeriod } = {}) => {
+  let cache = getCache();
+  if (!useMysqlStudentDirectory() && (!cache?.students || cache.cacheSheetHealth?.students !== true)) {
+    await refreshCache();
+    cache = getCache();
+  }
+  const studentRows = useMysqlStudentDirectory()
+    ? (await mysqlStudentDirectory.loadDirectoryRows()).students
+    : cache?.students;
+  if (!Array.isArray(studentRows)) throw new Error(`Student registration data is not available from ${useMysqlStudentDirectory() ? 'MySQL' : 'the student workbook'}. No referral email was sent.`);
+
+  const { key: period, label: monthLabel } = referralPeriod(requestedPeriod, now);
+  const grouped = new Map();
+  for (const row of studentRows) {
+    const registeredAt = getValByHeader(row, ['timestamp', 'accountcreatedat', 'createdat', 'registrationdate']) || row.accountCreatedAt;
+    const registeredDate = safeParseDate(registeredAt);
+    if (!registeredDate || referralPeriodKey(registeredDate) !== period) continue;
+    const branch = String(getValByHeader(row, ['branch', 'sittingbranch']) || '').trim();
+    const branchKey = normalizePlacementText(normalizeBranch(branch));
+    if (!branch || !branchKey) continue;
+    if (!grouped.has(branchKey)) grouped.set(branchKey, { branch, students: [] });
+    grouped.get(branchKey).students.push({
+      name: getValByHeader(row, ['name', 'studentname']),
+      course: getValByHeader(row, ['course', 'program']),
+      phone: getValByHeader(row, ['phone', 'contactnumber', 'mobilenumber', 'contact']),
+      friend1Name: getValByHeader(row, ['namefriend1', 'friend1name', 'name1', 'referral1name']),
+      friend1Phone: getValByHeader(row, ['contactnumberfriend1', 'friend1contact', 'friend1phone', 'contact1', 'referral1contact']),
+      friend2Name: getValByHeader(row, ['namefriend2', 'friend2name', 'name2', 'referral2name']),
+      friend2Phone: getValByHeader(row, ['contactnumberfriend2', 'friend2contact', 'friend2phone', 'contact2', 'referral2contact'])
+    });
+  }
+
+  const mysqlEmailPersistence = String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
+  let ledgerRows = [];
+  let mailLedgerError = '';
+  if (mysqlEmailPersistence) {
+    const mysqlPool = require('./mysqlPool');
+    try {
+      const [rows] = await mysqlPool.query('SELECT idempotency_key, status FROM email_outbox WHERE idempotency_key LIKE ?', [`referral-monthly:${period}:%`]);
+      ledgerRows = rows.map(row => ({ _idempotencyKey: row.idempotency_key, Status: row.status }));
+    } catch (error) {
+      mailLedgerError = String(error.message || error).slice(0, 300);
+    }
+  } else {
+    await loadDocInfo();
+    const ledger = doc.sheetsByTitle.Referral_Mailing_Log;
+    if (ledger) {
+      if (!Array.isArray(ledger._headerValues) || !ledger._headerValues.length) await ledger.loadHeaderRow();
+      ledgerRows = await ledger.getRows();
+    }
+  }
+
+  const reports = [];
+  for (const [branchKey, group] of grouped) {
+    const recipient = await getReferralBranchRecipient(group.branch, cache);
+    const keyHash = createHash('sha256').update(branchKey).digest('hex').slice(0, 18);
+    const idempotencyKey = `referral-monthly:${period}:${keyHash}`;
+    const logRow = ledgerRows.find(row => (row._idempotencyKey || getValByHeader(row, ['idempotencykey'])) === idempotencyKey);
+    const status = String(logRow?.Status || getValByHeader(logRow, ['status']) || '').toUpperCase();
+    const referralCount = group.students.reduce((total, student) => total + Number(Boolean(student.friend1Name || student.friend1Phone)) + Number(Boolean(student.friend2Name || student.friend2Phone)), 0);
+    const cc = ['ajith@ipcsglobal.com', 'gifty@ipcsglobal.com', 'rakesh@ipcsglobal.com'].filter(email => email !== recipient);
+    const subject = `IPCS Global · Monthly referrals · ${group.branch} · ${monthLabel}`;
+    const emailHtml = referralMailHtml(group.branch, monthLabel, group.students, referralCount);
+    const reviewHash = createHash('sha256').update(JSON.stringify({ recipient, cc, subject, emailHtml })).digest('hex');
+    reports.push({
+      branch: group.branch, recipient, cc, subject, period, monthLabel,
+      registeredStudents: group.students.length, referralCount, students: group.students,
+      emailHtml,
+      emailText: referralMailText(group.branch, monthLabel, group.students, referralCount),
+      status: status || (mailLedgerError ? 'EMAIL_STORE_UNAVAILABLE' : recipient ? 'READY' : 'NO_RECIPIENT'), idempotencyKey,
+      reviewHash,
+      sendBlocked: Boolean(mailLedgerError) || ['SENDING', 'SENT', 'QUEUED', 'REVIEW', 'PENDING'].includes(status),
+      mailLedgerError,
+    });
+  }
+  return { period, monthLabel, source: useMysqlStudentDirectory() ? 'MySQL' : 'Google Sheets', reports };
+};
+
+exports.getMonthlyReferralPreview = async (req, res) => {
+  try {
+    const preview = await collectMonthlyReferralReports({ period: req.query?.month });
+    return res.json({ success: true, ...preview });
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, message: error.message || 'Could not prepare the referral email preview.' });
+  }
+};
+
+exports.sendMonthlyReferralPreviewedBranch = async (req, res) => {
+  try {
+    const month = String(req.body?.month || '').trim();
+    const branch = String(req.body?.branch || '').trim();
+    const expectedPreviewHash = String(req.body?.reviewHash || '').trim();
+    if (!branch) return res.status(400).json({ success: false, message: 'Choose one branch from the reviewed preview before sending.' });
+    if (!/^[a-f0-9]{64}$/i.test(expectedPreviewHash)) return res.status(400).json({ success: false, message: 'Refresh the email preview before sending.' });
+    const result = await exports.sendMonthlyReferralEmails({ period: month, branch, expectedPreviewHash });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, message: error.message || 'The reviewed referral report could not be sent.' });
+  }
+};
+
+exports.sendMonthlyReferralEmails = async ({ now = new Date(), period: requestedPeriod, branch: requestedBranch = '', expectedPreviewHash = '' } = {}) => {
+  const preview = await collectMonthlyReferralReports({ now, period: requestedPeriod });
+  const wantedBranch = normalizePlacementText(normalizeBranch(requestedBranch));
+  const reports = wantedBranch
+    ? preview.reports.filter(report => normalizePlacementText(normalizeBranch(report.branch)) === wantedBranch)
+    : preview.reports;
+  if (wantedBranch && !reports.length) {
+    return { period: preview.period, branchCount: 0, sent: 0, queued: 0, skipped: 1, deliveries: [{ branch: requestedBranch, status: 'skipped', reason: 'No students were registered for that branch during the selected month.' }] };
+  }
+  if (expectedPreviewHash) {
+    const reviewed = reports[0];
+    if (!reviewed || reviewed.reviewHash !== expectedPreviewHash) {
+      throw Object.assign(new Error('The report data or recipients changed after the preview. Refresh it and review the updated email before sending.'), { status: 409 });
+    }
+    if (reviewed.sendBlocked) {
+      throw Object.assign(new Error(`This branch report is already ${reviewed.status.toLowerCase()} for the selected month.`), { status: 409 });
+    }
+  }
+
+  const mysqlEmailPersistence = String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
+  const ledger = mysqlEmailPersistence ? null : await ensureReferralMailLog();
+  const ledgerRows = ledger ? await ledger.getRows() : [];
+  const deliveries = [];
+  for (const report of reports) {
+    const { branch, recipient, cc, subject, emailHtml, emailText, students, referralCount, idempotencyKey } = report;
+    const branchKey = normalizePlacementText(normalizeBranch(branch));
+    if (!recipient) {
+      deliveries.push({ branch, status: 'skipped', reason: 'No branch mailbox or branch manager email is configured.' });
+      continue;
+    }
+    let logRow = ledgerRows.find(row => getValByHeader(row, ['idempotencykey']) === idempotencyKey);
+    const currentStatus = String(getValByHeader(logRow, ['status']) || '').toUpperCase();
+    if (['SENDING', 'SENT', 'QUEUED', 'REVIEW'].includes(currentStatus)) {
+      deliveries.push({ branch, status: currentStatus.toLowerCase(), reason: 'A delivery record already exists for this branch and month.' });
+      continue;
+    }
+    if (ledger) {
+      const reservation = {
+        Period: preview.period, Branch: branch, 'Idempotency Key': idempotencyKey, Status: 'SENDING',
+        'Registered Students': students.length, 'Referrals Listed': referralCount,
+        Recipient: recipient, 'Delivery Reference': '', 'Updated At': formatIndiaTimestamp(), Error: ''
+      };
+      if (logRow) await updateReferralMailLog(logRow, reservation);
+      else {
+        logRow = await ledger.addRow(reservation);
+        ledgerRows.push(logRow);
+      }
+    }
+    try {
+      const delivery = await sendMailAndLog({
+        from: { name: 'IPCS Global · Student Relations' }, to: recipient, cc, subject, text: emailText,
+        html: emailHtml
+      }, { name: `${branch} referral report`, email: recipient, type: 'Monthly student referral report', category: 'portal' }, {
+        idempotencyKey, relatedEntityType: 'monthly_referral_report', relatedEntityId: `${preview.period}:${branchKey}`
+      });
+      const status = delivery?.queued ? 'QUEUED' : 'SENT';
+      if (ledger) await updateReferralMailLog(logRow, { Status: status, 'Delivery Reference': delivery?.queueId || delivery?.messageId || '', 'Updated At': formatIndiaTimestamp(), Error: '' });
+      deliveries.push({ branch, status: status.toLowerCase(), recipient, students: students.length, referrals: referralCount });
+    } catch (error) {
+      const uncertain = isMailDeliveryUncertain(error);
+      if (ledger) await updateReferralMailLog(logRow, { Status: uncertain ? 'REVIEW' : 'FAILED', 'Updated At': formatIndiaTimestamp(), Error: String(error.message || error).slice(0, 500) });
+      deliveries.push({ branch, status: uncertain ? 'review' : 'failed', recipient, reason: String(error.message || error).slice(0, 240) });
+    }
+  }
+  return { period: preview.period, branchCount: reports.length, sent: deliveries.filter(item => item.status === 'sent').length, queued: deliveries.filter(item => item.status === 'queued').length, skipped: deliveries.filter(item => item.status === 'skipped').length, deliveries };
 };
 
 const sendMysqlInquiryMail = async (mailOptions, { category, name, email, type, inquiryId }) => {
@@ -755,7 +1056,9 @@ const sendMysqlInquiryMail = async (mailOptions, { category, name, email, type, 
 };
 
 const sendEventMail = async (mailOptions, logDetails) => {
-  if (!useMysqlTpoEvents()) return sendMailAndLog(mailOptions, logDetails);
+  // Talentino remains Sheet-backed until its schedule and attendance tables
+  // are migrated, even when placement-drive events have moved to MySQL.
+  if (!useMysqlTpoEvents() || String(logDetails?.category || '').toLowerCase() === 'portal') return sendMailAndLog(mailOptions, logDetails);
   if (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() !== 'true'
     || String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() !== 'true') {
     throw new Error('MySQL event notifications require MYSQL_ENABLED=true and MYSQL_EMAIL_ENABLED=true; no Sheets mail fallback was attempted.');
@@ -810,7 +1113,11 @@ const checkAndSendStudentMails = async (studentData, newStatus, interviewDetails
   let ccArray = [];
 
   if (status === 'interview scheduled') {
-    ccArray = [scheduledTpoEmail, assignedTpoEmail];
+    const allowedCc = new Set(getInterviewCcOptionsForBranch(studentData.branch).map(item => item.email));
+    const requestedCc = (Array.isArray(interviewDetails.selectedCcEmails) ? interviewDetails.selectedCcEmails : [])
+      .map(value => String(value || '').trim().toLowerCase())
+      .filter(email => allowedCc.has(email));
+    ccArray = [scheduledTpoEmail, assignedTpoEmail, ...requestedCc];
   } else if (status === 'interview not attended' || status.includes('student rejected') || status.includes('offer rejected')) {
     if ((status === 'interview not attended' && noAttendCount >= 3) || 
         ((status.includes('student rejected') || status.includes('offer rejected')) && rejectCount >= 3)) {
@@ -822,7 +1129,7 @@ const checkAndSendStudentMails = async (studentData, newStatus, interviewDetails
     ccArray = [currentUserEmail, assignedTpoEmail];
   }
 
-  const ccList = [...new Set(ccArray)].filter(Boolean).join(',');
+  const ccList = [...new Set(ccArray.map(value => String(value || '').trim().toLowerCase()).filter(Boolean))].join(',');
 
   let subject = ''; let html = ''; let mailType = ''; let attachments = []; 
   const refId = Math.floor(10000 + Math.random() * 90000); 
@@ -2850,7 +3157,7 @@ exports.updateApplication = async (req, res) => {
     }
   }
   const rowNumber = parseInt(req.body.rowNumber);
-  const { status, remarks, datePlaced, packageLpa, joiningStatus, currentUserEmail, interviewDate, interviewTime, interviewVenue } = req.body;
+  const { status, remarks, datePlaced, packageLpa, joiningStatus, currentUserEmail, interviewDate, interviewTime, interviewVenue, selectedCcEmails } = req.body;
   
   let fullApp = {};
   if (typeof req.body.fullApp === 'string') {
@@ -3121,7 +3428,7 @@ exports.updateApplication = async (req, res) => {
           await checkAndSendStudentMails({
             name: sName, roll: sRoll, email: sMail, company: sCompany,
             position: sPosition, tpoName: sTpo, branch: sBranch, jobId: sJobId
-          }, nextStatus, { date: nextInterviewDate, time: nextInterviewTime, venue: nextInterviewVenue }, currentUserEmail);
+          }, nextStatus, { date: nextInterviewDate, time: nextInterviewTime, venue: nextInterviewVenue, selectedCcEmails }, currentUserEmail);
         } catch (error) {
           emailWarning = `The placement update was saved, but the student email could not be sent: ${error.message}`;
         }
@@ -3545,7 +3852,7 @@ const escapePlacementMailHtml = value => String(value || '').replace(/[&<>"']/g,
 
 exports.addDirectInterview = async (req, res) => {
   const user = req.portalUser;
-  const { candidateName, candidateEmail, candidatePhone, candidateRoll, candidateBranch, candidateCourse, candidateResume, company, position, interviewDate, interviewTime, interviewVenue, remarks } = req.body || {};
+  const { candidateName, candidateEmail, candidatePhone, candidateRoll, candidateBranch, candidateCourse, candidateResume, company, position, interviewDate, interviewTime, interviewVenue, remarks, selectedCcEmails } = req.body || {};
   if (!isPlacementOfficer(user)) return res.status(403).json({ success: false, message: 'Only a placement officer can create a direct interview referral.' });
   if (!String(candidateName || '').trim() || !String(candidateEmail || '').trim() || !String(company || '').trim() || !String(position || '').trim() || !interviewDate || !interviewTime || !String(interviewVenue || '').trim()) {
     return res.status(400).json({ success: false, message: 'Enter the candidate name and email, then complete the company, position, interview date, time, and venue.' });
@@ -3633,7 +3940,7 @@ exports.addDirectInterview = async (req, res) => {
     let emailWarning = '';
     if (studentData.email) {
       try {
-        const mailResult = await checkAndSendStudentMails({ ...studentData, company: String(company).trim(), position: String(position).trim(), jobId: resolvedJobId, tpoName }, 'Interview Scheduled', { date: cleanInterviewDate, time: cleanInterviewTime, venue: interviewVenue }, user?.email || '');
+        const mailResult = await checkAndSendStudentMails({ ...studentData, company: String(company).trim(), position: String(position).trim(), jobId: resolvedJobId, tpoName }, 'Interview Scheduled', { date: cleanInterviewDate, time: cleanInterviewTime, venue: interviewVenue, selectedCcEmails }, user?.email || '');
         emailQueued = Boolean(mailResult?.queued);
         emailSent = !emailQueued;
         if (emailQueued) emailWarning = 'Interview recorded; the invitation email is queued for delivery.';
@@ -6024,6 +6331,19 @@ exports.getTalentino = async (req, res) => {
   const attendanceRows = Array.isArray(cache.tAtt) ? cache.tAtt : [];
   const studentRows = Array.isArray(cache.students) ? cache.students : [];
   const scheduleRows = Array.isArray(cache.tSched) ? cache.tSched : [];
+  let onlineRequestRows = [];
+  try {
+    await loadDocInfo();
+    const onlineSheet = doc.sheetsByTitle[TALENTINO_ONLINE_ATTENDANCE_SHEET];
+    if (onlineSheet) onlineRequestRows = await onlineSheet.getRows();
+  } catch (error) {
+    console.error('[TALENTINO] Online attendance review list is temporarily unavailable:', error.message);
+  }
+  const onlineRequests = onlineRequestRows.map(readOnlineTalentinoRequest).filter(request =>
+    request.requestId && (isPlacementTrackerAdmin(actor) || isPlacementTrackerTpo(actor)
+      ? hasPlacementBranchAccess(request.branch, actor)
+      : hasAccess(request.branch, request.course, role, assignedBranchesArray, assignedCourse, actor.department))
+  );
   const getTalentinoValue = createTalentinoAttendanceValueReader(attendanceRows);
   const studentsByRoll = new Map();
   const studentsByName = new Map();
@@ -6061,7 +6381,16 @@ exports.getTalentino = async (req, res) => {
     return allowed ? { row, match, schedule, branch: rowBranch } : null;
   }).filter(Boolean).map(({ row, match, schedule, branch }) => {
     const date = getTalentinoValue(row, ['timestamp', 'date', 'time', 'present check-ins date']);
-    return { name: getTalentinoValue(row, ['name', 'student']), branch, date, rating: getTalentinoValue(row, ['rating']), notes: getTalentinoValue(row, ['notes', 'remark']), tpo: getTalentinoValue(row, ['tpo', 'placementofficer', 'conductedby', 'createdby']) || getTalentinoValue(schedule, ['tpo', 'placementofficer', 'conductedby', 'createdby']), sessionId: getTalentinoValue(row, ['sessionid', 'eventid', 'event id']) || getTalentinoValue(schedule, ['sessionid', 'eventid', 'event id']), sessionMatchType: match.matchType };
+    return { name: getTalentinoValue(row, ['name', 'student']), branch, date, rating: getTalentinoValue(row, ['rating']), notes: getTalentinoValue(row, ['notes', 'remark']), attendanceStatus: 'Present', attendanceMode: 'Offline', tpo: getTalentinoValue(row, ['tpo', 'placementofficer', 'conductedby', 'createdby']) || getTalentinoValue(schedule, ['tpo', 'placementofficer', 'conductedby', 'createdby']), sessionId: getTalentinoValue(row, ['sessionid', 'eventid', 'event id']) || getTalentinoValue(schedule, ['sessionid', 'eventid', 'event id']), sessionMatchType: match.matchType };
+  });
+  onlineRequests.filter(request => ['present', 'absent'].includes(request.status.toLowerCase())).forEach(request => {
+    records.push({
+      name: request.name, email: request.email, roll: request.roll, branch: request.branch,
+      course: request.course, date: request.markedAt || request.sessionDate, rating: '',
+      notes: request.reviewerNotes || (request.status.toLowerCase() === 'present' ? 'Online attendance reviewed by TPO.' : 'Marked absent by TPO.'),
+      attendanceStatus: request.status, attendanceMode: 'Online', tpo: request.reviewedBy,
+      sessionId: request.sessionId, sessionTitle: request.sessionTitle, sessionMatchType: 'session id'
+    });
   });
   const sessions = scheduleRows.map(row => {
     const branch = getValByHeader(row, ['conductedin', 'branch', 'sittingbranch']);
@@ -6074,7 +6403,8 @@ exports.getTalentino = async (req, res) => {
     const location = getValByHeader(row, ['location', 'venue', 'eventhappeningin']);
     const status = getValByHeader(row, ['status', 'sessionstatus']) || 'Scheduled';
     const description = getValByHeader(row, ['description', 'descripation', 'notes', 'remark']);
-    return { branch, course, date, tpo, sessionId, title, time, location, status, description };
+    const attendanceMode = getValByHeader(row, ['attendancemode', 'sessionmode', 'deliverymode']) || 'Offline';
+    return { branch, course, date, tpo, sessionId, title, time, location, status, description, attendanceMode };
   }).filter(session => {
     if (!session.branch || !session.date) return false;
     if (/cancel|deleted|rejected/.test(normalizePlacementText(session.status || ''))) return false;
@@ -6096,6 +6426,7 @@ exports.getTalentino = async (req, res) => {
     dates: Array.from(dates).sort().reverse(),
     records: records.reverse(),
     sessions: sessions.reverse(),
+    onlineAttendanceRequests: onlineRequests.filter(request => request.status.toLowerCase() === 'pending').reverse(),
     dataMeta: {
       attendanceHealthy: cache.cacheSheetHealth?.tAtt === true,
       scheduleHealthy: cache.cacheSheetHealth?.tSched === true,
@@ -6105,11 +6436,46 @@ exports.getTalentino = async (req, res) => {
       scheduleLastSuccessfulSyncAt: cache.cacheSheetUpdatedAt?.tSched || '',
       visibleAttendanceRows: records.length,
       visibleScheduledSessions: sessions.length,
+      pendingOnlineAttendanceRows: onlineRequests.filter(request => request.status.toLowerCase() === 'pending').length,
       scheduleBackfillAdded: scheduleBackfill?.added || 0,
       scheduleBackfillUpdated: scheduleBackfill?.updated || 0,
       scheduleSyncError: scheduleBackfillError
     }
   });
+};
+
+exports.reviewOnlineTalentinoAttendance = async (req, res) => {
+  const actor = req.portalUser || {};
+  if (!isPlacementTrackerAdmin(actor) && !isPlacementTrackerTpo(actor)) {
+    return res.status(403).json({ success: false, message: 'Only admins and TPOs can review online Talentino attendance.' });
+  }
+  const requestId = String(req.params?.requestId || '').trim();
+  const decision = String(req.body?.status || '').trim().toLowerCase();
+  if (!requestId || !['present', 'absent'].includes(decision)) {
+    return res.status(400).json({ success: false, message: 'Choose Present or Absent for a valid attendance request.' });
+  }
+  try {
+    const sheet = await ensureTalentinoOnlineAttendanceSheet();
+    const rows = await sheet.getRows();
+    const row = rows.find(item => readOnlineTalentinoRequest(item).requestId === requestId);
+    if (!row) return res.status(404).json({ success: false, message: 'Online attendance request was not found.' });
+    const request = readOnlineTalentinoRequest(row);
+    if (!isPlacementTrackerAdmin(actor) && !hasPlacementBranchAccess(request.branch, actor)) {
+      return res.status(403).json({ success: false, message: 'This request belongs to a branch outside your assigned access.' });
+    }
+    if (request.status.toLowerCase() !== 'pending') {
+      return res.status(409).json({ success: false, message: `This request was already reviewed as ${request.status}.` });
+    }
+    row.set('Status', decision === 'present' ? 'Present' : 'Absent');
+    row.set('Reviewed By', String(actor.name || actor.email || 'TPO').trim());
+    row.set('Reviewed At', formatIndiaTimestamp());
+    row.set('Reviewer Notes', String(req.body?.notes || '').trim().slice(0, 500));
+    await row.save();
+    return res.json({ success: true, message: `Online Talentino attendance marked ${decision}.`, request: { ...request, status: decision === 'present' ? 'Present' : 'Absent' } });
+  } catch (error) {
+    console.error('[TALENTINO] Online attendance review failed:', error.message);
+    return res.status(503).json({ success: false, message: `Could not save the attendance review: ${String(error.message || error).slice(0, 240)}` });
+  }
 };
 
 const TALENTINO_DAILY_REPORT_LOG = 'Talentino_Daily_Report_Log';
@@ -6406,8 +6772,53 @@ const ensureEventHeaders = async (sheet, titles) => {
 const TALENTINO_SCHEDULE_FIELDS = [
   { key: 'date', header: 'Date of Talentino', aliases: ['dateoftalentino', 'date', 'sessiondate', 'dateoftheevent', 'timestamp'] },
   { key: 'tpo', header: 'Conducted By', aliases: ['conductedby', 'tpo', 'placementofficer', 'createdby'] },
-  { key: 'branch', header: 'Conducted in', aliases: ['conductedin', 'branch', 'sittingbranch'] }
+  { key: 'branch', header: 'Conducted in', aliases: ['conductedin', 'branch', 'sittingbranch'] },
+  { key: 'eventId', header: 'Session ID', aliases: ['sessionid', 'eventid', 'eventreference', 'sessionkey'] },
+  { key: 'title', header: 'Session Title', aliases: ['sessiontitle', 'title', 'topic'] },
+  { key: 'time', header: 'Session Time', aliases: ['sessiontime', 'time', 'timeoftheevent', 'starttime'] },
+  { key: 'location', header: 'Session Location', aliases: ['sessionlocation', 'location', 'venue', 'eventhappeningin'] },
+  { key: 'description', header: 'Session Description', aliases: ['sessiondescription', 'description', 'descripation', 'notes'] },
+  { key: 'attendanceMode', header: 'Attendance Mode', aliases: ['attendancemode', 'sessionmode', 'deliverymode', 'mode'] },
+  { key: 'status', header: 'Session Status', aliases: ['sessionstatus', 'status'] }
 ];
+const TALENTINO_ONLINE_ATTENDANCE_SHEET = 'Talentino_Online_Attendance';
+const TALENTINO_ONLINE_ATTENDANCE_HEADERS = [
+  'Attendance Request ID', 'Session ID', 'Session Title', 'Session Date', 'Student Email',
+  'Student Name', 'Roll Number', 'Branch', 'Course', 'Marked At', 'Status',
+  'Reviewed By', 'Reviewed At', 'Reviewer Notes'
+];
+const ensureTalentinoOnlineAttendanceSheet = async () => {
+  await loadDocInfo();
+  let sheet = doc.sheetsByTitle[TALENTINO_ONLINE_ATTENDANCE_SHEET];
+  if (!sheet) sheet = await doc.addSheet({ title: TALENTINO_ONLINE_ATTENDANCE_SHEET, headerValues: TALENTINO_ONLINE_ATTENDANCE_HEADERS });
+  if (!Array.isArray(sheet._headerValues) || !sheet._headerValues.length) await sheet.loadHeaderRow();
+  const current = [...(sheet.headerValues || [])];
+  const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const missing = TALENTINO_ONLINE_ATTENDANCE_HEADERS.filter(header => !current.some(value => normalize(value) === normalize(header)));
+  if (missing.length) {
+    const requiredColumns = current.length + missing.length;
+    if ((Number(sheet.columnCount) || 0) < requiredColumns) await sheet.resize({ columnCount: requiredColumns });
+    await sheet.setHeaderRow([...current, ...missing]);
+    await sheet.loadHeaderRow();
+  }
+  return sheet;
+};
+const readOnlineTalentinoRequest = row => ({
+  requestId: String(getValByHeader(row, ['attendance request id', 'request id', 'id']) || '').trim(),
+  sessionId: String(getValByHeader(row, ['session id', 'event id']) || '').trim(),
+  sessionTitle: String(getValByHeader(row, ['session title', 'title']) || '').trim(),
+  sessionDate: String(getValByHeader(row, ['session date', 'date']) || '').trim(),
+  email: String(getValByHeader(row, ['student email', 'email']) || '').trim().toLowerCase(),
+  name: String(getValByHeader(row, ['student name', 'name']) || '').trim(),
+  roll: String(getValByHeader(row, ['roll number', 'roll']) || '').trim(),
+  branch: String(getValByHeader(row, ['branch']) || '').trim(),
+  course: String(getValByHeader(row, ['course']) || '').trim(),
+  markedAt: String(getValByHeader(row, ['marked at', 'submitted at']) || '').trim(),
+  status: String(getValByHeader(row, ['status', 'attendance status']) || 'Pending').trim(),
+  reviewedBy: String(getValByHeader(row, ['reviewed by']) || '').trim(),
+  reviewedAt: String(getValByHeader(row, ['reviewed at']) || '').trim(),
+  reviewerNotes: String(getValByHeader(row, ['reviewer notes', 'notes']) || '').trim()
+});
 let talentinoBackfillPromise = null;
 let talentinoBackfillResult = null;
 let talentinoBackfillCompletedAt = 0;
@@ -6466,7 +6877,14 @@ const talentinoScheduleRowData = (event, sheet) => {
   const values = {
     date: event.date || '',
     tpo: event.tpo || '',
-    branch: event.branch || ''
+    branch: event.branch || '',
+    eventId: event.eventId || event.eventKey || '',
+    title: event.title || '',
+    time: event.time || '',
+    location: event.location || '',
+    description: event.description || '',
+    attendanceMode: event.attendanceMode || 'Offline',
+    status: event.status || 'Scheduled'
   };
   const rowData = {};
   TALENTINO_SCHEDULE_FIELDS.forEach(field => {
@@ -6613,6 +7031,7 @@ const serializeEvent = row => {
     description: row.description,
     time: row.time,
     location: row.location,
+    attendanceMode: row.attendanceMode || row.attendanceModeLabel || 'Offline',
     poster: row.poster || row.posterLink || '',
     status: row.status || 'Scheduled',
     mailStatus: row.mailStatus || 'PENDING',
@@ -6634,6 +7053,7 @@ const serializeEvent = row => {
   description: getValByHeader(row, ['descripation', 'description']),
   time: formatIndiaTime(getValByHeader(row, ['timeoftheevent', 'time'])),
   location: getValByHeader(row, ['eventhappeningin', 'location']),
+  attendanceMode: getValByHeader(row, ['attendancemode', 'sessionmode', 'deliverymode']) || 'Offline',
   poster: getValByHeader(row, ['posterlink', 'poster']),
   status: getExactEventValue(row, ['status']) || 'Scheduled',
   mailStatus: getExactEventValue(row, ['mailstatus']) || 'PENDING',
@@ -6641,6 +7061,17 @@ const serializeEvent = row => {
   statusUpdatedAt: getExactEventValue(row, ['statusupdatedat']),
   statusUpdatedBy: getExactEventValue(row, ['statusupdatedby']),
   statusReason: getExactEventValue(row, ['statusreason'])
+  });
+};
+
+const isCachedSheetTalentinoEvent = eventKey => {
+  const wanted = String(eventKey || '').trim().toLowerCase();
+  if (!wanted) return false;
+  return (getCache()?.events || []).some(row => {
+    const event = serializeEvent(row);
+    if (!String(event.type || '').toLowerCase().includes('talentino')) return false;
+    return [event.eventId, event.eventKey, event.rowNumber ? `row-${event.rowNumber}` : '']
+      .some(value => String(value || '').trim().toLowerCase() === wanted);
   });
 };
 
@@ -6742,9 +7173,26 @@ exports.getEvents = async (req, res) => {
     || role.includes('TERRITORY MANAGER');
   let allEvents;
   try {
-    allEvents = useMysqlTpoEvents()
-      ? (await mysqlEvents.listEvents()).map(serializeEvent)
-      : (getCache()?.events || []).map(serializeEvent);
+    let sheetEvents = (getCache()?.events || []).map(serializeEvent);
+    if (useMysqlTpoEvents()) {
+      if (!sheetEvents.length) {
+        try {
+          await loadDocInfo();
+          const sheet = doc.sheetsByTitle.Event;
+          if (sheet) sheetEvents = (await sheet.getRows()).map(serializeEvent);
+        } catch (sheetError) {
+          console.warn('[EVENT] Sheet-backed Talentino events were unavailable:', sheetError.message);
+        }
+      }
+      const databaseEvents = (await mysqlEvents.listEvents()).map(serializeEvent);
+      const databaseKeys = new Set(databaseEvents.map(event => String(event.eventId || event.eventKey || '').trim().toLowerCase()).filter(Boolean));
+      const sheetTalentinos = sheetEvents.filter(event =>
+        String(event.type || '').toLowerCase().includes('talentino')
+        && !databaseKeys.has(String(event.eventId || event.eventKey || '').trim().toLowerCase()));
+      allEvents = [...databaseEvents, ...sheetTalentinos];
+    } else {
+      allEvents = sheetEvents;
+    }
   } catch (error) {
     console.error('[EVENT] Could not load events from MySQL:', error);
     return res.status(503).json({ success: false, message: 'Events are temporarily unavailable from the database.' });
@@ -6778,10 +7226,11 @@ exports.addEvent = async (req, res) => {
     : branchText || (String(type || '').toLowerCase().includes('placement drive') ? 'All Branches' : '');
   const date = formatIndiaDate(rawDate);
   const time = formatIndiaTime(rawTime);
-  const mysqlEventMode = useMysqlTpoEvents();
+  const attendanceMode = String(req.body?.attendanceMode || 'Offline').trim().toLowerCase() === 'online' ? 'Online' : 'Offline';
   const evType = (type || '').toLowerCase();
-  if (mysqlEventMode && evType.includes('talentino')) {
-    return res.status(409).json({ success: false, message: 'Talentino schedule and attendance have not yet been migrated to MySQL. This session was not saved.' });
+  const mysqlEventMode = useMysqlTpoEvents() && !evType.includes('talentino');
+  if (evType.includes('talentino') && attendanceMode === 'Online' && (!branch || /^all(?:\s+branches)?$/i.test(branch))) {
+    return res.status(400).json({ success: false, message: 'Choose one specific branch for an online Talentino session.' });
   }
   if (mysqlEventMode && (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() !== 'true'
     || String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() !== 'true')) {
@@ -6793,7 +7242,7 @@ exports.addEvent = async (req, res) => {
     let posterLink = '';
     if (req.file) posterLink = await uploadToDrive(req.file, FOLDER_OFFER_LETTERS); 
     const senderEmail = process.env.EMAIL_USER || 'placementcell.ipcs@gmail.com';
-    const formattedDesc = String(description || 'N/A').replace(/(?:\r\n|\r|\n)/g, '<br/>');
+    const formattedDesc = escapeEventHtml(description || 'N/A').replace(/(?:\r\n|\r|\n)/g, '<br/>');
 
     // 🚨 Check Branch Manager for Talentino BEFORE saving the event
     if (evType.includes('talentino')) {
@@ -6804,6 +7253,7 @@ exports.addEvent = async (req, res) => {
           message: `Mail cannot be sent: No Branch Manager is available for the ${branch} branch.` 
         });
       }
+      if (attendanceMode === 'Online') await ensureTalentinoOnlineAttendanceSheet();
     }
 
     // 🚨 Generate Enterprise Event ID
@@ -6824,6 +7274,7 @@ exports.addEvent = async (req, res) => {
       'Descripation': description || '', 
       'Time of the Event': time,
       'Event Happening in': location || '', 
+      'Attendance Mode': evType.includes('talentino') ? attendanceMode : '',
       'Poster Link': posterLink,
       'Event_ID': eventId,
       'Created_At': timestamp,
@@ -6946,6 +7397,7 @@ exports.addEvent = async (req, res) => {
     } else if (evType.includes('talentino')) {
       const scheduledTpoEmail = getTpoEmailByName(tpo);
       const bmMail = getBranchManagerEmail(branch);
+      const isOnlineTalentino = attendanceMode === 'Online';
       
       let toEmail = bmMail;
 
@@ -6963,7 +7415,7 @@ exports.addEvent = async (req, res) => {
               <img src="${logo1}" alt="IPCS Logo" style="max-height: 38px; margin: 0 8px; display: inline-block; vertical-align: middle;" />
               <img src="${logo2}" alt="Talenzo Logo" style="max-height: 38px; margin: 0 8px; display: inline-block; vertical-align: middle;" />
             </div>
-            <h2 style="color: #ffffff; margin: 0; font-size: 20px; text-transform: uppercase; letter-spacing: 1px;">Talentino Session Notification</h2>
+            <h2 style="color: #ffffff; margin: 0; font-size: 20px; text-transform: uppercase; letter-spacing: 1px;">${isOnlineTalentino ? 'Online Talentino Session' : 'Talentino Session Notification'}</h2>
             <p style="color: #94a3b8; margin: 5px 0 0 0; font-size: 13px;">IPCS Global Placement Cell</p>
           </div>
 
@@ -6973,7 +7425,7 @@ exports.addEvent = async (req, res) => {
               
               <p style="font-size: 16px; font-weight: bold; color: #0f1523; margin-top: 0;">Dear Team,</p>
               <p>Greetings from the Placement Department, IPCS Global.</p>
-              <p>This is to inform you that a Talentino Session has been scheduled at your branch. Kindly find the details below:</p>
+              <p>${isOnlineTalentino ? 'An online Talentino session has been scheduled for your branch. Please share the meeting details with eligible students and ask them to submit attendance through their student portal. Submissions remain pending until the TPO reviews them.' : 'This is to inform you that a Talentino Session has been scheduled at your branch. Kindly find the details below:'}</p>
               
               <!-- DETAILS BOX -->
               <div style="background-color: rgba(248, 250, 252, 0.95); border: 1px solid #cbd5e1; border-left: 5px solid #a855f7; border-radius: 8px; padding: 20px; margin: 25px 0;">
@@ -6981,7 +7433,7 @@ exports.addEvent = async (req, res) => {
                 <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
                   <tr><td style="padding: 6px 0; color: #64748b; width: 35%;">Date:</td><td style="padding: 6px 0; color: #0f1523; font-weight: bold;">${date}</td></tr>
                   <tr><td style="padding: 6px 0; color: #64748b;">Time:</td><td style="padding: 6px 0; color: #0f1523; font-weight: bold;">${time || 'TBD'}</td></tr>
-                  <tr><td style="padding: 6px 0; color: #64748b;">Location / Mode:</td><td style="padding: 6px 0; color: #0284c7; font-weight: bold;">${location || branch || 'Branch Venue'}</td></tr>
+                  <tr><td style="padding: 6px 0; color: #64748b;">${isOnlineTalentino ? 'Meeting link / platform:' : 'Location / Mode:'}</td><td style="padding: 6px 0; color: #0284c7; font-weight: bold;">${escapeEventHtml(location || (isOnlineTalentino ? 'Link to be shared by the TPO' : branch || 'Branch Venue'))}</td></tr>
                   <tr><td style="padding: 6px 0; color: #64748b;">Conducted By:</td><td style="padding: 6px 0; color: #0f1523;">${tpo}</td></tr>
                   <tr><td style="padding: 6px 0; color: #64748b; vertical-align: top;">Description:</td><td style="padding: 6px 0; color: #334155; white-space: pre-line;">${formattedDesc}</td></tr>
                 </table>
@@ -6993,8 +7445,7 @@ exports.addEvent = async (req, res) => {
               <p style="font-weight: bold; margin-bottom: 5px;">Please ensure that:</p>
               <ul style="padding-left: 20px; margin-top: 5px;">
                 <li style="margin-bottom: 6px;">All concerned students are informed about the session in advance.</li>
-                <li style="margin-bottom: 6px;">Students are instructed to be present at the branch on time.</li>
-                <li style="margin-bottom: 6px;">The required arrangements are made at the branch for conducting the session smoothly.</li>
+                ${isOnlineTalentino ? '<li style="margin-bottom: 6px;">Share the meeting link and joining instructions with students in this branch.</li><li style="margin-bottom: 6px;">Ask students to mark attendance from the Talentino Attendance page while the session is active.</li><li style="margin-bottom: 6px;">The TPO must review each online check-in and mark Present or Absent before it becomes an attendance record.</li>' : '<li style="margin-bottom: 6px;">Students are instructed to be present at the branch on time.</li><li style="margin-bottom: 6px;">The required arrangements are made at the branch for conducting the session smoothly.</li>'}
                 <li style="margin-bottom: 6px;">Students are encouraged to actively participate in all the activities conducted during Talentino.</li>
                 <li style="margin-bottom: 6px;">The concerned TPO coordinates with the branch team and students throughout the session.</li>
               </ul>
@@ -7002,7 +7453,7 @@ exports.addEvent = async (req, res) => {
               <!-- BLUE NOTE BOX -->
               <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; padding: 15px; border-radius: 8px; margin: 20px 0;">
                 <p style="margin: 0; font-size: 14px; color: #1e3a8a;">
-                  <b>Note:</b> No separate registration is required for the Talentino session. Students can participate directly as instructed by the concerned TPO.
+                  <b>Note:</b> ${isOnlineTalentino ? 'Attendance submitted online is not final until reviewed by the assigned TPO.' : 'No separate registration is required for the Talentino session. Students can participate directly as instructed by the concerned TPO.'}
                 </p>
               </div>
 
@@ -7027,7 +7478,7 @@ exports.addEvent = async (req, res) => {
         to: toEmail,
         cc: ccList,
         bcc: '', // 🚨 Empty BCC for Talentino
-        subject: `Talentino Session Notification – ${date} | ${time || 'TBD'} [Ref: ${eventId}]`,
+        subject: `${isOnlineTalentino ? 'Online Talentino Session' : 'Talentino Session Notification'} – ${date} | ${time || 'TBD'} [Ref: ${eventId}]`,
         html: html
       };
     }
@@ -7126,7 +7577,7 @@ const updateEventStatus = async (req, res, nextStatus) => {
   const nextEventTime = nextStatus === 'Rescheduled' ? formatIndiaTime(requestedTime) : '';
 
   try {
-    if (useMysqlTpoEvents()) {
+    if (useMysqlTpoEvents() && !isCachedSheetTalentinoEvent(eventKey)) {
       if (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() !== 'true'
         || String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() !== 'true') {
         return res.status(503).json({ success: false, message: 'MySQL event updates require the shared database and MySQL email queue. No Sheets fallback was used.' });
@@ -7135,8 +7586,8 @@ const updateEventStatus = async (req, res, nextStatus) => {
         String(event.eventId || '').toLowerCase() === eventKey.toLowerCase()
         || String(event.eventKey || '').toLowerCase() === eventKey.toLowerCase()
         || (eventKey.match(/^row-(\d+)$/i) && Number(event.rowNumber) === Number(eventKey.match(/^row-(\d+)$/i)[1])));
-      if (!matchingEvents.length) return res.status(404).json({ success: false, message: 'This event could not be found. Refresh the calendar and try again.' });
       if (matchingEvents.length > 1) return res.status(409).json({ success: false, message: 'This event reference matches multiple records and needs staff review.' });
+      if (matchingEvents.length === 1) {
       const existingEvent = matchingEvents[0];
       if (String(existingEvent.type || '').toLowerCase().includes('talentino')) {
         return res.status(409).json({ success: false, message: 'Talentino schedule and attendance have not yet been migrated to MySQL. This event was not changed.' });
@@ -7189,6 +7640,7 @@ const updateEventStatus = async (req, res, nextStatus) => {
               ? `Event ${nextStatus.toLowerCase()}, but email delivery is uncertain. Check the sender's Sent folder and recipient before retrying.`
               : `Event ${nextStatus.toLowerCase()}, but the notification email could not be sent: ${emailError}`,
       });
+      }
     }
     await loadDocInfo();
     const eventSheet = doc.sheetsByTitle.Event;
@@ -11058,7 +11510,7 @@ exports.getDrives = async (req, res) => {
 };
 
 exports.updateDriveStatus = async (req, res) => {
-  const { rowNumber, studentStatus, remarks, interviewDate, interviewTime, interviewVenue } = req.body;
+  const { rowNumber, studentStatus, remarks, interviewDate, interviewTime, interviewVenue, selectedCcEmails } = req.body;
   try {
     const numericRow = Number(rowNumber);
     const requestedDriveId = normalizePlacementText(req.body.driveId);
@@ -11301,7 +11753,7 @@ exports.updateDriveStatus = async (req, res) => {
       const studentEmail = getValByHeader(current, ['mailid', 'email']) || getValByHeader(student, ['mailid', 'email']) || '';
       if (studentEmail) {
         try {
-          await checkAndSendStudentMails({ name: studentName || getValByHeader(student, ['name', 'studentname']), roll: studentRoll, email: studentEmail, company: getValByHeader(current, ['companyname', 'company', 'driveid']) || 'Placement Drive', position: getValByHeader(current, ['position', 'role']) || 'Placement Drive', jobId: getValByHeader(current, ['jobid', 'driveid']), branch: getValByHeader(current, ['branch', 'sittingbranch']), tpoName: getValByHeader(current, ['placementofficer', 'tpo']) || user?.name }, nextStatus, { date: nextInterviewDate, time: nextInterviewTime, venue: nextInterviewVenue }, user?.email || '');
+          await checkAndSendStudentMails({ name: studentName || getValByHeader(student, ['name', 'studentname']), roll: studentRoll, email: studentEmail, company: getValByHeader(current, ['companyname', 'company', 'driveid']) || 'Placement Drive', position: getValByHeader(current, ['position', 'role']) || 'Placement Drive', jobId: getValByHeader(current, ['jobid', 'driveid']), branch: getValByHeader(current, ['branch', 'sittingbranch']), tpoName: getValByHeader(current, ['placementofficer', 'tpo']) || user?.name }, nextStatus, { date: nextInterviewDate, time: nextInterviewTime, venue: nextInterviewVenue, selectedCcEmails }, user?.email || '');
         } catch (error) { emailWarning = `Saved, but the student email could not be sent: ${error.message}`; }
       } else if (String(nextStatus || '').toLowerCase() === 'interview scheduled') emailWarning = 'Interview details were saved, but this student has no email address on file.';
     }
@@ -11355,6 +11807,29 @@ exports.getBranches = async (req, res) => {
     res.json({ success: true, branches });
   } catch (err) { 
     res.status(500).json({ success: false, message: err.message }); 
+  }
+};
+
+exports.getInterviewCcOptions = async (req, res) => {
+  const user = req.portalUser || {};
+  const branch = String(req.query?.branch || '').trim();
+  if (!branch) return res.status(400).json({ success: false, message: 'Choose the student branch before loading CC recipients.' });
+  if (!isPlacementTrackerAdmin(user) && !isPlacementOfficer(user)) {
+    return res.status(403).json({ success: false, message: 'Interview CC choices are available to placement staff only.' });
+  }
+  if (!isPlacementTrackerAdmin(user) && !userHasBranch(user, branch)) {
+    return res.status(403).json({ success: false, message: 'This branch is outside your assigned access.' });
+  }
+  try {
+    let cache = getCache();
+    if (!cache?.users) {
+      await refreshCache();
+      cache = getCache();
+    }
+    if (!cache?.users) return res.status(503).json({ success: false, message: 'Staff contact data is still syncing. Please try again shortly.' });
+    return res.json({ success: true, branch, recipients: getInterviewCcOptionsForBranch(branch) });
+  } catch (error) {
+    return res.status(503).json({ success: false, message: `Interview CC choices could not be loaded: ${String(error.message || error).slice(0, 220)}` });
   }
 };
 
