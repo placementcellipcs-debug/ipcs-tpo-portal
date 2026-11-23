@@ -77,19 +77,45 @@ const wrapObject = (object, options) => {
 const wrapGoogleApiResource = resource => {
   if (!resource || typeof resource !== 'object') return resource;
   if (proxyCache.has(resource)) return proxyCache.get(resource);
-  const proxy = new Proxy(resource, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (typeof value === 'function') {
-        if (WRITE_METHODS.has(String(property))) {
-          return (...args) => {
-            assertGoogleSheetsWriteAllowed();
-            return value.apply(target, args);
-          };
-        }
-        return value.bind(target);
+  // googleapis exposes nested resources (for example `client.spreadsheets`)
+  // as non-configurable, read-only properties. Returning a recursively wrapped
+  // proxy for one of those properties while proxying the original resource as
+  // the target violates JavaScript's Proxy invariants and throws a TypeError.
+  // Use an empty facade as the proxy target, while binding methods to their
+  // real resource so googleapis retains the correct `this` value.
+  const readProperty = property => {
+    const value = Reflect.get(resource, property, resource);
+    if (typeof value === 'function') {
+      if (WRITE_METHODS.has(String(property))) {
+        return (...args) => {
+          assertGoogleSheetsWriteAllowed();
+          return value.apply(resource, args);
+        };
       }
-      return value && typeof value === 'object' ? wrapGoogleApiResource(value) : value;
+      return value.bind(resource);
+    }
+    return value && typeof value === 'object' ? wrapGoogleApiResource(value) : value;
+  };
+  const facade = Object.create(Reflect.getPrototypeOf(resource));
+  const proxy = new Proxy(facade, {
+    get(_target, property) {
+      return readProperty(property);
+    },
+    has(_target, property) {
+      return Reflect.has(resource, property);
+    },
+    ownKeys() {
+      return Reflect.ownKeys(resource);
+    },
+    getOwnPropertyDescriptor(_target, property) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(resource, property);
+      if (!descriptor) return undefined;
+      return {
+        configurable: true,
+        enumerable: Boolean(descriptor.enumerable),
+        writable: true,
+        value: readProperty(property),
+      };
     },
   });
   proxyCache.set(resource, proxy);
