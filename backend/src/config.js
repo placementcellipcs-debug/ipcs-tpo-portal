@@ -642,6 +642,7 @@ async function syncPlacedStudent(record = {}) {
 }
 
 const getCache = () => globalCache;
+const isCacheRefreshInProgress = () => Boolean(cacheRefreshPromise);
 async function loadDocInfo() {
   if (Date.now() < docInfoCachedUntil) return;
   if (!docInfoLoading) {
@@ -1071,7 +1072,9 @@ function refreshCache() {
   if (cacheRefreshPromise) {
     // If a sheet write happens during a refresh, run one more pass as soon as
     // the current pass finishes so the cache can't remain one write behind.
-    cacheRefreshRequested = true;
+    // Initial startup requests are read-only and should not queue a duplicate
+    // full-workbook pass while the first cache is still being built.
+    if (globalCache?.cacheUpdatedAt) cacheRefreshRequested = true;
     return cacheRefreshPromise;
   }
   const currentRefresh = performCacheRefresh();
@@ -1298,7 +1301,7 @@ async function sendIPCSMail(mailOptions, sendDetails) {
   return emailService.sendMail(mailOptions, sendDetails || { category });
 }
 module.exports = { 
-  doc, drive, google, serviceAccountAuth, getCache, refreshCache, waitForCacheReady, loadDocInfo, hasAccess, getFuzzyHeader, syncPlacedStudent,
+  doc, drive, google, serviceAccountAuth, getCache, refreshCache, isCacheRefreshInProgress, waitForCacheReady, loadDocInfo, hasAccess, getFuzzyHeader, syncPlacedStudent,
   getSpreadsheetIdForSheetName, getActiveSpreadsheetIds, ensureSpreadsheetDateFormats, rebuildPlacedStudentsFromTpoLogs,
   logPortalAuditEvent, flushPortalAuditEvents,
   sendIPCSMail, startEmailWorker: emailService.startWorker, processEmailQueue: emailService.processQueue,

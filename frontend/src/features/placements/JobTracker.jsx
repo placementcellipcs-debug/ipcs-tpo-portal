@@ -11,6 +11,7 @@ import Layout from '../../layouts/Layout';
 import DateInput from '../../components/DateInput';
 import InternationalPlacementPrompt from '../../components/InternationalPlacementPrompt';
 import { API_BASE } from '../../services/apiConfig';
+import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { getStatusTone } from '../../utils/statusTone';
 import { formatPortalDate, formatPortalDateTime, formatPortalTime, parsePortalDateTime } from '../../utils/dateFormat';
 import StudentLookupStatus, { useStudentLookup } from './StudentLookup';
@@ -143,8 +144,8 @@ export default function JobTracker() {
     setRefreshing(true);
     try {
       const [appResult, driveResult] = await Promise.allSettled([
-        axios.post(`${API_BASE}/api/tpo/applications`, { assignedBranchesArray: account?.assignedBranchesArray, tpoName: account?.name, role: account?.role }),
-        axios.get(`${API_BASE}/api/tpo/drives`)
+        withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/applications`, { assignedBranchesArray: account?.assignedBranchesArray, tpoName: account?.name, role: account?.role }, { timeout: 30000 })),
+        withCacheSyncRetry(() => axios.get(`${API_BASE}/api/tpo/drives`, { timeout: 30000 }))
       ]);
       const errors = [];
       if (appResult.status === 'fulfilled' && appResult.value.data?.success) setApplications(appResult.value.data.applications || []);

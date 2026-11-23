@@ -5,6 +5,7 @@ import Layout from '../../layouts/Layout';
 import DataSourceStatus from '../../components/DataSourceStatus';
 
 import { API_BASE } from '../../services/apiConfig';
+import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { formatPortalDate } from '../../utils/dateFormat';
 
 const TILE_COLORS = ['var(--accent-primary)', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#0ea5e9', '#f43f5e'];
@@ -40,11 +41,11 @@ export default function Talentino() {
           throw new Error('Your sign-in session is invalid. Please sign in again.');
         }
 
-        const response = await axios.post(`${API_BASE}/api/tpo/talentino`, {
+        const response = await withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/talentino`, {
           assignedBranchesArray: localTpo.assignedBranchesArray,
           role: localTpo.role,
           assignedCourse: localTpo.assignedCourse
-        }, { timeout: 30000 });
+        }, { timeout: 30000 }), { shouldRetry: () => !cancelled });
         if (!response.data?.success) throw new Error(response.data?.message || 'Talentino data could not be loaded.');
         if (!cancelled) setDataMeta(response.data.dataMeta || null);
         if (!cancelled) setData({ dates: response.data.dates || [], records: response.data.records || [], sessions: response.data.sessions || [], onlineAttendanceRequests: response.data.onlineAttendanceRequests || [] });

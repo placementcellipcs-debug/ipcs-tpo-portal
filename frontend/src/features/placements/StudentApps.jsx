@@ -10,6 +10,7 @@ import {
 import Layout from '../../layouts/Layout';
 import StatusBadge from '../../components/StatusBadge';
 import { API_BASE } from '../../services/apiConfig';
+import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { formatPortalDate, formatPortalDateTime, formatPortalTime, parsePortalDateTime } from '../../utils/dateFormat';
 import { isPortalAdminAccount } from '../../utils/roleAccess';
 import './StudentApps.css';
@@ -84,14 +85,14 @@ export default function StudentApps() {
     setLoadError('');
     try {
       const [applicationResult, driveResult] = await Promise.allSettled([
-        axios.post(`${API_BASE}/api/tpo/applications`, {
+        withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/applications`, {
           assignedBranchesArray: tpoData.assignedBranchesArray,
           tpoName: tpoData.name,
           role: tpoData.role,
           assignedCourse: tpoData.assignedCourse,
           scope: 'branch'
-        }),
-        axios.get(`${API_BASE}/api/tpo/drives`, { params: { scope: 'branch' } })
+        }, { timeout: 30000 })),
+        withCacheSyncRetry(() => axios.get(`${API_BASE}/api/tpo/drives`, { params: { scope: 'branch' }, timeout: 30000 }))
       ]);
       if (applicationResult.status !== 'fulfilled' || !applicationResult.value.data?.success) {
         throw new Error(applicationResult.status === 'rejected'

@@ -208,6 +208,7 @@ export default function Dashboard() {
   }, [allPlaced]);
 
   useEffect(() => {
+    let active = true;
     const localTpoStr = localStorage.getItem('tpoData');
     if (!localTpoStr) return;
     const localTpo = JSON.parse(localTpoStr);
@@ -224,10 +225,24 @@ export default function Dashboard() {
           isDashboard: true // Tells backend to use Global Bypass for Non-TPOs
         };
         
-        const [statsRes, reportsRes] = await Promise.all([
-          axios.post(`${API_BASE}/api/tpo/dashboard-stats`, reqPayload, { timeout: 45000 }),
-          axios.post(`${API_BASE}/api/tpo/reports`, reqPayload, { timeout: 45000 })
-        ]);
+        let statsRes;
+        let reportsRes;
+        for (let attempt = 0; ; attempt += 1) {
+          if (!active) return;
+          try {
+            [statsRes, reportsRes] = await Promise.all([
+              axios.post(`${API_BASE}/api/tpo/dashboard-stats`, reqPayload, { timeout: 30000 }),
+              axios.post(`${API_BASE}/api/tpo/reports`, reqPayload, { timeout: 30000 })
+            ]);
+            break;
+          } catch (error) {
+            const message = error.response?.data?.message || '';
+            const cacheStillSyncing = error.response?.status === 503 && /sync/i.test(message);
+            if (!active || !cacheStillSyncing || attempt >= 12) throw error;
+            await new Promise(resolve => setTimeout(resolve, 2000));
+          }
+        }
+        if (!active) return;
         
         if (!statsRes.data?.success) throw new Error(statsRes.data?.message || 'Dashboard summary could not be loaded.');
         setStats(statsRes.data.stats || stats);
@@ -242,11 +257,15 @@ export default function Dashboard() {
         processChartData(applications, logs, selectedYear);
 
       } catch (err) {
+        if (!active) return;
         console.error("Dashboard Fetch Error:", err);
         setDashboardError(err.response?.data?.message || err.message || 'Dashboard data could not be loaded.');
-      } finally { setLoading(false); }
+      } finally { if (active) setLoading(false); }
     };
-    fetchData();
+    void fetchData();
+    return () => {
+      active = false;
+    };
   }, [dashboardReloadKey]); // eslint-disable-line react-hooks/exhaustive-deps -- Dashboard data is loaded for the current signed-in account and on explicit refresh.
 
   const today = new Date();

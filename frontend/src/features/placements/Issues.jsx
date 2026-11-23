@@ -5,6 +5,7 @@ import Layout from '../../layouts/Layout';
 import DataSourceStatus from '../../components/DataSourceStatus';
 
 import { API_BASE } from '../../services/apiConfig';
+import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { getStatusTone } from '../../utils/statusTone';
 
 export default function Issues() {
@@ -37,11 +38,11 @@ export default function Issues() {
       try {
         setLoading(true);
         setLoadError('');
-        const response = await axios.post(`${API_BASE}/api/tpo/issues`, {
+        const response = await withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/issues`, {
           assignedBranchesArray: tpoData.assignedBranchesArray || [],
           role: tpoData.role,
           assignedCourse: tpoData.assignedCourse
-        }, { timeout: 30000 });
+        }, { timeout: 30000 }), { shouldRetry: () => active });
         if (!response.data?.success) throw new Error(response.data?.message || 'Issue records could not be loaded.');
         if (active) {
           // 🚨 SAFE FALLBACK: Guarantees an array is always set

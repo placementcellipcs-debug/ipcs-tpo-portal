@@ -27,7 +27,7 @@ function parseUserAgent(ua = '') {
 }
 
 const { 
-  doc, drive, google, serviceAccountAuth, getCache, refreshCache, waitForCacheReady, loadDocInfo, getSpreadsheetIdForSheetName, hasAccess, getFuzzyHeader,
+  doc, drive, google, serviceAccountAuth, getCache, refreshCache, isCacheRefreshInProgress, waitForCacheReady, loadDocInfo, getSpreadsheetIdForSheetName, hasAccess, getFuzzyHeader,
   sendIPCSMail, uploadToDrive, syncPlacedStudent, rebuildPlacedStudentsFromTpoLogs,
   logPortalAuditEvent, flushPortalAuditEvents
 } = require('./config');
@@ -789,26 +789,40 @@ const sendMailAndLog = async (mailOptions, logDetails, sendDetails = {}) => {
 };
 
 const REFERRAL_MAIL_LOG_HEADERS = ['Period', 'Branch', 'Idempotency Key', 'Status', 'Registered Students', 'Referrals Listed', 'Recipient', 'Delivery Reference', 'Updated At', 'Error'];
+let referralLedgerRowsCache = null;
+let referralLedgerRowsCachedAt = 0;
+let referralLedgerRowsPromise = null;
+const REFERRAL_LEDGER_CACHE_MS = 15000;
+const referralRecipientCache = new Map();
 const referralEmailAddress = value => {
   const email = String(value || '').trim().toLowerCase();
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
 };
 const getReferralBranchRecipient = async (branch, cache) => {
   const wanted = normalizePlacementText(normalizeBranch(branch));
+  const cached = referralRecipientCache.get(wanted);
+  if (cached && Date.now() - cached.cachedAt < 60000) return cached.email;
   if (useMysqlTpoUserManagement()) {
     const branches = await mysqlBranches.listBranches();
     const branchRow = branches.find(row => normalizePlacementText(normalizeBranch(row.branch)) === wanted);
     const configuredEmail = referralEmailAddress(branchRow?.email);
-    if (configuredEmail) return configuredEmail;
+    if (configuredEmail) {
+      referralRecipientCache.set(wanted, { email: configuredEmail, cachedAt: Date.now() });
+      return configuredEmail;
+    }
     const recipients = await mysqlEvents.eventRecipients({ branch });
-    return referralEmailAddress(recipients?.branchManager);
+    const recipient = referralEmailAddress(recipients?.branchManager);
+    referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
+    return recipient;
   }
   const branchRow = (cache?.branches || []).find(row => {
     const value = getValByHeader(row, ['branch', 'branchname', 'name']);
     return normalizePlacementText(normalizeBranch(value)) === wanted;
   });
-  return referralEmailAddress(getValByHeader(branchRow, ['email', 'branch email', 'branchmail', 'mailid']))
+  const recipient = referralEmailAddress(getValByHeader(branchRow, ['email', 'branch email', 'branchmail', 'mailid']))
     || referralEmailAddress(getBranchManagerEmail(branch));
+  referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
+  return recipient;
 };
 const referralPeriodKey = date => {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(date);
@@ -836,6 +850,24 @@ const ensureReferralMailLog = async () => {
     await sheet.loadHeaderRow();
   }
   return sheet;
+};
+const loadReferralLedgerRowsForPreview = async () => {
+  if (Array.isArray(referralLedgerRowsCache) && Date.now() - referralLedgerRowsCachedAt < REFERRAL_LEDGER_CACHE_MS) {
+    return referralLedgerRowsCache;
+  }
+  if (referralLedgerRowsPromise) return referralLedgerRowsPromise;
+  referralLedgerRowsPromise = (async () => {
+    await loadDocInfo();
+    const ledger = doc.sheetsByTitle.Referral_Mailing_Log;
+    if (!ledger) return [];
+    if (!Array.isArray(ledger._headerValues) || !ledger._headerValues.length) await ledger.loadHeaderRow();
+    return ledger.getRows();
+  })().then(rows => {
+    referralLedgerRowsCache = rows;
+    referralLedgerRowsCachedAt = Date.now();
+    return rows;
+  }).finally(() => { referralLedgerRowsPromise = null; });
+  return referralLedgerRowsPromise;
 };
 const updateReferralMailLog = async (row, updates) => {
   Object.entries(updates).forEach(([key, value]) => row.set(key, value ?? ''));
@@ -877,9 +909,11 @@ const referralMailText = (branch, monthLabel, students, referralCount) => [
 ].join('\n');
 const collectMonthlyReferralReports = async ({ now = new Date(), period: requestedPeriod } = {}) => {
   let cache = getCache();
-  if (!useMysqlStudentDirectory() && (!cache?.students || cache.cacheSheetHealth?.students !== true)) {
-    await refreshCache();
-    cache = getCache();
+  if (!useMysqlStudentDirectory() && (!cache?.cacheUpdatedAt || !Array.isArray(cache?.students))) {
+    // Do not make an admin preview wait behind a full workbook refresh. Start
+    // the shared refresh and let the caller retry once the student snapshot is ready.
+    void refreshCache();
+    throw Object.assign(new Error('Student referral data is still syncing. Please try Build preview again in a few seconds.'), { status: 503 });
   }
   const studentRows = useMysqlStudentDirectory()
     ? (await mysqlStudentDirectory.loadDirectoryRows()).students
@@ -899,11 +933,14 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
     grouped.get(branchKey).students.push({
       name: getValByHeader(row, ['name', 'studentname']),
       course: getValByHeader(row, ['course', 'program']),
-      phone: getValByHeader(row, ['phone', 'contactnumber', 'mobilenumber', 'contact']),
-      friend1Name: getValByHeader(row, ['namefriend1', 'friend1name', 'name1', 'referral1name']),
-      friend1Phone: getValByHeader(row, ['contactnumberfriend1', 'friend1contact', 'friend1phone', 'contact1', 'referral1contact']),
-      friend2Name: getValByHeader(row, ['namefriend2', 'friend2name', 'name2', 'referral2name']),
-      friend2Phone: getValByHeader(row, ['contactnumberfriend2', 'friend2contact', 'friend2phone', 'contact2', 'referral2contact'])
+      phone: getFirstNonEmptyValByHeader(row, ['phoneno', 'phone', 'studentphone', 'mobilenumber', 'mobile']),
+      friend1Name: getFirstNonEmptyValByHeader(row, ['namefriend1', 'friend1name', 'name1', 'referral1name']),
+      // The student registration sheet stores these as the generic columns
+      // "Contact Number" and "Contact Number 2". Keep the explicit referral
+      // aliases too for workbooks that already have named referral columns.
+      friend1Phone: getFirstNonEmptyValByHeader(row, ['contactnumberfriend1', 'friend1contact', 'contactnumber1', 'friend1phone', 'contact1', 'referral1contact', 'contactnumber']),
+      friend2Name: getFirstNonEmptyValByHeader(row, ['namefriend2', 'friend2name', 'name2', 'referral2name']),
+      friend2Phone: getFirstNonEmptyValByHeader(row, ['contactnumberfriend2', 'friend2contact', 'friend2phone', 'contact2', 'referral2contact', 'contactnumber2'])
     });
   }
 
@@ -919,12 +956,7 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
       mailLedgerError = String(error.message || error).slice(0, 300);
     }
   } else {
-    await loadDocInfo();
-    const ledger = doc.sheetsByTitle.Referral_Mailing_Log;
-    if (ledger) {
-      if (!Array.isArray(ledger._headerValues) || !ledger._headerValues.length) await ledger.loadHeaderRow();
-      ledgerRows = await ledger.getRows();
-    }
+    ledgerRows = await loadReferralLedgerRowsForPreview();
   }
 
   const reports = [];
@@ -1040,6 +1072,7 @@ exports.sendMonthlyReferralEmails = async ({ now = new Date(), period: requested
       deliveries.push({ branch, status: uncertain ? 'review' : 'failed', recipient, reason: String(error.message || error).slice(0, 240) });
     }
   }
+  if (ledger) referralLedgerRowsCachedAt = 0;
   return { period: preview.period, branchCount: reports.length, sent: deliveries.filter(item => item.status === 'sent').length, queued: deliveries.filter(item => item.status === 'queued').length, skipped: deliveries.filter(item => item.status === 'skipped').length, deliveries };
 };
 
@@ -1607,11 +1640,10 @@ exports.getDashboardStats = async (req, res) => {
     : hasPlacementAccess(rBranch, rCourse, placementUser);
 
   let cache = getCache();
-  if (!cache) {
-    await refreshCache();
-    cache = getCache();
+  if (!cache?.cacheUpdatedAt) {
+    void refreshCache();
+    return res.status(503).json({ success: false, message: 'Dashboard data is still syncing. Please retry shortly.' });
   }
-  if (!cache) return res.status(503).json({ success: false, message: 'Dashboard data is still syncing. Please retry shortly.' });
   const placementRows = Array.isArray(cache.tpoLogs) ? cache.tpoLogs : [];
   let pendingApps = 0, activeVacs = 0;
   const clientRows = cache.clients || [];
@@ -1835,11 +1867,11 @@ exports.getStudents = async (req, res) => {
       cacheSheetHealth: { students: true, tpoLogs: true },
       cacheSheetUpdatedAt: { students: timestamp, tpoLogs: timestamp },
     };
-  } else if (!cache) {
-    await refreshCache();
-    cache = getCache();
+  } else if (!cache?.cacheUpdatedAt) {
+    void refreshCache();
+    return res.status(503).json({ success: false, message: 'Student data is still syncing. Please retry shortly.' });
   }
-  if (!cache) return res.status(503).json({ success: false, message: 'Student data is still syncing. Please retry shortly.' });
+  if (!cache?.cacheUpdatedAt) return res.status(503).json({ success: false, message: 'Student data is still syncing. Please retry shortly.' });
   let students = []; let stats = { total: 0, pending: 0, notResponding: 0, noNeed: 0, branchCounts: {}, courseCounts: {} };
   const placementLogRows = Array.isArray(cache.tpoLogs) ? cache.tpoLogs : [];
   const canonicalTpoLogs = placementLogRows.filter(row => !/^(yes|true|1)$/i.test(getValByHeader(row, ['tpoactionlog'])));
@@ -3039,10 +3071,12 @@ exports.getApplications = async (req, res) => {
       return res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'Job tracker could not be loaded from the database.' });
     }
   }
-  if (!getCache()) await refreshCache();
-  if (!getCache()) return res.status(503).json({ success: false, message: 'Placement data is still syncing. Please refresh shortly.' });
-  let appsList = []; 
   const cache = getCache();
+  if (!cache?.cacheUpdatedAt) {
+    void refreshCache();
+    return res.status(503).json({ success: false, message: 'Placement data is still syncing. Please refresh shortly.' });
+  }
+  let appsList = [];
   const portalUser = req.portalUser || {};
   const scope = String(req.body?.scope || '').toLowerCase();
   const showBranchRecords = scope === 'branch';
@@ -4867,14 +4901,13 @@ exports.getIssues = async (req, res) => {
     }
   }
   try {
-    let cache = getCache();
-    if (!cache) {
-      await refreshCache();
-      cache = getCache();
-    }
+    const cache = getCache();
     const user = req.portalUser || {};
     
-    if (!cache) return res.status(503).json({ success: false, message: 'Issue data is still syncing. Please refresh shortly.' });
+    if (!cache?.cacheUpdatedAt) {
+      void refreshCache();
+      return res.status(503).json({ success: false, message: 'Issue data is still syncing. Please refresh shortly.' });
+    }
     if (cache.cacheSheetHealth && !cache.cacheSheetHealth.issues) {
       return res.status(503).json({ success: false, message: 'The Issues sheet could not be loaded. Please retry after the data sync completes.' });
     }
@@ -4994,11 +5027,16 @@ exports.getReports = async (req, res) => {
   const isCentralTeamReportUser = isCentralPlacementTeam(reportUser);
   const isAdminReportUser = reportUser.accessType === 'superadmin' || reportRole.includes('ADMIN') || ['GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(reportRole);
 
-  if (req.body?.refreshSource === true) await refreshCache();
-  if (!getCache()) await refreshCache();
-  if (!getCache()) return res.status(503).json({ success: false, message: 'Report data is still syncing. Please refresh shortly.' });
+  if (req.body?.refreshSource === true) void refreshCache();
+  let cache = getCache();
+  if (!cache?.cacheUpdatedAt) {
+    // A full spreadsheet sync can take longer than the web request window.
+    // Start/coalesce it in the background and let the UI retry instead of
+    // holding every Reports/Dashboard request open until all workbooks finish.
+    void refreshCache();
+    return res.status(503).json({ success: false, message: 'Report data is still syncing. Please retry shortly.' });
+  }
   let students = [], applications = [], issues = [], talentino = [], tpoLogs = [], placementReportLogs = [];
-  const cache = getCache();
   // Reports use the shared two-minute cache instead of issuing separate full
   // TPO_Log and TPO_Stats reads for each page load. Manual source refreshes are
   // explicit, and cache health/timestamps below show when source data was last
@@ -5055,7 +5093,10 @@ exports.getReports = async (req, res) => {
     const roll = normalizePlacementText(getValByHeader(student, ['ipcsrollnumber', 'rollnumber', 'rollno', 'roll']));
     const name = normalizePlacementText(getValByHeader(student, ['studentname', 'name']));
     if (roll && !studentsByRoll.has(roll)) studentsByRoll.set(roll, student);
-    if (name) studentsByName.set(name, [...(studentsByName.get(name) || []), student]);
+    if (name) {
+      if (!studentsByName.has(name)) studentsByName.set(name, []);
+      studentsByName.get(name).push(student);
+    }
   });
   const studentForApplication = row => {
     const roll = normalizePlacementText(getValByHeader(row, ['ipcsrollnumber', 'rollnumber', 'rollno', 'roll']));
@@ -5140,7 +5181,31 @@ exports.getReports = async (req, res) => {
     if (!belongsToUser) return;
     try {
       const locationInfo = resolvePlacementLocation(row);
-      placementReportLogs.push({ ...row.toObject(), rowNumber: row.rowNumber, sourceSheet: 'TPO_Log', ...locationInfo });
+      // The report and dashboard charts need a small set of placement fields.
+      // Returning every historical TPO_Log column made the shared response
+      // needlessly large and slowed the same payload for every portal tab.
+      placementReportLogs.push({
+        'Student Name': getValByHeader(row, ['studentname', 'name']),
+        'Roll Number': getValByHeader(row, ['rollnumber', 'rollno', 'ipcsrollnumber', 'roll']),
+        'Company Name': getValByHeader(row, ['companyname', 'company']),
+        Position: getValByHeader(row, ['position', 'role']),
+        Status: getValByHeader(row, ['status']),
+        'Date Placed': getValByHeader(row, ['dateplaced']),
+        Timestamp: getValByHeader(row, ['timestamp']),
+        Date: getValByHeader(row, ['date']),
+        'Placement Officer': owner,
+        Branch: getValByHeader(row, ['branch', 'sittingbranch']),
+        Course: getValByHeader(row, ['course', 'program']),
+        'Joining Status': getValByHeader(row, ['joiningstatus']),
+        'Multiple Placement': getValByHeader(row, ['multipleplacement']),
+        'Dual Placement': getValByHeader(row, ['dualplacement']),
+        'PACKAGE (LPA)': getValByHeader(row, ['package', 'salary']),
+        'International Placement': locationInfo.internationalPlacement,
+        isInternationalPlacement: locationInfo.isInternationalPlacement === true,
+        ...locationInfo,
+        rowNumber: row.rowNumber,
+        sourceSheet: 'TPO_Log'
+      });
     }
     catch (error) {}
   });
@@ -5201,7 +5266,8 @@ exports.getReports = async (req, res) => {
       tpoStatsSourceHealthy,
       sheetLastSuccessfulSyncAt: cache.cacheSheetUpdatedAt || {},
       sheetHealth: cache.cacheSheetHealth || {},
-      failedSheets: cache.cacheFailedSheets || []
+      failedSheets: cache.cacheFailedSheets || [],
+      cacheRefreshInProgress: isCacheRefreshInProgress()
     }
   });
 };
@@ -5295,12 +5361,11 @@ exports.getPlacedStudents = async (req, res) => {
       return res.status(error.status || 500).json({ success: false, message: error.message || 'Placement records could not be loaded from MySQL.' });
     }
   }
-  let cache = getCache();
-  if (!cache) {
-    await refreshCache();
-    cache = getCache();
+  const cache = getCache();
+  if (!cache?.cacheUpdatedAt) {
+    void refreshCache();
+    return res.status(503).json({ success: false, message: 'Placement records are still syncing. Please retry shortly.' });
   }
-  if (!cache) return res.status(503).json({ success: false, message: 'Placement records are still syncing. Please retry shortly.' });
   const sourceRows = Array.isArray(cache.tpoLogs) ? cache.tpoLogs : [];
   const sourceReadAt = cache.cacheSheetUpdatedAt?.tpoLogs || cache.cacheUpdatedAt || '';
   const records = [];
@@ -6316,18 +6381,19 @@ exports.getTalentino = async (req, res) => {
   const role = actor.role || requestedRole;
   const assignedCourse = actor.assignedCourse || requestedCourse;
   let cache = getCache();
-  if (!cache) {
-    await refreshCache();
-    cache = getCache();
+  if (!cache?.cacheUpdatedAt) {
+    void refreshCache();
+    return res.status(503).json({ success: false, message: 'Talentino data is still syncing. Please retry shortly.' });
   }
-  if (!cache) return res.status(503).json({ success: false, message: 'Talentino data is still syncing. Please retry shortly.' });
-  let scheduleBackfill = null;
-  let scheduleBackfillError = '';
-  try {
-    scheduleBackfill = await ensureTalentinoScheduleBackfill();
-  } catch (error) {
-    scheduleBackfillError = String(error?.message || 'Talentino event schedule could not be synchronized.');
-    console.error('[TALENTINO] Event-to-schedule sync failed:', error);
+  // Historical event backfill is maintenance work, not part of rendering the
+  // Talentino tab. Run it in the background so a slow/429-limited Sheets write
+  // cannot hold the page open or block attendance data from the shared cache.
+  const scheduleBackfill = talentinoBackfillResult;
+  const scheduleBackfillError = talentinoBackfillLastError;
+  if (!talentinoBackfillPromise && Date.now() >= talentinoBackfillRetryAt) {
+    void ensureTalentinoScheduleBackfill().catch(error => {
+      console.error('[TALENTINO] Event-to-schedule sync failed; retry is cooling down:', error.message);
+    });
   }
   cache = getCache() || cache;
   const attendanceRows = Array.isArray(cache.tAtt) ? cache.tAtt : [];
@@ -6335,9 +6401,7 @@ exports.getTalentino = async (req, res) => {
   const scheduleRows = Array.isArray(cache.tSched) ? cache.tSched : [];
   let onlineRequestRows = [];
   try {
-    await loadDocInfo();
-    const onlineSheet = doc.sheetsByTitle[TALENTINO_ONLINE_ATTENDANCE_SHEET];
-    if (onlineSheet) onlineRequestRows = await onlineSheet.getRows();
+    onlineRequestRows = await loadOnlineTalentinoAttendanceRows();
   } catch (error) {
     console.error('[TALENTINO] Online attendance review list is temporarily unavailable:', error.message);
   }
@@ -6473,6 +6537,8 @@ exports.reviewOnlineTalentinoAttendance = async (req, res) => {
     row.set('Reviewed At', formatIndiaTimestamp());
     row.set('Reviewer Notes', String(req.body?.notes || '').trim().slice(0, 500));
     await row.save();
+    onlineTalentinoAttendanceRowsCachedAt = 0;
+    onlineTalentinoAttendanceRowsCache = null;
     return res.json({ success: true, message: `Online Talentino attendance marked ${decision}.`, request: { ...request, status: decision === 'present' ? 'Present' : 'Absent' } });
   } catch (error) {
     console.error('[TALENTINO] Online attendance review failed:', error.message);
@@ -6824,7 +6890,34 @@ const readOnlineTalentinoRequest = row => ({
 let talentinoBackfillPromise = null;
 let talentinoBackfillResult = null;
 let talentinoBackfillCompletedAt = 0;
-const TALENTINO_BACKFILL_TTL_MS = 5 * 60 * 1000;
+let talentinoBackfillRetryAt = 0;
+let talentinoBackfillLastError = '';
+let onlineTalentinoAttendanceRowsCache = null;
+let onlineTalentinoAttendanceRowsCachedAt = 0;
+let onlineTalentinoAttendanceRowsPromise = null;
+const TALENTINO_BACKFILL_TTL_MS = 24 * 60 * 60 * 1000;
+const TALENTINO_BACKFILL_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+const ONLINE_TALENTINO_ATTENDANCE_CACHE_MS = 10000;
+
+const loadOnlineTalentinoAttendanceRows = async () => {
+  if (Array.isArray(onlineTalentinoAttendanceRowsCache)
+    && Date.now() - onlineTalentinoAttendanceRowsCachedAt < ONLINE_TALENTINO_ATTENDANCE_CACHE_MS) {
+    return onlineTalentinoAttendanceRowsCache;
+  }
+  if (onlineTalentinoAttendanceRowsPromise) return onlineTalentinoAttendanceRowsPromise;
+  onlineTalentinoAttendanceRowsPromise = (async () => {
+    await loadDocInfo();
+    const sheet = doc.sheetsByTitle[TALENTINO_ONLINE_ATTENDANCE_SHEET];
+    if (!sheet) return [];
+    if (!Array.isArray(sheet._headerValues) || !sheet._headerValues.length) await sheet.loadHeaderRow();
+    return sheet.getRows();
+  })().then(rows => {
+    onlineTalentinoAttendanceRowsCache = rows;
+    onlineTalentinoAttendanceRowsCachedAt = Date.now();
+    return rows;
+  }).finally(() => { onlineTalentinoAttendanceRowsPromise = null; });
+  return onlineTalentinoAttendanceRowsPromise;
+};
 
 const ensureTalentinoScheduleSheet = async () => {
   await loadDocInfo();
@@ -7002,6 +7095,9 @@ const syncTalentinoEventToSchedule = async event => {
 const ensureTalentinoScheduleBackfill = async () => {
   if (talentinoBackfillResult && Date.now() - talentinoBackfillCompletedAt < TALENTINO_BACKFILL_TTL_MS) return talentinoBackfillResult;
   if (talentinoBackfillPromise) return talentinoBackfillPromise;
+  if (Date.now() < talentinoBackfillRetryAt) {
+    return { success: false, deferred: true, error: talentinoBackfillLastError };
+  }
   talentinoBackfillPromise = (async () => {
     await loadDocInfo();
     const eventSheet = doc.sheetsByTitle.Event;
@@ -7010,8 +7106,14 @@ const ensureTalentinoScheduleBackfill = async () => {
     const result = await syncTalentinoEventsToSchedule(events);
     talentinoBackfillResult = result;
     talentinoBackfillCompletedAt = Date.now();
+    talentinoBackfillRetryAt = talentinoBackfillCompletedAt + TALENTINO_BACKFILL_TTL_MS;
+    talentinoBackfillLastError = '';
     return result;
-  })();
+  })().catch(error => {
+    talentinoBackfillLastError = String(error?.message || 'Talentino event schedule could not be synchronized.');
+    talentinoBackfillRetryAt = Date.now() + TALENTINO_BACKFILL_FAILURE_COOLDOWN_MS;
+    throw error;
+  });
   try {
     return await talentinoBackfillPromise;
   } finally {
@@ -11386,12 +11488,11 @@ exports.getDrives = async (req, res) => {
     const branchScope = scope === 'branch';
     if (!canSeeAll && !isTpo && !isBranchManager) return res.status(403).json({ success: false, message: 'Placement drive tracking is not available for this role.' });
 
-    let cache = getCache();
-    if (!cache || !Array.isArray(cache.drives)) {
-      await refreshCache();
-      cache = getCache();
+    const cache = getCache();
+    if (!cache?.cacheUpdatedAt || !Array.isArray(cache.drives)) {
+      void refreshCache();
+      return res.status(503).json({ success: false, message: 'Placement drive records are still syncing. Please retry shortly.' });
     }
-    if (!cache || !Array.isArray(cache.drives)) return res.status(503).json({ success: false, message: 'Placement drive records are still syncing. Please retry shortly.' });
     const registrationRows = cache.drives;
     const eventRows = Array.isArray(cache.events) ? cache.events : [];
     const studentByRoll = new Map();

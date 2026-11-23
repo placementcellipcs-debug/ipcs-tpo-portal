@@ -11,6 +11,7 @@ import DateInput from '../../components/DateInput';
 import DataSourceStatus from '../../components/DataSourceStatus';
 import { formatPortalDate, getTodayPortalDateInput, parsePortalDateTime } from '../../utils/dateFormat';
 import { API_BASE } from '../../services/apiConfig';
+import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { inAppConfirm, inAppPrompt } from '../../components/InAppDialogs';
 import StatusBadge from '../../components/StatusBadge';
 import InternationalPlacementPrompt from '../../components/InternationalPlacementPrompt';
@@ -264,7 +265,7 @@ export default function PlacedStudents() {
         assignedCourse: localTpo.assignedCourse
       };
 
-      const placedResponse = await axios.post(`${API_BASE}/api/tpo/placed-students`, payload, { timeout: 30000 });
+      const placedResponse = await withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/placed-students`, payload, { timeout: 30000 }));
       if (!placedResponse.data?.success) throw new Error(placedResponse.data?.message || 'Placed student records could not be loaded.');
       setDataMeta(placedResponse.data.dataMeta || null);
 

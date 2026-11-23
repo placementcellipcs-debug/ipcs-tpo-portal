@@ -12,6 +12,7 @@ import DataSourceStatus from '../../components/DataSourceStatus';
 import InternationalPlacementPrompt from '../../components/InternationalPlacementPrompt';
 import SafeAvatar from '../../components/SafeAvatar';
 import { API_BASE } from '../../services/apiConfig';
+import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import StatusBadge from '../../components/StatusBadge';
 import { parsePortalDateTime } from '../../utils/dateFormat';
 import { coursePercentageValue, isPlacementEligiblePending } from '../../utils/placementMetrics';
@@ -199,8 +200,8 @@ export default function StudentsDirectory() {
         };
 
         const [stuResult, statResult] = await Promise.allSettled([
-          axios.post(`${API_BASE}/api/tpo/students`, payload, { timeout: 45000 }),
-          axios.post(`${API_BASE}/api/tpo/dashboard-stats`, payload, { timeout: 45000 })
+          withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/students`, payload, { timeout: 30000 }), { shouldRetry: () => active }),
+          withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/dashboard-stats`, payload, { timeout: 30000 }), { shouldRetry: () => active })
         ]);
         if (stuResult.status === 'rejected') throw stuResult.reason;
         const stuRes = stuResult.value;

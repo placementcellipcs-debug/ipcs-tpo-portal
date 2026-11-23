@@ -7,6 +7,7 @@ import Layout from '../../layouts/Layout';
 import DataSourceStatus from '../../components/DataSourceStatus';
 import { PortalToast } from '../../components/PortalFeedback';
 import { API_BASE } from '../../services/apiConfig';
+import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { normalizePlacementText } from '../../utils/placementRecords';
 import { isPlacedStatus, isPlacementEligiblePending, placementOutcome } from '../../utils/placementMetrics';
 import { parsePortalDateTime } from '../../utils/dateFormat';
@@ -257,13 +258,20 @@ export default function Reports() {
 
   useEffect(() => {
     let active = true;
+    let retryTimer = null;
     const refreshSource = reportSourceRefreshRequested.current;
     reportSourceRefreshRequested.current = false;
     setReportLoading(true);
     setReportError('');
 
-    axios.post(`${API_BASE}/api/tpo/reports`, { refreshSource }, { timeout: 45000 })
-      .then(response => {
+    const scheduleRetry = attempt => {
+      if (attempt >= 12) return false;
+      retryTimer = setTimeout(() => fetchReports(attempt + 1, false), 2000);
+      return true;
+    };
+    const fetchReports = async (attempt, requestRefresh) => {
+      try {
+        const response = await axios.post(`${API_BASE}/api/tpo/reports`, { refreshSource: requestRefresh }, { timeout: 30000 });
         if (!active) return;
         if (!response.data?.success) throw new Error(response.data?.message || 'Could not load report data.');
         const data = response.data;
@@ -284,18 +292,25 @@ export default function Reports() {
             .map(name => ({ name, userName: name }));
           setTpoList(current => current.length ? current : loggedTpos);
         }
-      })
-      .catch(error => {
+        if (data.dataMeta?.cacheRefreshInProgress && scheduleRetry(attempt)) return;
+        setReportLoading(false);
+      } catch (error) {
+        const message = error.response?.data?.message || error.message || 'Could not load report data.';
+        const cacheStillSyncing = error.response?.status === 503 && /sync/i.test(message);
+        if (active && cacheStillSyncing && scheduleRetry(attempt)) return;
         if (active) {
           console.error('Failed to fetch reports', error);
-          setReportError(error.response?.data?.message || error.message || 'Could not load report data.');
+          setReportError(message);
+          setReportLoading(false);
         }
-      })
-      .finally(() => {
-        if (active) setReportLoading(false);
-      });
+      }
+    };
+    void fetchReports(0, refreshSource);
 
-    return () => { active = false; };
+    return () => {
+      active = false;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, [isSuperAdmin, reportReloadKey]);
 
   useEffect(() => {
@@ -746,7 +761,7 @@ export default function Reports() {
     setLoadingReferralPreview(true);
     setReferralPreviewError('');
     try {
-      const response = await axios.get(`${API_BASE}/api/admin/referral-mail/preview`, { params: { month: referralMonth }, timeout: 60000 });
+      const response = await withCacheSyncRetry(() => axios.get(`${API_BASE}/api/admin/referral-mail/preview`, { params: { month: referralMonth }, timeout: 30000 }));
       if (!response.data?.success) throw new Error(response.data?.message || 'The referral preview could not be prepared.');
       const reports = Array.isArray(response.data.reports) ? response.data.reports : [];
       setReferralPreview({ ...response.data, reports });
