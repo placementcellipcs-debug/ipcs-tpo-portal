@@ -184,6 +184,16 @@ async function listVacancies(actor) {
   } finally { connection.release(); }
 }
 
+async function listPublicVacancies() {
+  const [rows] = await mysqlPool.query(
+    `SELECT v.*, u.full_name AS owner_name, u.email AS owner_email
+     FROM vacancies v LEFT JOIN users u ON u.id = v.assigned_tpo_user_id
+     WHERE LOWER(TRIM(v.status)) = 'open'
+     ORDER BY v.created_at DESC`,
+  );
+  return rows.map(row => shapeVacancy(row));
+}
+
 async function listPlacementOfficers() {
   const [rows] = await mysqlPool.query(
     `SELECT full_name FROM users WHERE status = 'active'
@@ -392,6 +402,7 @@ async function reviewDeleteRequest({ actor, requestCode, decision, notes, enable
         connection,
         actor: reviewer,
         rowNumber: Number(target.rowNumber || request.target_row_number),
+        recordId: target.recordId || '',
         expected: target.expected || {},
         requestId: request.request_code,
       });
@@ -444,4 +455,4 @@ async function reviewDeleteRequest({ actor, requestCode, decision, notes, enable
   } finally { if (ownsConnection) connection.release(); }
 }
 
-module.exports = { createVacancy, listDeleteRequests, listPlacementOfficers, listVacancies, requestVacancyDelete, reviewDeleteRequest, updateVacancy };
+module.exports = { createVacancy, listDeleteRequests, listPlacementOfficers, listPublicVacancies, listVacancies, requestVacancyDelete, reviewDeleteRequest, updateVacancy };

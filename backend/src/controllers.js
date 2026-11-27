@@ -27,7 +27,7 @@ function parseUserAgent(ua = '') {
 }
 
 const { 
-  doc, drive, google, serviceAccountAuth, getCache, refreshCache, isCacheRefreshInProgress, waitForCacheReady, loadDocInfo, getSpreadsheetIdForSheetName, hasAccess, getFuzzyHeader,
+  doc, drive, google, serviceAccountAuth, getCache, refreshCache, isCacheRefreshInProgress, waitForCacheReady, loadDocInfo, getSpreadsheetIdForSheetName, getPreferredSheetForTitle, hasAccess, getFuzzyHeader,
   sendIPCSMail, uploadToDrive, syncPlacedStudent, rebuildPlacedStudentsFromTpoLogs,
   logPortalAuditEvent, flushPortalAuditEvents
 } = require('./config');
@@ -124,6 +124,11 @@ const getValByHeader = (row, headerOptions) => {
     }
   }
   return '';
+};
+
+const createHeaderBackedRow = values => {
+  const headers = Object.keys(values || {});
+  return { _worksheet: { headerValues: headers }, _rawData: headers.map(header => values[header]) };
 };
 
 const getFirstNonEmptyValByHeader = (row, headerOptions) => {
@@ -3521,6 +3526,48 @@ exports.updateApplication = async (req, res) => {
 exports.updatePlacementLog = async (req, res) => {
   const rowNumber = Number.parseInt(req.body.rowNumber, 10);
   const user = req.portalUser;
+  if (useMysqlPlacementTracker()) {
+    if (!String(req.body?.recordId || '').startsWith('tracker:')) {
+      return res.status(400).json({ success: false, message: 'Refresh the placed-students list and select the database record again.' });
+    }
+    try {
+      const current = await mysqlPlacementTracker.listPlacedStudents({
+        user, isAdmin: isPlacementTrackerAdmin(user), isTpo: isPlacementTrackerTpo(user),
+      });
+      const record = current.find(item => item.recordId === req.body.recordId);
+      if (!record) return res.status(404).json({ success: false, message: 'This placement record was not found in your assigned scope.' });
+      const previousStatus = record.Status;
+      const internationalPlacement = req.body.isInternationalPlacement !== undefined
+        ? normalizeInternationalPlacementFlag(req.body.isInternationalPlacement)
+        : normalizeInternationalPlacementFlag(record['International Placement']);
+      if (normalizePlacementText(req.body.status || previousStatus) === 'placed'
+        && normalizePlacementText(previousStatus) !== 'placed' && !internationalPlacement) {
+        return res.status(422).json({ success: false, message: 'Choose whether this placement is International or within India before marking the student Placed.' });
+      }
+      let offerLetter = record['Offer Letter Status'] || record['Offer Letter'] || '';
+      if (req.file) offerLetter = await uploadToDrive(req.file, FOLDER_OFFER_LETTERS);
+      const result = await mysqlPlacementTracker.updateApplication({
+        user,
+        isAdmin: isPlacementTrackerAdmin(user),
+        isTpo: isPlacementTrackerTpo(user),
+        body: {
+          recordId: req.body.recordId,
+          status: req.body.status || previousStatus,
+          remarks: req.body.remarks,
+          position: req.body.position,
+          datePlaced: req.body.datePlaced,
+          packageLpa: req.body.packageLpa,
+          joiningStatus: req.body.joiningStatus,
+          isInternationalPlacement: internationalPlacement,
+          offerLetter,
+        },
+      });
+      return res.json({ success: true, message: 'Placement updated in MySQL.', status: result.status });
+    } catch (error) {
+      console.error('MySQL placement log update failed:', error.message);
+      return res.status(error.status || 500).json({ success: false, message: `Update failed: ${error.message}` });
+    }
+  }
   if (!Number.isInteger(rowNumber) || rowNumber < 2) {
     return res.status(400).json({ success: false, message: 'A valid placement log row is required.' });
   }
@@ -3759,6 +3806,38 @@ exports.addApplication = async (req, res) => {
     return res.status(403).json({ success: false, message: 'This student is outside your branch or course assignment.' });
   }
   try {
+    let offerLetterLink = '';
+    if (req.file) offerLetterLink = await uploadToDrive(req.file, FOLDER_OFFER_LETTERS);
+    if (useMysqlPlacementTracker()) {
+      failedAt = 'MySQL placement tracker';
+      const addedAt = formatIndiaTimestamp();
+      const manualJobId = `MANUAL-${randomUUID()}`;
+      const initialHistory = [placementHistoryEntry({ status: appData.status || 'Placed', remarks: appData.remarks || '', changedBy: tpoName || 'Placement team', changedAt: addedAt, event: 'Record created' })];
+      const saved = await mysqlPlacementTracker.addManualPlacement({
+        user,
+        record: {
+          ...appData,
+          timestamp: addedAt,
+          jobCode: manualJobId,
+          internationalPlacement,
+          offerLetter: offerLetterLink,
+          statusHistory: initialHistory,
+        },
+      });
+      checkAndSendStudentMails({ ...appData, tpoName }, appData.status || 'Placed', {}, req.body.currentUserEmail)
+        .catch(error => console.error('MySQL manual placement email failed:', error.message));
+      let designTaskWarning = '';
+      try { await autoCreateDesignTask({ ...appData, status: appData.status || 'Placed' }); }
+      catch (error) {
+        console.error('Placement was saved in MySQL, but the Design Portal task could not be created:', error.message);
+        designTaskWarning = `The placement was saved, but its Design Portal task could not be created: ${error.message}`;
+      }
+      return res.json({
+        success: true, updated: false, recordId: saved.recordId, savedDatabase: true,
+        message: 'Placement added to MySQL and is available in the Job Tracker and Placed Students.',
+        savedTables: ['placement_tracker_records'], warning: designTaskWarning,
+      });
+    }
     await loadDocInfo();
     let cache = getCache();
     if (!cache) {
@@ -3766,9 +3845,6 @@ exports.addApplication = async (req, res) => {
       cache = getCache();
     }
     if (!cache) return res.status(503).json({ success: false, message: 'Placement data is still syncing. Please retry shortly.' });
-    let offerLetterLink = '';
-    if (req.file) offerLetterLink = await uploadToDrive(req.file, FOLDER_OFFER_LETTERS);
-    
     const appSheet = doc.sheetsByTitle["Opening_Applied"];
     const logSheet = doc.sheetsByTitle["TPO_Log"];
 
@@ -3905,19 +3981,12 @@ exports.addDirectInterview = async (req, res) => {
   const saveProgress = [];
   let failedAt = 'Preparing interview';
   try {
-    await loadDocInfo();
     const userBranches = [...(Array.isArray(user?.assignedBranchesArray) ? user.assignedBranchesArray : []), ...String(user?.assignedBranches || '').split(/[\n,;]+/)].map(value => String(value || '').trim()).filter(Boolean);
     const defaultBranch = user?.sittingBranch && !/^n\/?a$/i.test(String(user.sittingBranch).trim())
       ? String(user.sittingBranch).trim()
       : userBranches.find(value => !/^all(?: branches)?$/i.test(value)) || userBranches[0] || 'Unknown';
     const studentBranch = String(candidateBranch || '').trim() || defaultBranch;
     const studentCourse = String(candidateCourse || '').trim() || String(user?.assignedCourse || '').trim() || 'Unknown';
-    const appSheet = doc.sheetsByTitle['Opening_Applied'];
-    const logSheet = doc.sheetsByTitle['TPO_Log'];
-    if (!appSheet) return res.status(503).json({ success: false, message: 'The applications sheet is unavailable.' });
-    if (!logSheet) return res.status(503).json({ success: false, message: 'The TPO_Log sheet is unavailable. No interview was added.' });
-    await ensurePlacementHeaders(logSheet, placementTrackingHeaders);
-
     const tpoName = user?.name || getValByHeader(user, ['name']) || 'Placement Officer';
     const cleanName = String(candidateName).trim();
     const cleanRoll = String(candidateRoll || '').trim();
@@ -3943,6 +4012,45 @@ exports.addDirectInterview = async (req, res) => {
       'Interview Date': cleanInterviewDate, 'Interview Time': cleanInterviewTime, 'Interview Venue': String(interviewVenue).trim(),
       'Status History': JSON.stringify(history)
     };
+    if (useMysqlPlacementTracker()) {
+      failedAt = 'MySQL placement tracker';
+      const saved = await mysqlPlacementTracker.addManualInterview({
+        user,
+        record: {
+          name: studentData.name, roll: studentData.roll, email: studentData.email,
+          phone: studentData.phone, course: studentData.course, branch: studentData.branch,
+          resume: studentData.resume, company: String(company).trim(), position: String(position).trim(),
+          status: 'Interview Scheduled', jobCode: resolvedJobId, fields: rowData,
+        },
+      });
+      let emailSent = false;
+      let emailQueued = false;
+      let emailWarning = '';
+      if (studentData.email) {
+        try {
+          const mailResult = await checkAndSendStudentMails({ ...studentData, company: String(company).trim(), position: String(position).trim(), jobId: resolvedJobId, tpoName }, 'Interview Scheduled', { date: cleanInterviewDate, time: cleanInterviewTime, venue: interviewVenue, selectedCcEmails }, user?.email || '');
+          emailQueued = Boolean(mailResult?.queued);
+          emailSent = !emailQueued;
+          if (emailQueued) emailWarning = 'Interview recorded in MySQL; the invitation email is queued for delivery.';
+        } catch (error) {
+          emailWarning = isMailDeliveryUncertain(error)
+            ? 'Interview recorded in MySQL, but email delivery is uncertain. Check the interview sender’s Sent folder and recipient before retrying.'
+            : `Interview recorded in MySQL, but the email could not be sent: ${error.message}`;
+        }
+      } else emailWarning = 'Interview recorded in MySQL, but no candidate email was entered.';
+      return res.json({
+        success: true, recordId: saved.recordId, emailSent, emailQueued,
+        savedDatabase: true, warning: emailWarning,
+        message: emailWarning || 'Interview added to MySQL; invitation sent.',
+      });
+    }
+
+    await loadDocInfo();
+    const appSheet = doc.sheetsByTitle['Opening_Applied'];
+    const logSheet = doc.sheetsByTitle['TPO_Log'];
+    if (!appSheet) return res.status(503).json({ success: false, message: 'The applications sheet is unavailable.' });
+    if (!logSheet) return res.status(503).json({ success: false, message: 'The TPO_Log sheet is unavailable. No interview was added.' });
+    await ensurePlacementHeaders(logSheet, placementTrackingHeaders);
     await ensurePlacementHeaders(appSheet, Object.keys(rowData));
     failedAt = 'Opening_Applied';
     await appSheet.addRow(mapPlacementRowData(appSheet, rowData));
@@ -5291,6 +5399,7 @@ exports.getPlacementClassificationSuggestion = async (req, res) => {
   };
   const selectedMonth = monthYearKey(input.datePlaced);
   const excludedRow = Number(input.excludeRowNumber) || 0;
+  const excludedRecordId = String(input.excludeRecordId || '');
   const unusableRolls = new Set(['noroll', 'norollnumber', 'na', 'none', 'null', 'unknown', 'notavailable', '0']);
   const usableRoll = roll && !unusableRolls.has(roll) ? roll : '';
 
@@ -5299,9 +5408,14 @@ exports.getPlacementClassificationSuggestion = async (req, res) => {
   }
 
   try {
-    const sourceRows = await readLiveTpoLogRows();
+    const sourceRows = useMysqlPlacementTracker()
+      ? (await mysqlPlacementTracker.listPlacedStudents({
+        user, isAdmin: isPlacementTrackerAdmin(user), isTpo: isPlacementTrackerTpo(user),
+      })).map(row => ({ ...row, ...createHeaderBackedRow(row), _trackerRecordId: row.recordId }))
+      : await readLiveTpoLogRows();
     const matchesStudent = row => {
-      if (Number(row?.rowNumber) === excludedRow) return false;
+      if (excludedRecordId && String(row?._trackerRecordId || '') === excludedRecordId) return false;
+      if (!excludedRecordId && Number(row?.rowNumber) === excludedRow) return false;
       if (isTpoActionLog(row, getValByHeader) || normalizePlacementText(getValByHeader(row, ['status'])) !== 'placed') return false;
       const rowRoll = normalizePlacementText(getValByHeader(row, ['rollnumber', 'rollno', 'ipcsrollnumber', 'roll']));
       const rowEmail = normalizePlacementText(getValByHeader(row, ['mailid', 'email', 'studentemail']));
@@ -5414,7 +5528,8 @@ exports.deletePlacedStudent = async (req, res) => {
   }
 
   const rowNumber = Number.parseInt(req.body?.rowNumber, 10);
-  if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+  const recordId = String(req.body?.recordId || '');
+  if ((!Number.isInteger(rowNumber) || rowNumber < 2) && !/^tracker:[0-9a-f-]{36}$/i.test(recordId)) {
     return res.status(400).json({ success: false, message: 'A valid TPO_Log row is required.' });
   }
 
@@ -5425,6 +5540,7 @@ exports.deletePlacedStudent = async (req, res) => {
         isAdmin: isPlacementTrackerAdmin(user),
         isTpo: isPlacementTrackerTpo(user),
         rowNumber,
+        recordId,
         expected: req.body?.expected || {},
         reason: req.body?.reason || '',
         approvalRequestId: approvalExecution ? String(req.deleteApprovalExecution.requestId || '') : '',
@@ -6857,7 +6973,7 @@ const TALENTINO_ONLINE_ATTENDANCE_HEADERS = [
 ];
 const ensureTalentinoOnlineAttendanceSheet = async () => {
   await loadDocInfo();
-  let sheet = doc.sheetsByTitle[TALENTINO_ONLINE_ATTENDANCE_SHEET];
+  let sheet = getPreferredSheetForTitle(TALENTINO_ONLINE_ATTENDANCE_SHEET);
   if (!sheet) sheet = await doc.addSheet({ title: TALENTINO_ONLINE_ATTENDANCE_SHEET, headerValues: TALENTINO_ONLINE_ATTENDANCE_HEADERS });
   if (!Array.isArray(sheet._headerValues) || !sheet._headerValues.length) await sheet.loadHeaderRow();
   const current = [...(sheet.headerValues || [])];
@@ -6907,7 +7023,7 @@ const loadOnlineTalentinoAttendanceRows = async () => {
   if (onlineTalentinoAttendanceRowsPromise) return onlineTalentinoAttendanceRowsPromise;
   onlineTalentinoAttendanceRowsPromise = (async () => {
     await loadDocInfo();
-    const sheet = doc.sheetsByTitle[TALENTINO_ONLINE_ATTENDANCE_SHEET];
+    const sheet = getPreferredSheetForTitle(TALENTINO_ONLINE_ATTENDANCE_SHEET);
     if (!sheet) return [];
     if (!Array.isArray(sheet._headerValues) || !sheet._headerValues.length) await sheet.loadHeaderRow();
     return sheet.getRows();
@@ -9271,11 +9387,30 @@ exports.assignHiringInquiry = async (req, res) => {
 exports.getPublicOpenings = async (req, res) => {
   try {
     let rows = getCache()?.vacancies;
+    if (useMysqlVacancyManagement()) {
+      rows = (await mysqlVacancyManagement.listPublicVacancies()).map(vacancy => createHeaderBackedRow({
+        'Job ID': vacancy.id,
+        'Company Name': vacancy.company,
+        'Company Logo': vacancy.companyLogo,
+        Position: vacancy.position,
+        'Opening At (Location)': vacancy.location,
+        'Work Mode': vacancy.mode,
+        'Last Date': vacancy.lastDate,
+        Course: vacancy.course,
+        Description: vacancy.description,
+        Qualification: vacancy.qualification,
+        Experience: vacancy.experience,
+        Salary: vacancy.salary,
+      }));
+    }
     if (!Array.isArray(rows) || rows.length === 0) {
-      await loadDocInfo();
-      const vacancySheet = doc.sheetsByTitle['NewsLetter'] || doc.sheetsByIndex.find(sheet => sheet.title.toLowerCase().replace(/[^a-z0-9]/g, '').includes('newsletter'));
-      if (!vacancySheet) return res.status(503).json({ success: false, openings: [], message: 'Vacancies are temporarily unavailable.' });
-      rows = await vacancySheet.getRows();
+      if (useMysqlVacancyManagement()) rows = [];
+      else {
+        await loadDocInfo();
+        const vacancySheet = doc.sheetsByTitle['NewsLetter'] || doc.sheetsByIndex.find(sheet => sheet.title.toLowerCase().replace(/[^a-z0-9]/g, '').includes('newsletter'));
+        if (!vacancySheet) return res.status(503).json({ success: false, openings: [], message: 'Vacancies are temporarily unavailable.' });
+        rows = await vacancySheet.getRows();
+      }
     }
 
     const companyLogos = new Map((getCache()?.clients || []).map(row => [

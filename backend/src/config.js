@@ -211,7 +211,7 @@ const sheetGroups = {
   students: ['Data', 'Student_Diary', 'Leave_Applications'],
   placements: ['NewsLetter', 'Event', 'Drive_Registration', 'Opening_Applied', 'Clients', 'TPO_Log', 'Placed_Students', 'TPO_Stats', 'Corporate Training Inquiries', 'Hiring Inquiries'],
   learning: [
-    'Talentino_Schedule', 'Talentino_Attendance', 'Talentino_Daily_Report_Log', 'Courses', 'Study_Materials', 'StudyMaterials',
+    'Talentino_Schedule', 'Talentino_Attendance', 'Talentino_Online_Attendance', 'Talentino_Daily_Report_Log', 'Courses', 'Study_Materials', 'StudyMaterials',
     'Tech_Questions', 'Tech_Results', 'Aptitude_Questions', 'Aptitude_Results', 'Talentino_Questions', 'Talentino_Results',
     'Training', 'Batches', 'Topics', 'Sessions', 'Attendance', 'Topic_Progress', 'Diary', 'Trainer_Remarks',
     'Assignments', 'Assessments', 'Assessment_Results', 'Activities', 'Certificate_Requests', 'Certificates',
@@ -298,6 +298,11 @@ const doc = {
     docInfoCachedUntil = 0;
     return sheet;
   },
+};
+const getPreferredSheetForTitle = title => {
+  const spreadsheet = getPreferredDocumentForSheet(title);
+  if (!spreadsheet?._rawProperties) return null;
+  return spreadsheet.sheetsByTitle?.[title] || null;
 };
 const getSpreadsheetIdForSheetName = title => spreadsheetGroupIds[getSheetGroup(title)] || legacySpreadsheetId;
 const getActiveSpreadsheetIds = () => [...new Set([
@@ -1302,7 +1307,7 @@ async function sendIPCSMail(mailOptions, sendDetails) {
 }
 module.exports = { 
   doc, drive, google, serviceAccountAuth, getCache, refreshCache, isCacheRefreshInProgress, waitForCacheReady, loadDocInfo, hasAccess, getFuzzyHeader, syncPlacedStudent,
-  getSpreadsheetIdForSheetName, getActiveSpreadsheetIds, ensureSpreadsheetDateFormats, rebuildPlacedStudentsFromTpoLogs,
+  getSpreadsheetIdForSheetName, getPreferredSheetForTitle, getActiveSpreadsheetIds, ensureSpreadsheetDateFormats, rebuildPlacedStudentsFromTpoLogs,
   logPortalAuditEvent, flushPortalAuditEvents,
   sendIPCSMail, startEmailWorker: emailService.startWorker, processEmailQueue: emailService.processQueue,
   startMailDashboardRefresh: emailService.startMailDashboardRefresh,

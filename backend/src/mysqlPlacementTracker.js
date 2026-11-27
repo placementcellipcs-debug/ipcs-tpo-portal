@@ -62,7 +62,7 @@ function applicationShape(row, fields, recordId, statusHistory) {
   const opening = fields.opening || {};
   const openingFields = fields.openingSourceFields || {};
   const sourceFields = fields.studentSourceFields || {};
-  const merged = { ...sourceFields, ...openingFields };
+  const merged = { ...fields, ...sourceFields, ...openingFields };
   const status = text(row.status || valueFrom(merged, 'status') || 'Applied');
   const tpoName = text(row.owner_name || valueFrom(merged, 'placementOfficer', 'tpoName'));
   return {
@@ -118,6 +118,108 @@ async function branchAllowed(connection, actor, branchId) {
   return rows.length > 0;
 }
 
+async function addTrackerRecord(connection, { actor, sourceKey, sourceTab, id, jobCode, record, metadataFields }) {
+  const metadata = JSON.stringify({ source: sourceTab === 'Manual_Interview' ? 'manual_interview' : 'manual_placement', fields: metadataFields });
+  await connection.execute(
+    `INSERT INTO placement_tracker_records
+       (id, source_key, source_tab, source_row_number, student_id, vacancy_id, owner_tpo_user_id,
+        roll_number, student_name, job_code, company_name, position_title, status, occurred_at, metadata)
+     VALUES (?, ?, ?, 1, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), ?)`,
+    [id, sourceKey, sourceTab, actor.id, text(record.roll) || null, text(record.name) || null,
+      jobCode, text(record.company) || null, text(record.position) || null, text(record.status) || null, metadata],
+  );
+}
+
+async function addManualInterview({ user, record }) {
+  const connection = await mysqlPool.getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const actor = await getActor(connection, user);
+    if (!actor || normalized(actor.status) === 'inactive' || !/tpo|placement|admin/i.test(text(actor.role))) {
+      const error = new Error('An active placement officer account is required to add an interview.'); error.status = 403; throw error;
+    }
+    const id = crypto.randomUUID();
+    const jobCode = text(record.jobCode) || `MANUAL-${id}`;
+    const sourceKey = `manual_interview:${id}`;
+    const fields = {
+      ...record.fields,
+      applicant: {
+        name: text(record.name), email: text(record.email), phone: text(record.phone),
+        rollNumber: text(record.roll), resume: text(record.resume), course: text(record.course), branch: text(record.branch),
+      },
+      studentSourceFields: { ...record.fields },
+      openingSourceFields: { ...record.fields, 'Job ID': jobCode, 'Placement Officer': actor.full_name },
+    };
+    await addTrackerRecord(connection, {
+      actor, sourceKey, sourceTab: 'Manual_Interview', id, jobCode,
+      record: { ...record, jobCode, status: 'Interview Scheduled' }, metadataFields: fields,
+    });
+    await connection.execute(
+      `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, details)
+       VALUES (?, ?, 'manual_interview_added', 'placement_tracker_record', ?, UTC_TIMESTAMP(), ?)`,
+      [crypto.randomUUID(), actor.id, id, JSON.stringify({ jobCode, email: text(record.email), company: text(record.company) })],
+    );
+    await connection.commit();
+    return { recordId: `tracker:${id}`, jobCode };
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally { connection.release(); }
+}
+
+async function addManualPlacement({ user, record }) {
+  const connection = await mysqlPool.getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const actor = await getActor(connection, user);
+    if (!actor || normalized(actor.status) === 'inactive' || !/tpo|placement|admin/i.test(text(actor.role))) {
+      const error = new Error('An active placement officer account is required to add a placement.'); error.status = 403; throw error;
+    }
+    const id = crypto.randomUUID();
+    const jobCode = text(record.jobCode) || `MANUAL-${id}`;
+    const sourceKey = `portal_manual:${id}`;
+    const fields = {
+      Timestamp: text(record.timestamp),
+      'Student Name': text(record.name), Contact: text(record.phone), 'Mail ID': text(record.email),
+      'Roll Number': text(record.roll), Course: text(record.course), Branch: text(record.branch),
+      Qualification: text(record.qualification), Resume: text(record.resume), 'Job ID': jobCode,
+      'Company Name': text(record.company), Position: text(record.position),
+      'Placement Location': text(record.placementLocation), 'Placement Officer': actor.full_name,
+      Status: text(record.status || 'Placed'), 'International Placement': text(record.internationalPlacement),
+      'Entry Source': 'Manual Add', Remarks: text(record.remarks), 'DATE PLACED': text(record.datePlaced),
+      'PACKAGE (LPA)': text(record.packageLpa), 'Offer Letter': text(record.offerLetter),
+      'Offer Letter Status': text(record.offerLetter), 'Joining Status': text(record.joiningStatus),
+      'Interview Date': '', 'Interview Time': '', 'Interview Venue': '',
+      'Status History': JSON.stringify(record.statusHistory || []),
+    };
+    const metadataFields = {
+      ...fields,
+      applicant: { name: fields['Student Name'], email: fields['Mail ID'], phone: fields.Contact, rollNumber: fields['Roll Number'], resume: fields.Resume, course: fields.Course, branch: fields.Branch },
+      studentSourceFields: { ...fields },
+      openingSourceFields: { ...fields },
+    };
+    await addTrackerRecord(connection, {
+      actor, sourceKey, sourceTab: 'Opening_Applied', id: crypto.randomUUID(), jobCode,
+      record: { ...record, jobCode, status: fields.Status }, metadataFields,
+    });
+    await addTrackerRecord(connection, {
+      actor, sourceKey, sourceTab: 'TPO_Log', id, jobCode,
+      record: { ...record, name: fields['Student Name'], roll: fields['Roll Number'], company: fields['Company Name'], position: fields.Position, status: fields.Status, jobCode },
+      metadataFields,
+    });
+    await connection.execute(
+      `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, details)
+       VALUES (?, ?, 'manual_placement_added', 'placement_tracker_record', ?, UTC_TIMESTAMP(), ?)`,
+      [crypto.randomUUID(), actor.id, id, JSON.stringify({ jobCode, student: fields['Student Name'], company: fields['Company Name'] })],
+    );
+    await connection.commit();
+    return { recordId: `tracker:${id}`, jobCode };
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally { connection.release(); }
+}
+
 async function listApplications({ user, isAdmin, isTpo, connection: suppliedConnection = null }) {
   const ownsConnection = !suppliedConnection;
   const connection = suppliedConnection || await mysqlPool.getPool().getConnection();
@@ -144,7 +246,7 @@ async function listApplications({ user, isAdmin, isTpo, connection: suppliedConn
        LEFT JOIN vacancies v ON v.id = tr.vacancy_id
        LEFT JOIN users owner ON owner.id = tr.owner_tpo_user_id
        LEFT JOIN users vacancy_owner ON vacancy_owner.id = v.assigned_tpo_user_id
-       WHERE tr.source_tab = 'Opening_Applied' AND LOWER(COALESCE(tr.status, '')) <> 'deleted'
+       WHERE tr.source_tab IN ('Opening_Applied', 'Manual_Interview') AND LOWER(COALESCE(tr.status, '')) <> 'deleted'
          AND NOT EXISTS (
            SELECT 1 FROM job_applications legacy
            WHERE legacy.source = 'legacy_opening_applied'
@@ -253,7 +355,12 @@ function samePlacedOpening(candidateFields, target) {
   return !target.position || !candidatePosition || normalized(candidatePosition) === normalized(target.position);
 }
 
-async function getPlacedTrackerRow(connection, rowNumber, forUpdate = false) {
+async function getPlacedTrackerRow(connection, identifier, forUpdate = false) {
+  const recordId = text(identifier).replace(/^tracker:/i, '');
+  const isRecordId = /^[0-9a-f-]{36}$/i.test(recordId);
+  const selector = isRecordId
+    ? "tr.id = ? AND tr.source_tab = 'TPO_Log'"
+    : "tr.source_key = 'shared_placement' AND tr.source_tab = 'TPO_Log' AND tr.source_row_number = ?";
   const [rows] = await connection.execute(
     `SELECT tr.*, sp.branch_id, sp.personal_email AS student_email, sp.phone AS student_phone, sp.resume_url,
             c.name AS course_name, b.name AS branch_name, v.qualification, v.assigned_tpo_user_id AS vacancy_owner_id,
@@ -264,9 +371,9 @@ async function getPlacedTrackerRow(connection, rowNumber, forUpdate = false) {
      LEFT JOIN branches b ON b.id = sp.branch_id
      LEFT JOIN vacancies v ON v.id = tr.vacancy_id
      LEFT JOIN users owner ON owner.id = tr.owner_tpo_user_id
-     WHERE tr.source_key = 'shared_placement' AND tr.source_tab = 'TPO_Log' AND tr.source_row_number = ?
+     WHERE ${selector}
      LIMIT 1${forUpdate ? ' FOR UPDATE' : ''}`,
-    [rowNumber],
+    [isRecordId ? recordId : identifier],
   );
   return rows[0] || null;
 }
@@ -290,7 +397,7 @@ async function listPlacedStudents({ user, isAdmin = false, isTpo = false }) {
        LEFT JOIN branches b ON b.id = sp.branch_id
        LEFT JOIN vacancies v ON v.id = tr.vacancy_id
        LEFT JOIN users owner ON owner.id = tr.owner_tpo_user_id
-       WHERE tr.source_key = 'shared_placement' AND tr.source_tab = 'TPO_Log'
+       WHERE tr.source_tab = 'TPO_Log'
          AND LOWER(TRIM(COALESCE(tr.status, ''))) = 'placed'
        ORDER BY tr.occurred_at DESC, tr.source_row_number DESC`,
     );
@@ -333,7 +440,7 @@ async function listPlacedStudents({ user, isAdmin = false, isTpo = false }) {
   } finally { connection.release(); }
 }
 
-async function createPlacedStudentDeleteRequest({ user, rowNumber, expected = {}, reason }) {
+async function createPlacedStudentDeleteRequest({ user, rowNumber, recordId = '', expected = {}, reason }) {
   const connection = await mysqlPool.getPool().getConnection();
   try {
     await connection.beginTransaction();
@@ -341,7 +448,7 @@ async function createPlacedStudentDeleteRequest({ user, rowNumber, expected = {}
     if (!actor || normalized(actor.status) === 'inactive') {
       const error = new Error('Your staff profile is not available in the MySQL directory yet.'); error.status = 403; throw error;
     }
-    const row = await getPlacedTrackerRow(connection, rowNumber, true);
+    const row = await getPlacedTrackerRow(connection, recordId || rowNumber, true);
     if (!row) { const error = new Error('This placement row no longer exists. Refresh the page and try again.'); error.status = 404; throw error; }
     const fields = placementFields(row);
     const record = {
@@ -378,7 +485,7 @@ async function createPlacedStudentDeleteRequest({ user, rowNumber, expected = {}
     const targetId = `${record.roll || record.name}|${record.jobId || record.company}|${record.position}`.slice(0, 200);
     const requestCode = `DEL-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
     const target = {
-      type: 'placed-student', recordId: row.id, rowNumber: Number(row.source_row_number),
+      type: 'placed-student', recordId: `tracker:${row.id}`, rowNumber: Number(row.source_row_number),
       expected: { name: record.name, roll: record.roll, jobId: record.jobId, company: record.company, position: record.position },
       branch: record.branch, course: record.course, owner: record.owner, entrySource: 'TPO_Log',
     };
@@ -406,8 +513,8 @@ async function createPlacedStudentDeleteRequest({ user, rowNumber, expected = {}
 
 function normalizePlacementStatus(value) { return normalized(value).replace(/[^a-z0-9]/g, ''); }
 
-async function archivePlacedStudent({ connection, actor, rowNumber, expected = {}, requestId = '' }) {
-  const row = await getPlacedTrackerRow(connection, rowNumber, true);
+async function archivePlacedStudent({ connection, actor, rowNumber, recordId = '', expected = {}, requestId = '' }) {
+  const row = await getPlacedTrackerRow(connection, recordId || rowNumber, true);
   if (!row) { const error = new Error('This placement row no longer exists. Refresh the list and try again.'); error.status = 404; throw error; }
   const fields = placementFields(row);
   const record = {
@@ -426,7 +533,7 @@ async function archivePlacedStudent({ connection, actor, rowNumber, expected = {
 
   const [openingRows] = await connection.execute(
     `SELECT id, roll_number, student_name, job_code, company_name, metadata
-     FROM placement_tracker_records WHERE source_key = 'shared_placement' AND source_tab = 'Opening_Applied'
+     FROM placement_tracker_records WHERE source_tab = 'Opening_Applied'
        AND LOWER(COALESCE(status, '')) <> 'deleted' ORDER BY source_row_number`,
   );
   let matching = openingRows.filter(candidate => {
@@ -512,7 +619,7 @@ async function archivePlacedStudent({ connection, actor, rowNumber, expected = {
   return { tpoLog: true, openingApplied: Boolean(matching[0]), applicationRestored: canonicalApplicationReverted };
 }
 
-async function deletePlacedStudent({ user, isAdmin = false, isTpo = false, rowNumber, expected = {}, reason = '', approvalRequestId = '' }) {
+async function deletePlacedStudent({ user, isAdmin = false, isTpo = false, rowNumber, recordId = '', expected = {}, reason = '', approvalRequestId = '' }) {
   const connection = await mysqlPool.getPool().getConnection();
   try {
     await connection.beginTransaction();
@@ -522,9 +629,9 @@ async function deletePlacedStudent({ user, isAdmin = false, isTpo = false, rowNu
     }
     if (isTpo && !approvalRequestId) {
       await connection.rollback();
-      return { request: await createPlacedStudentDeleteRequest({ user, rowNumber, expected, reason }) };
+      return { request: await createPlacedStudentDeleteRequest({ user, rowNumber, recordId, expected, reason }) };
     }
-    const row = await getPlacedTrackerRow(connection, rowNumber, true);
+    const row = await getPlacedTrackerRow(connection, recordId || rowNumber, true);
     if (!row) { const error = new Error('This placement row no longer exists. Refresh the page and try again.'); error.status = 404; throw error; }
     const ownerLabel = text(valueFrom(placementFields(row), 'Placement Officer', 'TPO', 'TPO Name', 'Created By'));
     const ownerId = row.owner_tpo_user_id || (!ownerLabel ? row.vacancy_owner_id : null);
@@ -535,13 +642,66 @@ async function deletePlacedStudent({ user, isAdmin = false, isTpo = false, rowNu
         const error = new Error('You can delete only placements within your assigned placement scope.'); error.status = 403; throw error;
       }
     }
-    const deleted = await archivePlacedStudent({ connection, actor: actor || user, rowNumber, expected, requestId: approvalRequestId });
+    const deleted = await archivePlacedStudent({ connection, actor: actor || user, rowNumber, recordId, expected, requestId: approvalRequestId });
     await connection.commit();
     return { deleted };
   } catch (error) {
     await connection.rollback().catch(() => {});
     throw error;
   } finally { connection.release(); }
+}
+
+async function syncApplicationPlacementRow(connection, { actor, record, metadata, fields, status, kind, id, occurredAt }) {
+  const applicant = metadata.applicant || {};
+  const opening = metadata.opening || {};
+  const studentFields = metadata.studentSourceFields || {};
+  const openingFields = metadata.openingSourceFields || {};
+  const trackerFields = kind === 'tracker' ? (metadata.fields || {}) : {};
+  const sourceFields = { ...studentFields, ...openingFields, ...trackerFields };
+  const jobCode = text(record.job_code || opening.jobCode || valueFrom(sourceFields, 'Job ID', 'JOBID'));
+  if (!jobCode) return;
+  const placementFields = {
+    'Timestamp': occurredAt,
+    'Student Name': text(record.student_name || applicant.name || valueFrom(sourceFields, 'Student Name', 'Name', 'Candidate')),
+    Contact: text(applicant.phone || valueFrom(sourceFields, 'Contact', 'Phone', 'Mobile Number')),
+    'Mail ID': text(applicant.email || valueFrom(sourceFields, 'Mail ID', 'Email', 'Student Email')),
+    'Roll Number': text(record.roll_number || applicant.rollNumber || valueFrom(sourceFields, 'Roll Number', 'Roll No', 'Roll')),
+    Course: text(applicant.course || valueFrom(sourceFields, 'Course', 'Program')),
+    Branch: text(applicant.branch || valueFrom(sourceFields, 'Branch', 'Sitting Branch')),
+    Qualification: text(applicant.qualification || valueFrom(sourceFields, 'Qualification')),
+    Resume: text(applicant.resume || valueFrom(sourceFields, 'Resume', 'CV')),
+    'Job ID': jobCode,
+    'Company Name': text(record.company_name || opening.companyName || valueFrom(sourceFields, 'Company Name', 'Company')),
+    Position: text(record.position_title || opening.title || valueFrom(sourceFields, 'Position', 'Role', 'Title')),
+    'Placement Officer': text(record.owner_name || opening.placementOfficer || valueFrom(sourceFields, 'Placement Officer', 'TPO', 'TPO Name') || actor?.full_name),
+    Status: status,
+    Remarks: text(valueFrom(sourceFields, 'Remarks', 'Note')),
+    'DATE PLACED': text(valueFrom(sourceFields, 'DATE PLACED', 'Date Placed', 'Date')) || (normalizePlacementStatus(status) === 'placed' ? occurredAt : ''),
+    'PACKAGE (LPA)': text(valueFrom(sourceFields, 'PACKAGE (LPA)', 'Package', 'Package LPA')),
+    'International Placement': text(valueFrom(sourceFields, 'International Placement', 'Is International Placement')),
+    'Joining Status': text(valueFrom(sourceFields, 'Joining Status')),
+    'Offer Letter Status': text(valueFrom(sourceFields, 'Offer Letter Status', 'Offer Letter')),
+    'Entry Source': `Portal ${kind === 'tracker' ? 'tracker' : 'application'}`,
+    'Status History': text(valueFrom(fields, 'Status History', 'StatusHistory')) || JSON.stringify(fields.statusHistory || []),
+  };
+  const projectionKey = `placement_projection:${kind}:${id}`;
+  const projectionId = crypto.randomUUID();
+  const projectionMetadata = JSON.stringify({ source: 'portal_placement_status', fields: placementFields });
+  await connection.execute(
+    `INSERT INTO placement_tracker_records
+       (id, source_key, source_tab, source_row_number, student_id, vacancy_id, owner_tpo_user_id,
+        roll_number, student_name, job_code, company_name, position_title, status, occurred_at, metadata)
+     VALUES (?, ?, 'TPO_Log', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE student_id = VALUES(student_id), vacancy_id = VALUES(vacancy_id),
+       owner_tpo_user_id = VALUES(owner_tpo_user_id), roll_number = VALUES(roll_number),
+       student_name = VALUES(student_name), job_code = VALUES(job_code), company_name = VALUES(company_name),
+       position_title = VALUES(position_title), status = VALUES(status), occurred_at = VALUES(occurred_at), metadata = VALUES(metadata)`,
+    [projectionId, projectionKey, record.student_id || null, record.vacancy_id || null,
+      record.owner_tpo_user_id || null, text(placementFields['Roll Number']) || null,
+      text(placementFields['Student Name']) || null, jobCode,
+      text(placementFields['Company Name']) || null, text(placementFields.Position) || null,
+      status, record.applied_at || record.occurred_at || new Date(), projectionMetadata],
+  );
 }
 
 async function updateApplication({ user, isAdmin, isTpo, body, previewOnly = false }) {
@@ -577,7 +737,7 @@ async function updateApplication({ user, isAdmin, isTpo, body, previewOnly = fal
          FROM placement_tracker_records tr
          LEFT JOIN vacancies v ON v.id = tr.vacancy_id
          LEFT JOIN student_profiles sp ON sp.id = tr.student_id
-         WHERE tr.id = ? AND tr.source_tab = 'Opening_Applied' LIMIT 1 FOR UPDATE`, [id],
+         WHERE tr.id = ? AND tr.source_tab IN ('Opening_Applied', 'Manual_Interview', 'TPO_Log') LIMIT 1 FOR UPDATE`, [id],
       );
       record = rows[0];
       if (!record) {
@@ -606,7 +766,9 @@ async function updateApplication({ user, isAdmin, isTpo, body, previewOnly = fal
       branchId = record.branch_id;
       ownerId = record.owner_tpo_user_id;
     }
-    const allowed = isAdmin || (isTpo && ownerId === actor.id) || (!isTpo && await branchAllowed(connection, actor, branchId));
+    const ownerLabel = kind.toLowerCase() === 'tracker' ? text(valueFrom(metadata.fields, 'Placement Officer', 'Assigned TPO', 'TPO Name', 'TPO')) : '';
+    const allowed = isAdmin || (isTpo && (ownerId === actor?.id || (ownerLabel && normalized(ownerLabel) === normalized(actor?.full_name))))
+      || (!isTpo && await branchAllowed(connection, actor, branchId));
     if (!allowed) {
       const error = new Error('This application is outside your placement assignment.'); error.status = 403; throw error;
     }
@@ -635,6 +797,7 @@ async function updateApplication({ user, isAdmin, isTpo, body, previewOnly = fal
     if (body.packageLpa !== undefined) writeField(fields, ['Package (LPA)'], text(body.packageLpa));
     if (body.joiningStatus !== undefined) writeField(fields, ['Joining Status'], text(body.joiningStatus));
     if (body.offerLetter !== undefined) writeField(fields, ['Offer Letter'], text(body.offerLetter));
+    if (body.position !== undefined) writeField(fields, ['Position', 'Role'], text(body.position));
     if (body.isInternationalPlacement !== undefined) writeField(fields, ['International Placement'], text(body.isInternationalPlacement));
     if (body.joiningStatus !== undefined) {
       writeField(fields, ['Dual Placement'], 'No');
@@ -663,11 +826,29 @@ async function updateApplication({ user, isAdmin, isTpo, body, previewOnly = fal
         `UPDATE placement_tracker_records SET status = ?, metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [nextStatus, JSON.stringify(metadata), id],
       );
+      if (record.source_tab === 'Opening_Applied' && String(record.source_key || '').startsWith('portal_manual:')) {
+        await connection.execute(
+          `UPDATE placement_tracker_records SET status = ?, metadata = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE source_key = ? AND source_tab = 'TPO_Log'`,
+          [nextStatus, JSON.stringify(metadata), record.source_key],
+        );
+      } else if (record.source_tab === 'TPO_Log' && String(record.source_key || '').startsWith('portal_manual:')) {
+        await connection.execute(
+          `UPDATE placement_tracker_records SET status = ?, metadata = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE source_key = ? AND source_tab = 'Opening_Applied'`,
+          [nextStatus, JSON.stringify(metadata), record.source_key],
+        );
+      } else if (record.source_tab !== 'TPO_Log' && (normalizePlacementStatus(nextStatus) === 'placed' || normalizePlacementStatus(previousStatus) === 'placed')) {
+        await syncApplicationPlacementRow(connection, { actor, record, metadata, fields, status: nextStatus, kind: 'tracker', id, occurredAt: now });
+      }
     } else {
       await connection.execute(
         `UPDATE job_applications SET status = ?, metadata = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [nextStatus, JSON.stringify(metadata), id],
       );
+      if (normalizePlacementStatus(nextStatus) === 'placed' || normalizePlacementStatus(previousStatus) === 'placed') {
+        await syncApplicationPlacementRow(connection, { actor, record, metadata, fields, status: nextStatus, kind: 'application', id, occurredAt: now });
+      }
       await connection.execute(
         `INSERT INTO application_status_history
           (id, application_id, previous_status, new_status, note, actor_user_id, occurred_at, metadata)
@@ -701,6 +882,8 @@ async function updateApplication({ user, isAdmin, isTpo, body, previewOnly = fal
 
 module.exports = {
   archivePlacedStudent,
+  addManualInterview,
+  addManualPlacement,
   createPlacedStudentDeleteRequest,
   deletePlacedStudent,
   listApplications,

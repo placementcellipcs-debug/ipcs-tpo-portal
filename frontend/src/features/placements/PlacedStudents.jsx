@@ -202,7 +202,8 @@ export default function PlacedStudents() {
       branch: selectedApp.branch,
       company: selectedApp.company,
       datePlaced: editForm.datePlaced,
-      excludeRowNumber: selectedApp.rowNumber
+      excludeRowNumber: selectedApp.rowNumber,
+      excludeRecordId: selectedApp.recordId
     };
     if (!payload.company || !payload.datePlaced || !(payload.roll || payload.email || payload.phone || payload.name)) {
       setEditClassificationSuggestion(null);
@@ -291,6 +292,7 @@ export default function PlacedStudents() {
 
       const placedRecords = (placedResponse.data.records || []).map(row => ({
         rowNumber: row.rowNumber,
+        recordId: row.recordId,
         sourceSheet: row.sourceSheet || 'TPO_Log',
         name: getVal(row, ['studentname', 'name']),
         phone: getVal(row, ['contact', 'phone']),
@@ -438,7 +440,7 @@ export default function PlacedStudents() {
   });
 
   const openEditModal = (app) => {
-    if (!app.rowNumber) {
+    if (!app.rowNumber && !app.recordId) {
       alert('This placement record has no editable row in the placement log. Refresh the list and try again.');
       return;
     }
@@ -451,7 +453,8 @@ export default function PlacedStudents() {
     setSavingStatus(true);
     try {
       const formData = new FormData();
-      formData.append('rowNumber', selectedApp.rowNumber);
+      if (selectedApp.rowNumber) formData.append('rowNumber', selectedApp.rowNumber);
+      if (selectedApp.recordId) formData.append('recordId', selectedApp.recordId);
       formData.append('sourceSheet', selectedApp.sourceSheet || 'Opening_Applied');
       formData.append('fullApp', JSON.stringify(selectedApp));
       formData.append('status', selectedApp.status || 'Placed'); 
@@ -476,7 +479,7 @@ export default function PlacedStudents() {
   };
 
   const deletePlacement = async app => {
-    if (!app?.rowNumber) return alert('This placement does not have a TPO_Log row reference. Refresh the list and try again.');
+    if (!app?.rowNumber && !app?.recordId) return alert('This placement does not have a saved record reference. Refresh the list and try again.');
     const reason = isTpo ? await inAppPrompt(`Why should ${app.name || 'this placement'} be deleted? Gifty will review this reason.`) : '';
     if (isTpo && (reason === null || reason.trim().length < 5)) return;
     const confirmed = await inAppConfirm(isTpo
@@ -484,10 +487,11 @@ export default function PlacedStudents() {
       : `Delete ${app.name || 'this student'}'s placement at ${app.company || 'this company'}? This removes the placement from TPO_Log and its matching Opening_Applied row, then refreshes Placed_Students. This cannot be undone.`);
     if (!confirmed) return;
 
-    setDeletingRow(app.rowNumber);
+    setDeletingRow(app.recordId || app.rowNumber);
     try {
       const response = await axios.post(`${API_BASE}/api/tpo/placed-students/delete`, {
         rowNumber: app.rowNumber,
+        recordId: app.recordId,
         reason: isTpo ? reason.trim() : '',
         expected: {
           name: app.name,
@@ -754,7 +758,7 @@ export default function PlacedStudents() {
                 </div>
 
                 {filteredApps.map((app, i) => (
-                  <div key={app.rowNumber || i} style={{ background: app.isInternationalPlacement ? 'linear-gradient(100deg, rgba(14,116,144,.16), var(--card-bg) 50%)' : 'var(--card-bg)', border: `1px solid ${app.isInternationalPlacement ? 'rgba(56,189,248,.58)' : 'var(--card-border)'}`, borderLeft: app.isInternationalPlacement ? '5px solid #38bdf8' : '1px solid var(--card-border)', borderRadius: '12px', padding: '1rem 1.5rem', display: 'grid', gridTemplateColumns: '2fr 2fr 1.5fr 2fr minmax(150px, 1.2fr)', alignItems: 'center', gap: '15px' }}>
+                  <div key={app.recordId || app.rowNumber || i} style={{ background: app.isInternationalPlacement ? 'linear-gradient(100deg, rgba(14,116,144,.16), var(--card-bg) 50%)' : 'var(--card-bg)', border: `1px solid ${app.isInternationalPlacement ? 'rgba(56,189,248,.58)' : 'var(--card-border)'}`, borderLeft: app.isInternationalPlacement ? '5px solid #38bdf8' : '1px solid var(--card-border)', borderRadius: '12px', padding: '1rem 1.5rem', display: 'grid', gridTemplateColumns: '2fr 2fr 1.5fr 2fr minmax(150px, 1.2fr)', alignItems: 'center', gap: '15px' }}>
                     <div>
                       <strong style={{ display: 'block', color: '#fff', fontSize: '1.05rem', marginBottom: '4px' }}>{app.name || `Student details missing · row ${app.rowNumber}`}</strong>
                       <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{app.roll || 'No Roll #'} • {app.course}</span>
@@ -776,7 +780,7 @@ export default function PlacedStudents() {
                       <div style={{ marginTop: '6px' }}><StatusBadge status={app.joiningStatus || 'Joined'} /></div>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                      {canEditPlacement && app.rowNumber ? (
+                      {canEditPlacement && (app.rowNumber || app.recordId) ? (
                         <>
                           <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: '0.8rem', display: 'flex', justifyContent: 'center', gap: '6px' }} onClick={() => openEditModal(app)}>
                             <PencilSimple weight="bold" size={14} /> Edit
@@ -790,7 +794,7 @@ export default function PlacedStudents() {
                               aria-label={`${isTpo ? 'Request deletion of' : 'Delete'} ${app.name || 'student'} placement`}
                               title={isTpo ? 'Ask Gifty to approve deletion' : 'Delete placement record'}
                             >
-                              {deletingRow === app.rowNumber ? <CircleNotch size={14} className="ph-spin" /> : <Trash weight="bold" size={14} />}
+                              {deletingRow === (app.recordId || app.rowNumber) ? <CircleNotch size={14} className="ph-spin" /> : <Trash weight="bold" size={14} />}
                               {isTpo ? 'Request delete' : 'Delete'}
                             </button>
                           )}
