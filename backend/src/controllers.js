@@ -2789,7 +2789,10 @@ const upsertPlacementTpoLog = async record => {
     const liveRows = await logSheet.getRows();
     existing = findLatestCanonicalPlacementLog(liveRows, targetKey);
   }
-  if (!existing) existing = findLatestCanonicalPlacementLog(cachedRows, targetKey);
+  // A manual add is a distinct placement event. It must always append, even
+  // when a student has another placement with the same company/role or an
+  // older/manual Job ID value. Updates pass the selected row explicitly.
+  if (!existing && record.entrySource !== 'Manual Add') existing = findLatestCanonicalPlacementLog(cachedRows, targetKey);
   const value = (key, aliases, fallback = '') => {
     const supplied = record[key];
     if (supplied !== undefined && supplied !== null && String(supplied).trim() !== '') return supplied;
@@ -6521,11 +6524,18 @@ exports.getTalentino = async (req, res) => {
   } catch (error) {
     console.error('[TALENTINO] Online attendance review list is temporarily unavailable:', error.message);
   }
-  const onlineRequests = onlineRequestRows.map(readOnlineTalentinoRequest).filter(request =>
-    request.requestId && (isPlacementTrackerAdmin(actor) || isPlacementTrackerTpo(actor)
-      ? hasPlacementBranchAccess(request.branch, actor)
-      : hasAccess(request.branch, request.course, role, assignedBranchesArray, assignedCourse, actor.department))
-  );
+  const onlineRequests = onlineRequestRows.map(readOnlineTalentinoRequest).filter(request => {
+    if (!request.requestId) return false;
+    if (isPlacementTrackerAdmin(actor)) return true;
+    const schedule = scheduleRows.find(row => normalizePlacementText(getValByHeader(row, ['sessionid', 'eventid', 'event reference', 'sessionkey']))
+      === normalizePlacementText(request.sessionId));
+    const schedulerEmail = String(getValByHeader(schedule, ['scheduledbyemail', 'createdbyemail', 'tpoemail']) || '').trim().toLowerCase();
+    const schedulerName = getValByHeader(schedule, ['conductedby', 'tpo', 'placementofficer', 'createdby']);
+    const scheduledByActor = isPlacementTrackerTpo(actor) && (schedulerEmail
+      ? schedulerEmail === String(actor.email || '').trim().toLowerCase()
+      : placementOwnerMatchesUser(schedulerName, actor));
+    return scheduledByActor && hasPlacementBranchAccess(request.branch, actor);
+  });
   const getTalentinoValue = createTalentinoAttendanceValueReader(attendanceRows);
   const studentsByRoll = new Map();
   const studentsByName = new Map();
@@ -6586,7 +6596,8 @@ exports.getTalentino = async (req, res) => {
     const status = getValByHeader(row, ['status', 'sessionstatus']) || 'Scheduled';
     const description = getValByHeader(row, ['description', 'descripation', 'notes', 'remark']);
     const attendanceMode = getValByHeader(row, ['attendancemode', 'sessionmode', 'deliverymode']) || 'Offline';
-    return { branch, course, date, tpo, sessionId, title, time, location, status, description, attendanceMode };
+    const schedulerEmail = getValByHeader(row, ['scheduledbyemail', 'createdbyemail', 'tpoemail']);
+    return { branch, course, date, tpo, schedulerEmail, sessionId, title, time, location, status, description, attendanceMode };
   }).filter(session => {
     if (!session.branch || !session.date) return false;
     if (/cancel|deleted|rejected/.test(normalizePlacementText(session.status || ''))) return false;
@@ -6642,8 +6653,18 @@ exports.reviewOnlineTalentinoAttendance = async (req, res) => {
     const row = rows.find(item => readOnlineTalentinoRequest(item).requestId === requestId);
     if (!row) return res.status(404).json({ success: false, message: 'Online attendance request was not found.' });
     const request = readOnlineTalentinoRequest(row);
-    if (!isPlacementTrackerAdmin(actor) && !hasPlacementBranchAccess(request.branch, actor)) {
-      return res.status(403).json({ success: false, message: 'This request belongs to a branch outside your assigned access.' });
+    if (!isPlacementTrackerAdmin(actor)) {
+      const scheduleRows = Array.isArray(getCache()?.tSched) ? getCache().tSched : [];
+      const scheduledSession = scheduleRows.find(item => normalizePlacementText(getValByHeader(item, ['sessionid', 'eventid', 'event reference', 'sessionkey']))
+        === normalizePlacementText(request.sessionId));
+      const schedulerEmail = String(getValByHeader(scheduledSession, ['scheduledbyemail', 'createdbyemail', 'tpoemail']) || '').trim().toLowerCase();
+      const schedulerName = getValByHeader(scheduledSession, ['conductedby', 'tpo', 'placementofficer', 'createdby']);
+      const isSessionScheduler = isPlacementTrackerTpo(actor) && (schedulerEmail
+        ? schedulerEmail === String(actor.email || '').trim().toLowerCase()
+        : placementOwnerMatchesUser(schedulerName, actor));
+      if (!scheduledSession || !isSessionScheduler || !hasPlacementBranchAccess(request.branch, actor)) {
+        return res.status(403).json({ success: false, message: 'Only the TPO who scheduled this online Talentino session can review its attendance.' });
+      }
     }
     if (request.status.toLowerCase() !== 'pending') {
       return res.status(409).json({ success: false, message: `This request was already reviewed as ${request.status}.` });
@@ -6956,6 +6977,7 @@ const ensureEventHeaders = async (sheet, titles) => {
 const TALENTINO_SCHEDULE_FIELDS = [
   { key: 'date', header: 'Date of Talentino', aliases: ['dateoftalentino', 'date', 'sessiondate', 'dateoftheevent', 'timestamp'] },
   { key: 'tpo', header: 'Conducted By', aliases: ['conductedby', 'tpo', 'placementofficer', 'createdby'] },
+  { key: 'schedulerEmail', header: 'Scheduled By Email', aliases: ['scheduledbyemail', 'createdbyemail', 'tpoemail'] },
   { key: 'branch', header: 'Conducted in', aliases: ['conductedin', 'branch', 'sittingbranch'] },
   { key: 'eventId', header: 'Session ID', aliases: ['sessionid', 'eventid', 'eventreference', 'sessionkey'] },
   { key: 'title', header: 'Session Title', aliases: ['sessiontitle', 'title', 'topic'] },
@@ -7088,6 +7110,7 @@ const talentinoScheduleRowData = (event, sheet) => {
   const values = {
     date: event.date || '',
     tpo: event.tpo || '',
+    schedulerEmail: event.schedulerEmail || '',
     branch: event.branch || '',
     eventId: event.eventId || event.eventKey || '',
     title: event.title || '',
@@ -7244,6 +7267,7 @@ const serializeEvent = row => {
     rowNumber: row.rowNumber || null,
     date: row.date,
     tpo: row.tpo,
+    schedulerEmail: row.schedulerEmail || '',
     branch: row.branch,
     course: row.course,
     type: row.type,
@@ -7266,6 +7290,7 @@ const serializeEvent = row => {
   rowNumber: row?.rowNumber || null,
   date: formatIndiaDate(getValByHeader(row, ['dateoftheevent', 'date'])),
   tpo: getValByHeader(row, ['tpo', 'placementofficer']),
+  schedulerEmail: getValByHeader(row, ['createdbyemail', 'scheduledbyemail', 'tpoemail']),
   branch: getValByHeader(row, ['branch']),
   course: getValByHeader(row, ['course', 'eligiblecourse']),
   type: getExactEventValue(row, ['event', 'eventtype', 'type']) || getValByHeader(row, ['eventtype', 'event', 'type']),
@@ -7499,6 +7524,7 @@ exports.addEvent = async (req, res) => {
       'Event_ID': eventId,
       'Created_At': timestamp,
       'Created_By': eventCreator,
+      'Created_By_Email': String(authenticatedUser.email || '').trim().toLowerCase(),
       'Mail_Status': 'PENDING',
       'Mail_Sent_At': '',
       'Mail_Error': '',
@@ -8066,6 +8092,32 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
   const escapeMailHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
   const companyOpeningReportRows = [];
 
+  // Company resume reports must count the same canonical application records
+  // shown in the Job Tracker. During the MySQL rollout, the Google Sheet cache
+  // may no longer contain newly submitted applications.
+  let resumeReportApplications = cache.applications || [];
+  if (useMysqlPlacementTracker()) {
+    try {
+      const databaseApplications = await mysqlPlacementTracker.listApplications({ user: null, isAdmin: true, isTpo: false });
+      resumeReportApplications = databaseApplications.map(application => ({
+        'Job ID': application.jobId || '',
+        'Student Name': application.name || '',
+        Contact: application.phone || '',
+        'Mail ID': application.email || '',
+        'Roll Number': application.roll || '',
+        Qualification: application.qual || '',
+        Resume: application.resume || '',
+        Branch: application.branch || '',
+        'Application Record ID': application.recordId || '',
+      }));
+    } catch (error) {
+      resumeSummary.blocked = true;
+      resumeSummary.message = `Company resume emails were paused because current MySQL applications could not be loaded. No email was sent with an incomplete applicant list. ${String(error.message || error).slice(0, 180)}`;
+      console.error(`[RESUME DELIVERY] ${resumeSummary.message}`);
+      return { resumes: resumeSummary };
+    }
+  }
+
   for (let job of yesterdayJobs) {
     const jobId = getValByHeader(job, ['jobid', 'id']) || '';
     const companyEmail = getValByHeader(job, ['companymailid', 'companyemail']) || ''; 
@@ -8074,8 +8126,8 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
     const lastDate = getValByHeader(job, ['lastdate', 'applicationdeadline']) || '';
     const tpoName = getValByHeader(job, ['placementofficer', 'tpo', 'tponame']) || 'Not assigned';
     const cleanTargetJobId = jobId.toString().toLowerCase().replace(/[^a-z0-9]/g, '');
-    const applicants = (cache.applications || []).filter(app => {
-      const appJobId = (getValByHeader(app, ['jobid']) || '').toString().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const applicants = resumeReportApplications.filter(app => {
+      const appJobId = (getValByHeader(app, ['jobid', 'job code']) || '').toString().toLowerCase().replace(/[^a-z0-9]/g, '');
       return appJobId === cleanTargetJobId && cleanTargetJobId !== '';
     });
     const reportRow = {
@@ -8153,7 +8205,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
         <div style="padding: 30px; background-color: #ffffff;">
           <p style="font-size: 16px; margin-top: 0;">Dear <b>${escapeMailHtml(companyName)}</b> Hiring Team,</p>
           <p style="font-size: 15px; line-height: 1.6; color: #475569;">Greetings from IPCS Global Placement Cell.</p>
-          <p style="font-size: 15px; line-height: 1.6; color: #475569;">Please find the consolidated list of applicants and their resumes for the <b>${escapeMailHtml(position)}</b> opening (Ref: ${escapeMailHtml(jobId)}).</p>
+          <p style="font-size: 15px; line-height: 1.6; color: #475569;">Please find the consolidated list of <b>${applicants.length} applicant${applicants.length === 1 ? '' : 's'}</b> and their resumes for the <b>${escapeMailHtml(position)}</b> opening (Ref: ${escapeMailHtml(jobId)}).</p>
           
           <table style="width: 100%; border-collapse: collapse; margin-top: 25px;">
             <thead>
@@ -8477,7 +8529,9 @@ exports.getClients = async (req, res) => {
           mailStatus: getValByHeader(row, ['mailstatus']) || 'Pending',
           documentStatus: getValByHeader(row, ['documentstatus', 'docstatus']) || 'Pending',
           mouLink: getValByHeader(row, ['mou', 'moulink']) || '',
-          tpoName: officer || 'Unknown'
+          tpoName: officer || 'Unknown',
+          course: getValByHeader(row, ['course', 'courses', 'eligiblecourse', 'program']) || '',
+          department: getValByHeader(row, ['department', 'businessunit', 'division']) || ''
         });
       }
       return result;
@@ -13417,7 +13471,7 @@ exports.sendMonthlyBranchReport = async (req, res) => {
     const newsletters = branchVacancies.map((row, index) => {
       const jobId = getFirstNonEmptyValByHeader(row, ['newsletterid', 'jobid', 'id']);
       const jobKey = normalizePlacementText(jobId);
-      const matchingApplicants = new Map();
+      const matchingApplicants = [];
       if (jobKey) applicationRows.forEach(application => {
         const applicationJobId = normalizePlacementText(getFirstNonEmptyValByHeader(application, ['newsletterid', 'jobid', 'job id', 'id']));
         if (!applicationJobId || applicationJobId !== jobKey) return;
@@ -13432,9 +13486,9 @@ exports.sendMonthlyBranchReport = async (req, res) => {
         const resolvedBranch = applicantBranch || getValByHeader(student, ['branch', 'sittingbranch']);
         if (!isSameBranch(resolvedBranch, branch)) return;
         const name = applicantName || getValByHeader(student, ['studentname', 'name']);
-        if (name) matchingApplicants.set(normalizePlacementText(name), name);
+        if (name) matchingApplicants.push(name);
       });
-      const applicants = [...matchingApplicants.values()];
+      const applicants = matchingApplicants;
       const applicantList = applicants.length
         ? `<ol style="margin:0;padding-left:18px">${applicants.map(name => `<li style="padding:1px 0">${escape(name)}</li>`).join('')}</ol>`
         : '<span style="color:#697b89">No applicants</span>';

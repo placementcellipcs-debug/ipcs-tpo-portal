@@ -59,6 +59,8 @@ export default function Clients() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('All');
+  const [courseFilter, setCourseFilter] = useState('All');
+  const [departmentFilter, setDepartmentFilter] = useState('All');
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedClient, setSelectedClient] = useState(null);
@@ -214,12 +216,16 @@ export default function Clients() {
 
   // Safe Filtering
   const safeClients = Array.isArray(clients) ? clients : [];
+  const courseOptions = [...new Set(safeClients.map(client => String(client.course || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const departmentOptions = [...new Set(safeClients.map(client => String(client.department || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const filteredClients = safeClients.filter(c => {
     const matchSearch = String(c.companyName || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
                         String(c.location || '').toLowerCase().includes(searchQuery.toLowerCase());
     const isSigned = String(c.documentStatus || '').toLowerCase() === 'completed' || Boolean(c.mouLink);
     const tabMatch = activeTab === 'All' || (activeTab === 'Signed' ? isSigned : !isSigned);
-    return matchSearch && tabMatch;
+    const courseMatch = !isSuperAdmin || courseFilter === 'All' || String(c.course || '').trim() === courseFilter;
+    const departmentMatch = !isSuperAdmin || departmentFilter === 'All' || String(c.department || '').trim() === departmentFilter;
+    return matchSearch && tabMatch && courseMatch && departmentMatch;
   });
 
   const totalPartners = safeClients.length;
@@ -290,6 +296,14 @@ export default function Clients() {
               <input type="text" className="premium-input" placeholder="Search company name..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} style={{ width: '100%', paddingLeft: '40px' }} />
               <Buildings size={18} style={{ position: 'absolute', left: '15px', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
             </div>
+            {isSuperAdmin && <>
+              <select aria-label="Filter clients by course" className="premium-input" value={courseFilter} onChange={event => setCourseFilter(event.target.value)}>
+                <option value="All">All courses</option>{courseOptions.map(course => <option key={course} value={course}>{course}</option>)}
+              </select>
+              <select aria-label="Filter clients by department" className="premium-input" value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)}>
+                <option value="All">All departments</option>{departmentOptions.map(department => <option key={department} value={department}>{department}</option>)}
+              </select>
+            </>}
           </div>
         </div>
 

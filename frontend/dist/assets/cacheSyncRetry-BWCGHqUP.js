@@ -1,0 +1,1 @@
+var e=e=>new Promise(t=>setTimeout(t,e));async function t(t,{maxRetries:n=12,delayMs:r=2e3,shouldRetry:i=()=>!0}={}){for(let a=0;;a+=1)try{return await t()}catch(t){let o=t.response?.data?.message||``;if(!(t.response?.status===503&&/sync/i.test(o))||a>=n||!i()||(await e(r),!i()))throw t}}export{t};

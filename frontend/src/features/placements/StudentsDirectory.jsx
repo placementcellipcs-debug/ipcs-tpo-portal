@@ -5,7 +5,7 @@ import {
   CircleNotch, SquaresFour, List, PencilSimple, X, FloppyDisk, 
   UserMinus, ClockClockwise, Prohibit, UsersThree, Briefcase, Files, Confetti, 
   FilePdf, GraduationCap, CaretLeft, Phone, WhatsappLogo, EnvelopeSimple, LinkedinLogo,
-  InstagramLogo, ArrowsClockwise
+  InstagramLogo, ArrowsClockwise, DownloadSimple
 } from '@phosphor-icons/react';
 import Layout from '../../layouts/Layout';
 import DataSourceStatus from '../../components/DataSourceStatus';
@@ -237,6 +237,12 @@ export default function StudentsDirectory() {
     if (!url || typeof url !== 'string') return null;
     const match = url.match(/(?:file\/d\/|id=|\/d\/)([\w-]{25,})/);
     return match ? `https://lh3.googleusercontent.com/d/${match[1]}` : url;
+  };
+
+  const getPhotoDownloadUrl = url => {
+    if (!url || typeof url !== 'string') return '';
+    const match = url.match(/(?:file\/d\/|id=|\/d\/)([\w-]{20,})/);
+    return match ? `https://drive.google.com/uc?export=download&id=${match[1]}` : url;
   };
 
   const getDrivePdf = (url) => {
@@ -749,6 +755,11 @@ export default function StudentsDirectory() {
               </div>
 
               <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                {canViewStudentDirectoryDetails && selectedStudent.photo && selectedStudent.photo !== 'N/A' && (
+                  <a href={getPhotoDownloadUrl(selectedStudent.photo)} download target="_blank" rel="noreferrer" className="btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: '#7dd3fc', borderColor: 'rgba(56,189,248,.45)', textDecoration: 'none', margin: 0, padding: '0.5rem 0.8rem' }}>
+                    <DownloadSimple size={18} weight="bold" /> Download photo
+                  </a>
+                )}
                 {selectedStudent.resume && selectedStudent.resume !== 'N/A' && (
                   <button className="btn-secondary" onClick={() => window.open(getDrivePdf(selectedStudent.resume) || selectedStudent.resume, '_blank')} style={{ background: 'rgba(245, 158, 11, 0.1)', color: '#f59e0b', border: '1px solid #f59e0b', margin: 0, padding: '0.5rem 0.8rem' }}>
                     <FilePdf size={18} weight="fill" /> Resume

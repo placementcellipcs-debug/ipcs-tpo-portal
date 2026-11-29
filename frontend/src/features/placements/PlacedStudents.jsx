@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { 
   CircleNotch, Plus, PencilSimple, X, FloppyDisk, 
-  CaretLeft, ArrowsClockwise, FilePdf, Trash, Info
+  CaretLeft, ArrowsClockwise, FilePdf, Trash, Info, DownloadSimple
 } from '@phosphor-icons/react';
 import Layout from '../../layouts/Layout';
 import DateInput from '../../components/DateInput';
@@ -127,6 +127,8 @@ export default function PlacedStudents() {
   const isTpo = upperRole.includes('TPO') || upperRole.includes('PLACEMENT OFFICER');
   const isPlacementTeam = upperRole.includes('PLACEMENT TEAM');
   const isAdmin = tpoData?.accessType === 'superadmin' || upperRole.includes('ADMIN') || upperRole.includes('GENERAL MANAGER') || upperRole.includes('ZONAL PLACEMENT HEAD') || upperRole === 'TECHNICAL HEAD';
+  const isSuperAdmin = String(tpoData?.accessType || '').trim().toLowerCase() === 'superadmin'
+    || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(upperRole);
   const canEditPlacement = isTpo || isPlacementTeam || isAdmin;
 
   const isRth = upperRole.includes('RTH') || upperRole.includes('REGIONAL TECHNICAL HEAD');
@@ -364,16 +366,15 @@ export default function PlacedStudents() {
     return sMatch && internationalMatch;
   });
   const branchList = [...new Set(globallyFiltered.map(app => app.branch || 'Unknown'))].sort((a, b) => a.localeCompare(b));
+  const branchScopedApps = branchFilter === 'All'
+    ? globallyFiltered
+    : globallyFiltered.filter(app => branchKey(app.branch || 'Unknown') === branchKey(branchFilter));
   const courseFilteredApps = courseFilter === 'All'
     ? globallyFiltered
     : globallyFiltered.filter(app => getStandardCourse(app.course) === getStandardCourse(courseFilter));
   const branchFilteredApps = branchFilter === 'All'
     ? courseFilteredApps
     : courseFilteredApps.filter(app => branchKey(app.branch || 'Unknown') === branchKey(branchFilter));
-  const allCoursesInBranch = branchFilter === 'All'
-    ? globallyFiltered
-    : globallyFiltered.filter(app => branchKey(app.branch || 'Unknown') === branchKey(branchFilter));
-
   const getMonthKey = app => {
     const date = parseDate(app.datePlaced || app.date);
     return date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` : 'undated';
@@ -392,8 +393,21 @@ export default function PlacedStudents() {
   };
   const dateRangeLabel = `${rangeStart ? formatPortalDate(rangeStart) : 'First record'} – ${rangeEnd ? formatPortalDate(rangeEnd) : 'Latest record'}`;
   const periodTitle = dateRangeActive ? dateRangeLabel : formatMonthKey(selectedMonth);
+  const normalizedSearch = searchQuery.trim().toLocaleLowerCase();
+  const matchesPlacedSearch = app => !normalizedSearch || [app.name, app.roll, app.email, app.phone, app.company, app.placementLocation]
+    .some(value => String(value || '').toLocaleLowerCase().includes(normalizedSearch));
+  const applyPeriodFilter = rows => selectedMonth
+    ? selectedMonth === 'all' ? rows : rows.filter(app => getMonthKey(app) === selectedMonth)
+    : dateRangeActive && dateRangeValid
+      ? rows.filter(app => {
+        const dateKey = getDateKey(app.datePlaced || app.date);
+        return Boolean(dateKey) && (!rangeStart || dateKey >= rangeStart) && (!rangeEnd || dateKey <= rangeEnd);
+      })
+      : rows;
+  const periodScopedApps = applyPeriodFilter(branchFilteredApps);
+  const summaryPeriodApps = applyPeriodFilter(branchScopedApps);
   const monthCounts = new Map();
-  branchFilteredApps.forEach(app => {
+  branchFilteredApps.filter(matchesPlacedSearch).forEach(app => {
     const key = getMonthKey(app);
     monthCounts.set(key, (monthCounts.get(key) || 0) + 1);
   });
@@ -402,42 +416,33 @@ export default function PlacedStudents() {
     if (right === 'undated') return -1;
     return right.localeCompare(left);
   });
-  const activeMonthApps = selectedMonth
-    ? selectedMonth === 'all' ? branchFilteredApps : branchFilteredApps.filter(app => getMonthKey(app) === selectedMonth)
-    : dateRangeActive && dateRangeValid
-      ? branchFilteredApps.filter(app => {
-        const dateKey = getDateKey(app.datePlaced || app.date);
-        return Boolean(dateKey) && (!rangeStart || dateKey >= rangeStart) && (!rangeEnd || dateKey <= rangeEnd);
-      })
-      : [];
-  const allCoursePeriodApps = selectedMonth
-    ? selectedMonth === 'all' ? allCoursesInBranch : allCoursesInBranch.filter(app => getMonthKey(app) === selectedMonth)
-    : dateRangeActive && dateRangeValid
-      ? allCoursesInBranch.filter(app => {
-        const dateKey = getDateKey(app.datePlaced || app.date);
-        return Boolean(dateKey) && (!rangeStart || dateKey >= rangeStart) && (!rangeEnd || dateKey <= rangeEnd);
-      })
-      : allCoursesInBranch;
-  const courseSummaryMatchesSearch = app => !searchQuery ||
-    [app.name, app.company, app.roll, app.placementLocation].some(value => String(value || '').toLowerCase().includes(searchQuery.toLowerCase()));
+  const activeMonthApps = showPlacementRecords ? periodScopedApps : [];
   const courseSummaryCounts = new Map(MAIN_PLACEMENT_COURSES.map(course => [course, 0]));
-  allCoursePeriodApps.filter(courseSummaryMatchesSearch).forEach(app => {
+  summaryPeriodApps.filter(matchesPlacedSearch).forEach(app => {
     const course = getPlacementMainCourse(app.course);
     if (!courseSummaryCounts.has(course)) return;
     courseSummaryCounts.set(course, (courseSummaryCounts.get(course) || 0) + 1);
   });
-  const filteredApps = activeMonthApps.filter(a => {
-    return searchQuery === '' || 
-      (a.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
-      (a.company || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
-      (a.roll || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (a.placementLocation || '').toLowerCase().includes(searchQuery.toLowerCase());
-  }).sort((a, b) => {
+  const filteredApps = activeMonthApps.filter(matchesPlacedSearch).sort((a, b) => {
     if (sortOrder === 'newest') return (parseDate(b.datePlaced || b.date) || 0) - (parseDate(a.datePlaced || a.date) || 0);
     if (sortOrder === 'az') return (a.name || '').localeCompare(b.name || '');
     if (sortOrder === 'za') return (b.name || '').localeCompare(a.name || '');
     return 0;
   });
+
+  const exportPlacedData = () => {
+    const headers = ['Student Name', 'Roll Number', 'Email', 'Contact', 'Course', 'Branch', 'Company', 'Position', 'Placement Date', 'Status', 'Joining Status', 'Placement Officer', 'Location', 'Package (LPA)', 'Remarks'];
+    const keys = ['name', 'roll', 'email', 'phone', 'course', 'branch', 'company', 'position', 'datePlaced', 'status', 'joiningStatus', 'tpoName', 'placementLocation', 'packageLpa', 'remarks'];
+    const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = periodScopedApps.filter(matchesPlacedSearch).map(app => keys.map(key => quote(app[key]).replace(/\r?\n/g, ' ')).join(','));
+    const csv = `\uFEFF${[headers.map(quote).join(','), ...rows].join('\r\n')}`;
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `placed-students-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
 
   const openEditModal = (app) => {
     if (!app.rowNumber && !app.recordId) {
@@ -583,6 +588,9 @@ export default function PlacedStudents() {
               <Plus weight="bold" /> Add Placement
             </button>
           )}
+          {isSuperAdmin && <button type="button" className="btn-secondary" onClick={exportPlacedData} disabled={loading || !applications.length} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <DownloadSimple size={18} /> Download CSV for Excel
+          </button>}
         </div>
 
         {dataMeta && <DataSourceStatus
@@ -664,9 +672,9 @@ export default function PlacedStudents() {
           </div>
           {dateRangeActive && !dateRangeValid && <span role="alert" style={{ color: '#fca5a5', fontSize: '.82rem' }}>The end date must be the same as or later than the start date.</span>}
 
+          <input type="search" className="sleek-input" aria-label="Search placed students" placeholder="Search student name, roll, email, phone, company, or location..." style={{ minWidth: '260px', flex: 1 }} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
           {showPlacementRecords && (
             <>
-              <input type="text" className="sleek-input" placeholder="Search student, roll, company, or location..." style={{ minWidth: '220px', flex: 1 }} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
             <select className="sleek-select" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)}>
               <option value="newest">Sort: Date Placed</option>
               <option value="az">Sort: Student A-Z</option>
@@ -691,7 +699,7 @@ export default function PlacedStudents() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 10 }}>
               <button type="button" aria-pressed={courseFilter === 'All'} onClick={() => setCourseFilter('All')} style={{ textAlign: 'left', cursor: 'pointer', color: 'var(--text-main)', background: courseFilter === 'All' ? 'linear-gradient(135deg, rgba(16,185,129,.18), var(--card-bg))' : 'var(--card-bg)', border: `1px solid ${courseFilter === 'All' ? 'rgba(16,185,129,.55)' : 'var(--card-border)'}`, borderRadius: 12, padding: '13px 15px' }}>
                 <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.72rem', fontWeight: 700, textTransform: 'uppercase' }}>All courses</span>
-                <strong style={{ display: 'block', fontSize: '1.55rem', marginTop: 4 }}>{allCoursePeriodApps.filter(courseSummaryMatchesSearch).length}</strong>
+                <strong style={{ display: 'block', fontSize: '1.55rem', marginTop: 4 }}>{summaryPeriodApps.filter(matchesPlacedSearch).length}</strong>
               </button>
               {MAIN_PLACEMENT_COURSES.map((course, index) => {
                 const count = courseSummaryCounts.get(course) || 0;
@@ -726,7 +734,7 @@ export default function PlacedStudents() {
               {monthOptions.map(([monthKey, count], index) => {
                 const color = TILE_COLORS[index % TILE_COLORS.length];
                 return (
-                  <button key={monthKey} type="button" onClick={() => { setSelectedMonth(monthKey); setRangeStart(''); setRangeEnd(''); setBranchFilter('All'); setSearchQuery(''); }} style={{ textAlign: 'left', background: 'linear-gradient(145deg, color-mix(in srgb, var(--card-bg) 82%, white), var(--card-bg))', border: '1px solid var(--card-border)', borderLeft: `4px solid ${color}`, borderRadius: '15px', padding: '20px', cursor: 'pointer', color: 'var(--text-main)', boxShadow: '0 8px 24px rgba(0,0,0,.16)', transition: 'transform .15s ease, border-color .15s ease' }}>
+                  <button key={monthKey} type="button" onClick={() => { setSelectedMonth(monthKey); setRangeStart(''); setRangeEnd(''); }} style={{ textAlign: 'left', background: 'linear-gradient(145deg, color-mix(in srgb, var(--card-bg) 82%, white), var(--card-bg))', border: '1px solid var(--card-border)', borderLeft: `4px solid ${color}`, borderRadius: '15px', padding: '20px', cursor: 'pointer', color: 'var(--text-main)', boxShadow: '0 8px 24px rgba(0,0,0,.16)', transition: 'transform .15s ease, border-color .15s ease' }}>
                     <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.78rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: '10px' }}>Placement month</span>
                     <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
                       <strong style={{ fontSize: '1.25rem' }}>{formatMonthKey(monthKey)}</strong>
