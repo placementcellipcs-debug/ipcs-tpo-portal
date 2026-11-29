@@ -1,6 +1,6 @@
 const { JWT } = require('google-auth-library');
 const { GoogleSpreadsheet } = require('google-spreadsheet');
-const { getCache, uploadToDrive, doc: mainDoc } = require('./config');
+const { getCache, uploadToDrive, doc: mainDoc, createArchiveSpreadsheet } = require('./config');
 const { guardGoogleSpreadsheet } = require('./mysqlSheetsWriteGuard');
 const { formatIndiaTimestamp } = require('./utils/dateTime');
 
@@ -17,7 +17,9 @@ const serviceAccountAuth = new JWT({
 const designSpreadsheetId = String(
   process.env.DESIGN_SPREADSHEET_ID || '149BVIP9GDXjPx3QYWE_b_6Wt4-J4Slu0kfYWWubu8sI'
 ).trim();
-const designDoc = guardGoogleSpreadsheet(new GoogleSpreadsheet(designSpreadsheetId, serviceAccountAuth));
+const designDoc = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true'
+  ? createArchiveSpreadsheet('mysql:design')
+  : guardGoogleSpreadsheet(new GoogleSpreadsheet(designSpreadsheetId, serviceAccountAuth));
 let isDesignDocLoaded = false;
 
 async function loadDesignDoc() {

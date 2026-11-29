@@ -1,4 +1,4 @@
-const { doc: academicDoc, getCache, hasAccess, loadDocInfo, google, serviceAccountAuth } = require('./config');
+const { doc: academicDoc, getCache, hasAccess, loadDocInfo, google, serviceAccountAuth, createArchiveSpreadsheet } = require('./config');
 const { GoogleSpreadsheet } = require('google-spreadsheet');
 const { formatIndiaTimestamp } = require('./utils/dateTime');
 const { createHash } = require('crypto');
@@ -373,7 +373,9 @@ async function getAttendanceWorkbook(branch) {
   const spreadsheetId = getAttendanceSpreadsheetId(branch);
   if (!spreadsheetId) return null;
   if (!attendanceWorkbooks.has(spreadsheetId)) {
-    const workbook = guardGoogleSpreadsheet(new GoogleSpreadsheet(spreadsheetId, serviceAccountAuth));
+    const workbook = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true'
+      ? createArchiveSpreadsheet(spreadsheetId)
+      : guardGoogleSpreadsheet(new GoogleSpreadsheet(spreadsheetId, serviceAccountAuth));
     const promise = workbook.loadInfo().then(() => workbook).catch(error => {
       attendanceWorkbooks.delete(spreadsheetId);
       throw error;

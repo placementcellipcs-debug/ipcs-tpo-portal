@@ -11,6 +11,12 @@ const { createEmailService } = require('./emailService');
 const { createPortalAuditLogger } = require('./portalAuditLog');
 const { isMysqlFeatureEnabled } = require('./mysqlFeatureFlags');
 const { assertGoogleSheetsWriteAllowed, guardGoogleSheetsClient, guardGoogleSpreadsheet } = require('./mysqlSheetsWriteGuard');
+const { createArchiveSheetsApi, createArchiveSpreadsheet } = require('./mysqlSheetArchiveService');
+const mysqlSheetArchiveEnabled = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true';
+const cacheSourceLabel = mysqlSheetArchiveEnabled ? 'MySQL archive' : 'Google Sheets';
+if (mysqlSheetArchiveEnabled && !mysqlPool.isEnabled()) {
+  throw new Error('MYSQL_SHEET_ARCHIVE_ENABLED requires MYSQL_ENABLED=true.');
+}
 
 const serviceAccountAuth = new JWT({
   email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
@@ -18,7 +24,9 @@ const serviceAccountAuth = new JWT({
   scopes: ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/drive'],
 });
 const googleSheetsFactory = google.sheets.bind(google);
-google.sheets = (...args) => guardGoogleSheetsClient(googleSheetsFactory(...args));
+google.sheets = (...args) => mysqlSheetArchiveEnabled
+  ? createArchiveSheetsApi()
+  : guardGoogleSheetsClient(googleSheetsFactory(...args));
 
 const recordMysqlAuditEvent = event => {
   try {
@@ -238,6 +246,10 @@ const getSheetGroup = title => {
 const documentsById = new Map();
 const getDocument = spreadsheetId => {
   if (!spreadsheetId) return null;
+  if (mysqlSheetArchiveEnabled) {
+    if (!documentsById.has('mysql:archive')) documentsById.set('mysql:archive', createArchiveSpreadsheet());
+    return documentsById.get('mysql:archive');
+  }
   let spreadsheet = documentsById.get(spreadsheetId);
   if (!spreadsheet) {
     spreadsheet = guardGoogleSpreadsheet(new GoogleSpreadsheet(spreadsheetId, serviceAccountAuth));
@@ -304,7 +316,9 @@ const getPreferredSheetForTitle = title => {
   if (!spreadsheet?._rawProperties) return null;
   return spreadsheet.sheetsByTitle?.[title] || null;
 };
-const getSpreadsheetIdForSheetName = title => spreadsheetGroupIds[getSheetGroup(title)] || legacySpreadsheetId;
+const getSpreadsheetIdForSheetName = title => mysqlSheetArchiveEnabled
+  ? 'mysql:archive'
+  : (spreadsheetGroupIds[getSheetGroup(title)] || legacySpreadsheetId);
 const getActiveSpreadsheetIds = () => [...new Set([
   ...Object.values(spreadsheetGroupIds),
   ...(learningUsesLegacySources ? [legacyAcademicSpreadsheetId] : [])
@@ -695,6 +709,7 @@ async function ensureSpreadsheetDateFormats() {
       // loading the portal cache. Set APPLY_SPREADSHEET_DATE_FORMATS=true when
       // explicitly applying formats to newly added or migrated tabs.
       if (String(process.env.APPLY_SPREADSHEET_DATE_FORMATS || '').toLowerCase() !== 'true') return [];
+      if (mysqlSheetArchiveEnabled) return [];
 
       const sheetsApi = google.sheets({ version: 'v4', auth: serviceAccountAuth });
       const summaries = [];
@@ -817,12 +832,12 @@ function createCachedRows(sheet, values, headerValues) {
 async function performCacheRefresh() {
   const requestId = randomUUID();
   if (isFetching) {
-    logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh coalesced', resource: 'Google Sheets cache', result: 'Skipped', details: { reason: 'A refresh is already in progress.' } });
+    logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh coalesced', resource: `${cacheSourceLabel} cache`, result: 'Skipped', details: { reason: 'A refresh is already in progress.' } });
     return false;
   }
   isFetching = true;
   const startedAt = Date.now();
-  logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh started', resource: 'Google Sheets cache', result: 'Started' });
+  logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh started', resource: `${cacheSourceLabel} cache`, result: 'Started' });
   try {
     await loadDocInfo();
     const placedStudentsSheet = await ensurePlacedStudentsSheet();
@@ -1056,17 +1071,17 @@ async function performCacheRefresh() {
     if (cacheFailedSheets.length) {
       console.warn(`⚠️ Cache refresh completed with ${cacheFailedSheets.length} unavailable sheet(s): ${[...new Set(cacheFailedSheets)].join(', ')}`);
       scheduleCacheRetry();
-      logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh completed with errors', resource: 'Google Sheets cache', result: 'Partial', durationMs: Date.now() - startedAt, details: { unavailableSheets: uniqueCacheFailedSheets } });
+      logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh completed with errors', resource: `${cacheSourceLabel} cache`, result: 'Partial', durationMs: Date.now() - startedAt, details: { unavailableSheets: uniqueCacheFailedSheets } });
     } else {
       clearCacheRetry();
-      console.log("✅ Cache successfully synced with Google Sheets!");
-      logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh completed', resource: 'Google Sheets cache', result: 'Success', durationMs: Date.now() - startedAt });
+      console.log(`✅ Cache successfully synced with ${cacheSourceLabel}!`);
+      logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh completed', resource: `${cacheSourceLabel} cache`, result: 'Success', durationMs: Date.now() - startedAt });
     }
     isFetching = false;
     return cacheFailedSheets.length === 0;
   } catch (err) { 
     console.error("❌ Cache sync failed:", err.message); 
-    logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh failed', resource: 'Google Sheets cache', result: 'Error', durationMs: Date.now() - startedAt, details: { error: String(err.message || err).slice(0, 500) } });
+    logCacheAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Sheet cache refresh failed', resource: `${cacheSourceLabel} cache`, result: 'Error', durationMs: Date.now() - startedAt, details: { error: String(err.message || err).slice(0, 500) } });
     isFetching = false;
     scheduleCacheRetry();
     return false;
@@ -1307,6 +1322,7 @@ async function sendIPCSMail(mailOptions, sendDetails) {
 }
 module.exports = { 
   doc, drive, google, serviceAccountAuth, getCache, refreshCache, isCacheRefreshInProgress, waitForCacheReady, loadDocInfo, hasAccess, getFuzzyHeader, syncPlacedStudent,
+  createArchiveSpreadsheet,
   getSpreadsheetIdForSheetName, getPreferredSheetForTitle, getActiveSpreadsheetIds, ensureSpreadsheetDateFormats, rebuildPlacedStudentsFromTpoLogs,
   logPortalAuditEvent, flushPortalAuditEvents,
   sendIPCSMail, startEmailWorker: emailService.startWorker, processEmailQueue: emailService.processQueue,

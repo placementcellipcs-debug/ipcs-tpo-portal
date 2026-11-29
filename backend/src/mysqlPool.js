@@ -1,5 +1,9 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+// This Hostinger database is allow-listed for the portal's IPv4 route. Prefer
+// IPv4 during DNS resolution so hosts with an unapproved temporary IPv6 route
+// don't fail with MySQL access denied before the connection reaches the DB.
+require('dns').setDefaultResultOrder('ipv4first');
 const mysql = require('mysql2/promise');
 
 let pool;

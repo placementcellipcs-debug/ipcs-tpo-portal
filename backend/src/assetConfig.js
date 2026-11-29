@@ -3,7 +3,7 @@ const { GoogleSpreadsheet } = require('google-spreadsheet');
 const { JWT } = require('google-auth-library');
 const { google } = require('googleapis');
 const { randomUUID } = require('crypto');
-const { logPortalAuditEvent } = require('./config');
+const { logPortalAuditEvent, createArchiveSpreadsheet } = require('./config');
 const assetTaxonomy = require('./assetTaxonomy');
 const { isMysqlFeatureEnabled } = require('./mysqlFeatureFlags');
 const { guardGoogleSpreadsheet } = require('./mysqlSheetsWriteGuard');
@@ -15,8 +15,13 @@ const serviceAccountAuth = new JWT({
 });
 
 const legacyAssetSpreadsheetId = process.env.ASSET_LEGACY_SPREADSHEET_ID || '17tEo324Xyfc3ku98hmsnKZDry4OgCt_hnUlK8hGtVXA';
-const assetDoc = guardGoogleSpreadsheet(new GoogleSpreadsheet(process.env.ASSET_SPREADSHEET_ID || '1rSinOxDvXjYlkJJUeqdLngP_iUGCa1I0vduOf8DtJFE', serviceAccountAuth));
-const legacyAssetDoc = guardGoogleSpreadsheet(new GoogleSpreadsheet(legacyAssetSpreadsheetId, serviceAccountAuth));
+const mysqlArchiveMode = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true';
+const assetDoc = mysqlArchiveMode
+  ? createArchiveSpreadsheet('mysql:assets')
+  : guardGoogleSpreadsheet(new GoogleSpreadsheet(process.env.ASSET_SPREADSHEET_ID || '1rSinOxDvXjYlkJJUeqdLngP_iUGCa1I0vduOf8DtJFE', serviceAccountAuth));
+const legacyAssetDoc = mysqlArchiveMode
+  ? createArchiveSpreadsheet('mysql:legacy-assets')
+  : guardGoogleSpreadsheet(new GoogleSpreadsheet(legacyAssetSpreadsheetId, serviceAccountAuth));
 
 const assetRegisterHeaders = [
   'Asset_ID', 'Record_Type', 'Asset_Name', 'Category_ID', 'Category', 'Subcategory_ID', 'Subcategory', 'Asset_Type_ID', 'Asset_Type',
@@ -182,6 +187,7 @@ function plainRowValue(row, candidates) {
 }
 
 async function migrateLegacyAssetRows(sheetsApi) {
+  if (mysqlArchiveMode) return true;
   if (legacyMigrationChecked || legacyAssetSpreadsheetId === assetDoc.spreadsheetId) return true;
   const logSheet = assetDoc.sheetsByIndex.find(sheet => normalizedHeader(sheet.title) === 'assetmigrationlog');
   const registerSheet = assetDoc.sheetsByIndex.find(sheet => normalizedHeader(sheet.title) === 'assetregisterv3');
