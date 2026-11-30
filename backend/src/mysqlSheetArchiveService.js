@@ -3,6 +3,7 @@ const mysqlPool = require('./mysqlPool');
 
 const normalizeTab = value => String(value || '').trim().replace(/^'+|'+$/g, '').replace(/''/g, "'").toLowerCase().replace(/[^a-z0-9]/g, '');
 const parseJson = value => typeof value === 'string' ? JSON.parse(value) : value;
+const quoteIdentifier = value => `\`${String(value).replace(/`/g, '``')}\``;
 const columnIndex = label => String(label || 'A').toUpperCase().split('').reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
 const columnLabel = number => {
   let value = Number(number) + 1;
@@ -39,6 +40,31 @@ const rowCells = raw => {
   const parsed = parseJson(raw) || {};
   return Array.isArray(parsed.cells) ? parsed.cells : [];
 };
+
+async function syncPerSheetTable(connection, sourceKey, tabName, rowNumber, cells, rowFingerprint, runId) {
+  let registry;
+  try {
+    [[registry]] = await connection.execute(
+      'SELECT table_name, column_map_json FROM source_sheet_table_registry WHERE source_key = ? AND tab_name = ? LIMIT 1',
+      [sourceKey, tabName],
+    );
+  } catch (error) {
+    if (error.code === 'ER_NO_SUCH_TABLE') return false;
+    throw error;
+  }
+  if (!registry) return false;
+  const columnMap = parseJson(registry.column_map_json) || [];
+  const rawCells = [...cells];
+  const columns = ['source_row_number', 'raw_cells_json', 'row_fingerprint', 'source_import_run_id', ...columnMap.map(column => column.column_name)];
+  const values = [Number(rowNumber), JSON.stringify(rawCells), rowFingerprint, String(runId), ...columnMap.map(column => String(rawCells[column.index] ?? ''))];
+  const updates = columns.slice(1).map(column => `${quoteIdentifier(column)} = VALUES(${quoteIdentifier(column)})`).join(', ');
+  await connection.execute(
+    `INSERT INTO ${quoteIdentifier(registry.table_name)} (${columns.map(quoteIdentifier).join(', ')})
+     VALUES (${columns.map(() => '?').join(', ')}) ON DUPLICATE KEY UPDATE ${updates}`,
+    values,
+  );
+  return true;
+}
 const sourcePriority = sourceKey => ({ tpo_academic: 0, shared_learning: 2 }[sourceKey] ?? 1);
 const selectPreferredManifest = rows => {
   if (!rows.length) return null;
@@ -72,6 +98,21 @@ class MysqlSheetArchiveService {
   static async records(tabName, sourceKey = '') {
     const manifest = await this.manifest(tabName, sourceKey);
     if (!manifest) return { manifest: null, rows: [] };
+    let projection;
+    try {
+      [[projection]] = await mysqlPool.query(
+        'SELECT table_name FROM source_sheet_table_registry WHERE source_key = ? AND tab_name = ? LIMIT 1',
+        [manifest.source_key, manifest.tab_name],
+      );
+    } catch (error) {
+      if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
+    }
+    if (projection) {
+      const [rows] = await mysqlPool.query(
+        `SELECT source_row_number, raw_cells_json FROM ${quoteIdentifier(projection.table_name)} ORDER BY source_row_number`,
+      );
+      return { manifest, rows: rows.map(row => ({ rowNumber: Number(row.source_row_number), cells: parseJson(row.raw_cells_json) || [] })) };
+    }
     const [rows] = await mysqlPool.query(
       'SELECT sheet_row_number, row_data_json FROM source_sheet_records WHERE source_key = ? AND tab_name = ? ORDER BY sheet_row_number',
       [manifest.source_key, manifest.tab_name],
@@ -164,6 +205,7 @@ class MysqlSheetArchiveService {
          VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE row_data_json = VALUES(row_data_json), row_fingerprint = VALUES(row_fingerprint), imported_run_id = VALUES(imported_run_id), imported_at = CURRENT_TIMESTAMP`,
         [manifest.source_key, manifest.tab_name, parsed.startRow, JSON.stringify(data), fingerprint, runs[0].id],
       );
+      await syncPerSheetTable(connection, manifest.source_key, manifest.tab_name, parsed.startRow, cells, fingerprint, runs[0].id);
       await connection.execute(
         `INSERT INTO mysql_sheet_record_history
          (source_key, tab_name, sheet_row_number, operation, old_row_data_json, new_row_data_json)
@@ -216,6 +258,7 @@ class MysqlSheetArchiveService {
           'INSERT INTO source_sheet_records (source_key, tab_name, sheet_row_number, row_data_json, row_fingerprint, imported_run_id) VALUES (?, ?, ?, ?, ?, ?)',
           [manifest.source_key, manifest.tab_name, rowNumber++, JSON.stringify(data), fingerprint, run.id],
         );
+        await syncPerSheetTable(connection, manifest.source_key, manifest.tab_name, rowNumber - 1, cells, fingerprint, run.id);
         await connection.execute(
           `INSERT INTO mysql_sheet_record_history
            (source_key, tab_name, sheet_row_number, operation, old_row_data_json, new_row_data_json)

@@ -16,6 +16,7 @@ const serviceAccountAuth = new JWT({
 
 const legacyAssetSpreadsheetId = process.env.ASSET_LEGACY_SPREADSHEET_ID || '17tEo324Xyfc3ku98hmsnKZDry4OgCt_hnUlK8hGtVXA';
 const mysqlArchiveMode = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true';
+const assetStorageLabel = mysqlArchiveMode ? 'MySQL archive' : 'Google Sheets';
 const assetDoc = mysqlArchiveMode
   ? createArchiveSpreadsheet('mysql:assets')
   : guardGoogleSpreadsheet(new GoogleSpreadsheet(process.env.ASSET_SPREADSHEET_ID || '1rSinOxDvXjYlkJJUeqdLngP_iUGCa1I0vduOf8DtJFE', serviceAccountAuth));
@@ -724,7 +725,7 @@ async function refreshAssetCache() {
   let refreshSucceeded = false;
   const requestId = randomUUID();
   const startedAt = Date.now();
-  logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Asset cache refresh started', resource: 'Asset Google Sheets cache', result: 'Started' });
+  logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Asset cache refresh started', resource: `Asset ${assetStorageLabel} cache`, result: 'Started' });
   try {
     if (!assetMetadataLoaded) {
       await assetDoc.loadInfo();
@@ -811,11 +812,11 @@ async function refreshAssetCache() {
     assetCacheReady = true;
     consecutiveAssetRefreshFailures = 0;
     refreshSucceeded = true;
-    console.log("📦 Asset Management Cache successfully synced with Google Sheets!");
-    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Asset cache refresh completed', resource: 'Asset Google Sheets cache', result: 'Success', durationMs: Date.now() - startedAt, details: { sheetsRead: existingSheets.length } });
+    console.log(`📦 Asset Management Cache successfully synced with ${assetStorageLabel}!`);
+    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Asset cache refresh completed', resource: `Asset ${assetStorageLabel} cache`, result: 'Success', durationMs: Date.now() - startedAt, details: { sheetsRead: existingSheets.length } });
   } catch (err) { 
     console.error("❌ Asset Management Cache sync failed:", err.message); 
-    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Asset cache refresh failed', resource: 'Asset Google Sheets cache', result: 'Error', durationMs: Date.now() - startedAt, details: { error: String(err.message || err).slice(0, 500) } });
+    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Asset cache refresh failed', resource: `Asset ${assetStorageLabel} cache`, result: 'Error', durationMs: Date.now() - startedAt, details: { error: String(err.message || err).slice(0, 500) } });
     consecutiveAssetRefreshFailures += 1;
     const wait = err.response?.status === 429
       ? Math.min(600000, 180000 * consecutiveAssetRefreshFailures)
