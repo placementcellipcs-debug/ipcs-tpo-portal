@@ -28,6 +28,8 @@ export default function CorporateTrainingInquiries() {
   const [branchSelections, setBranchSelections] = useState({});
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [page, setPage] = useState(1);
   const [assigningId, setAssigningId] = useState('');
   const [pageError, setPageError] = useState('');
   const [notice, setNotice] = useState('');
@@ -37,8 +39,8 @@ export default function CorporateTrainingInquiries() {
     setPageError('');
     try {
       const [inquiryResult, branchResult] = await Promise.allSettled([
-        axios.get(`${API_BASE}/api/admin/corporate-training-inquiries`),
-        axios.get(`${API_BASE}/api/admin/branches`)
+        axios.get(`${API_BASE}/api/admin/corporate-training-inquiries`, { timeout: 30000 }),
+        axios.get(`${API_BASE}/api/admin/branches`, { timeout: 30000 })
       ]);
       if (inquiryResult.status === 'rejected') throw inquiryResult.reason;
       const inquiryResponse = inquiryResult.value;
@@ -53,9 +55,12 @@ export default function CorporateTrainingInquiries() {
           : (branchResult.value.data?.message || 'Branch options are unavailable; inquiry records are still shown.'));
       }
     } catch (error) {
-      setPageError(error.response?.data?.message || 'Corporate training inquiries could not be loaded. Please try again.');
+      setPageError(error.response?.data?.message || (error.code === 'ECONNABORTED'
+        ? 'Loading training requests took too long. Your saved rows are still shown; retry in a moment.'
+        : 'Corporate training inquiries could not be loaded. Please try again.'));
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   }, []);
 
@@ -69,6 +74,9 @@ export default function CorporateTrainingInquiries() {
     return [inquiry.name, inquiry.company, inquiry.email, inquiry.phone, inquiry.location, inquiry.trainingArea, inquiry.assignedBranch]
       .some(value => String(value || '').toLowerCase().includes(query));
   });
+  const pageSize = 12;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const visibleInquiries = filtered.slice((page - 1) * pageSize, page * pageSize);
   const assignedCount = inquiries.filter(item => item.assignedBranch).length;
   const notifiedCount = inquiries.filter(item => String(item.notificationStatus || '').toLowerCase() === 'sent').length;
 
@@ -111,16 +119,16 @@ export default function CorporateTrainingInquiries() {
         </section>
 
         <div className="cti-toolbar">
-          <label className="cti-search"><MagnifyingGlass size={18} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search company, contact, location, or training area" /></label>
+          <label className="cti-search"><MagnifyingGlass size={18} /><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Search company, contact, location, or training area" /></label>
           <span>{filtered.length} {filtered.length === 1 ? 'inquiry' : 'inquiries'}</span>
         </div>
         {pageError && <div className="cti-message cti-error" role="alert"><WarningCircle size={18} />{pageError}</div>}
         {notice && <div className="cti-message cti-notice" role="status"><CheckCircle size={18} />{notice}</div>}
 
-        {loading ? <div className="cti-empty"><CircleNotch className="ph-spin" size={28} />Loading inquiries…</div> : filtered.length === 0 ? (
-          <div className="cti-empty"><Buildings size={28} />{search ? 'No inquiries match your search.' : 'New corporate training form submissions will appear here.'}</div>
+        {loading && !hasLoaded ? <div className="cti-empty" role="status"><CircleNotch className="ph-spin" size={28} />Loading inquiries…</div> : filtered.length === 0 ? (
+          <div className="cti-empty"><Buildings size={28} />{pageError ? 'Inquiries could not be loaded. Use Refresh to try again.' : search ? 'No inquiries match your search.' : 'New corporate training form submissions will appear here.'}</div>
         ) : <section className="cti-list" aria-label="Corporate training inquiries">
-          {filtered.map(inquiry => {
+          {visibleInquiries.map(inquiry => {
             const selectedBranch = branchSelections[inquiry.inquiryId] ?? inquiry.assignedBranch ?? '';
             const selectedBranchInfo = branches.find(item => item.branch === selectedBranch);
             const isSending = assigningId === inquiry.inquiryId;
@@ -150,6 +158,7 @@ export default function CorporateTrainingInquiries() {
             </article>;
           })}
         </section>}
+        {filtered.length > pageSize && <nav aria-label="Training inquiry pages" className="cti-toolbar" style={{ justifyContent: 'space-between', marginTop: 16 }}><span>Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filtered.length)} of {filtered.length}</span><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><button type="button" className="cti-refresh" disabled={page <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>Previous</button><span aria-live="polite">Page {page} of {pageCount}</span><button type="button" className="cti-refresh" disabled={page >= pageCount} onClick={() => setPage(value => Math.min(pageCount, value + 1))}>Next</button></div></nav>}
       </main>
     </Layout>
   );

@@ -50,11 +50,15 @@ async function actorUserId(connection, actor = {}) {
   const email = text(actor.email).toLocaleLowerCase('en-US');
   const candidateId = text(actor.id);
   if (!email && !candidateId) return null;
-  const [rows] = await connection.execute(
-    'SELECT id FROM users WHERE (? <> \'\' AND id = ?) OR (? <> \'\' AND normalized_email = ?) LIMIT 1',
-    [candidateId, candidateId, email, email],
-  );
-  return rows[0]?.id || null;
+  if (candidateId) {
+    const [rows] = await connection.execute('SELECT id FROM users WHERE id = ? LIMIT 1', [candidateId]);
+    if (rows[0]?.id) return rows[0].id;
+  }
+  if (email) {
+    const [rows] = await connection.execute('SELECT id FROM users WHERE normalized_email = ? LIMIT 1', [email]);
+    if (rows[0]?.id) return rows[0].id;
+  }
+  return null;
 }
 
 async function assertBranchAccess(connection, req, branchId) {

@@ -26,6 +26,8 @@ export default function HiringInquiries() {
   const [selections, setSelections] = useState({});
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [page, setPage] = useState(1);
   const [assigningId, setAssigningId] = useState('');
   const [pageError, setPageError] = useState('');
   const [notice, setNotice] = useState('');
@@ -35,8 +37,8 @@ export default function HiringInquiries() {
     setPageError('');
     try {
       const [inquiryResult, tpoResult] = await Promise.allSettled([
-        axios.get(`${API_BASE}/api/placement/hiring-inquiries`),
-        axios.get(`${API_BASE}/api/placement/hiring-inquiries/tpos`)
+        axios.get(`${API_BASE}/api/placement/hiring-inquiries`, { timeout: 30000 }),
+        axios.get(`${API_BASE}/api/placement/hiring-inquiries/tpos`, { timeout: 30000 })
       ]);
       if (inquiryResult.status === 'rejected') throw inquiryResult.reason;
       const inquiryResponse = inquiryResult.value;
@@ -53,9 +55,12 @@ export default function HiringInquiries() {
       }
       setSelections(current => Object.fromEntries(nextInquiries.map(item => [item.inquiryId, current[item.inquiryId] ?? item.assignedTpo ?? ''])));
     } catch (error) {
-      setPageError(error.response?.data?.message || 'Hiring inquiries could not be loaded. Please refresh and try again.');
+      setPageError(error.response?.data?.message || (error.code === 'ECONNABORTED'
+        ? 'Loading company requests took too long. Your saved rows are still shown; retry in a moment.'
+        : 'Hiring inquiries could not be loaded. Please refresh and try again.'));
     } finally {
       setLoading(false);
+      setHasLoaded(true);
     }
   }, []);
 
@@ -67,6 +72,9 @@ export default function HiringInquiries() {
     return [item.company, item.contactPerson, item.email, item.phone, item.location, item.position, item.courseSkills, item.assignedTpo]
       .some(value => String(value || '').toLowerCase().includes(query));
   });
+  const pageSize = 12;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const visibleInquiries = filtered.slice((page - 1) * pageSize, page * pageSize);
   const assignedCount = inquiries.filter(item => item.assignedTpo).length;
   const notifiedCount = inquiries.filter(item => ['sent', 'queued'].includes(String(item.notificationStatus || '').toLowerCase())).length;
 
@@ -93,11 +101,11 @@ export default function HiringInquiries() {
     <main className="hi-page">
       <header className="hi-hero"><div className="hi-hero-icon"><Buildings size={25} weight="duotone" /></div><div><span className="hi-eyebrow">PLACEMENT WORKSPACE · COMPANY REQUESTS</span><h1>Hire from us inquiries</h1><p>Review company openings, assign a placement officer, and track the notification email.</p></div><button className="hi-refresh" type="button" onClick={fetchData} disabled={loading}>{loading ? <CircleNotch className="ph-spin" size={17} /> : 'Refresh'}</button></header>
       <section className="hi-stats" aria-label="Hiring request totals"><article><span>Total requests</span><strong>{inquiries.length}</strong><small>Saved in the placement register</small></article><article><span>Assigned</span><strong>{assignedCount}</strong><small>Routed to a placement officer</small></article><article><span>TPO email</span><strong>{notifiedCount}</strong><small>Sent or queued for delivery</small></article></section>
-      <div className="hi-toolbar"><label className="hi-search"><MagnifyingGlass size={18} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search company, contact, role, or TPO" /></label><span>{filtered.length} {filtered.length === 1 ? 'request' : 'requests'}</span></div>
+      <div className="hi-toolbar"><label className="hi-search"><MagnifyingGlass size={18} /><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Search company, contact, role, or TPO" /></label><span>{filtered.length} {filtered.length === 1 ? 'request' : 'requests'}</span></div>
       {pageError && <div className="hi-message is-error" role="alert"><WarningCircle size={18} />{pageError}</div>}
       {notice && <div className="hi-message" role="status"><CheckCircle size={18} />{notice}</div>}
-      {loading ? <div className="hi-empty"><CircleNotch className="ph-spin" size={28} />Loading company requests…</div> : filtered.length === 0 ? <div className="hi-empty"><Buildings size={28} />{search ? 'No requests match your search.' : 'New submissions from Hire from us will appear here.'}</div> : <section className="hi-list" aria-label="Company hiring requests">
-        {filtered.map(inquiry => {
+      {loading && !hasLoaded ? <div className="hi-empty" role="status"><CircleNotch className="ph-spin" size={28} />Loading company requests…</div> : filtered.length === 0 ? <div className="hi-empty"><Buildings size={28} />{pageError ? 'Requests could not be loaded. Use Refresh to try again.' : search ? 'No requests match your search.' : 'New submissions from Hire from us will appear here.'}</div> : <section className="hi-list" aria-label="Company hiring requests">
+        {visibleInquiries.map(inquiry => {
           const selectedTpo = selections[inquiry.inquiryId] ?? inquiry.assignedTpo ?? '';
           const sending = assigningId === inquiry.inquiryId;
           const failed = String(inquiry.notificationStatus || '').toLowerCase().startsWith('failed');
@@ -121,6 +129,7 @@ export default function HiringInquiries() {
           </article>;
         })}
       </section>}
+      {filtered.length > pageSize && <nav aria-label="Hiring request pages" className="hi-toolbar" style={{ justifyContent: 'space-between', marginTop: 16 }}><span>Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filtered.length)} of {filtered.length}</span><div style={{ display: 'flex', gap: 8 }}><button type="button" className="hi-refresh" disabled={page <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>Previous</button><span aria-live="polite">Page {page} of {pageCount}</span><button type="button" className="hi-refresh" disabled={page >= pageCount} onClick={() => setPage(value => Math.min(pageCount, value + 1))}>Next</button></div></nav>}
     </main>
   </Layout>;
 }

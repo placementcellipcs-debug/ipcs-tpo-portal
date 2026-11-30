@@ -85,6 +85,7 @@ export default function UserManagement() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
   const [showInactive, setShowInactive] = useState(false);
   
   const [selectedRole, setSelectedRole] = useState(null); 
@@ -122,8 +123,9 @@ export default function UserManagement() {
 
   const fetchUsers = async (month = currentIndiaMonth()) => {
     setTargetDisplayMonth(month);
+    setLoading(true);
     try {
-      const res = await axios.get(`${API_BASE}/api/admin/users`, { params: { month } });
+      const res = await axios.get(`${API_BASE}/api/admin/users`, { params: { month }, timeout: 30000 });
       if (res.data && res.data.success) {
         setUsers(res.data.users || []);
         if (Array.isArray(res.data.availableCourses)) setAvailableCourses(res.data.availableCourses);
@@ -425,6 +427,10 @@ export default function UserManagement() {
     String(u.userName || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
     String(u.email || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
+  const pageSize = 30;
+  const pageCount = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pagedUsers = filteredUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const branchOptions = [...new Set([...ALL_BRANCHES, ...formData.assignedBranches])];
   const courseOptions = [...new Map([...ALL_COURSES, ...availableCourses, ...courseValues(formData.course)].map(course => [course.toLowerCase(), course])).values()];
   const selectAllCourses = () => setFormData(current => ({ ...current, course: courseOptions.filter(course => course.toLowerCase() !== 'n/a') }));
@@ -448,10 +454,10 @@ export default function UserManagement() {
               </button>
             </div>
 
-            {loading ? (
+            {loading && users.length === 0 ? (
               <div style={{ textAlign: 'center', marginTop: '3rem', color: 'var(--accent-primary)' }}><CircleNotch size={40} className="ph-spin" /><p>Fetching portal users...</p></div>
-            ) : loadError ? (
-              <div className="alert alert-error" role="alert" style={{ marginTop: 24 }}><WarningCircle size={20} /> {loadError}</div>
+            ) : loadError && users.length === 0 ? (
+              <div className="alert alert-error" role="alert" style={{ marginTop: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}><span><WarningCircle size={20} /> {loadError}</span><button type="button" className="btn-secondary" onClick={() => void fetchUsers(targetDisplayMonth)} disabled={loading}>Retry</button></div>
             ) : roleList.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '2rem' }}>No other users exist in the system yet.</div>
             ) : (
@@ -461,7 +467,7 @@ export default function UserManagement() {
                   return (
                     <div 
                       key={role} 
-                      onClick={() => setSelectedRole(role)}
+                      onClick={() => { setSelectedRole(role); setPage(1); }}
                       style={{ backgroundColor: color, borderRadius: '24px', padding: '40px 20px', cursor: 'pointer', textAlign: 'center', minHeight: '220px', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', transition: 'transform 0.2s ease, box-shadow 0.2s ease' }}
                       onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-5px)'; e.currentTarget.style.boxShadow = '0 15px 35px rgba(0,0,0,0.3)'; }}
                       onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 10px 25px rgba(0,0,0,0.2)'; }}
@@ -481,7 +487,7 @@ export default function UserManagement() {
           <>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '25px', flexWrap: 'wrap', gap: '15px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                <button onClick={() => setSelectedRole(null)} style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: '#fff', padding: '10px 15px', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <button onClick={() => { setSelectedRole(null); setPage(1); }} style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: '#fff', padding: '10px 15px', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}>
                   <CaretLeft weight="bold" size={18} /> Back to Roles
                 </button>
                 <div>
@@ -494,7 +500,7 @@ export default function UserManagement() {
               </button>
             </div>
 
-            {loadError && <div className="alert alert-error" role="alert" style={{ margin: '0 0 18px' }}><WarningCircle size={20} /> {loadError}</div>}
+            {loadError && <div className="alert alert-error" role="alert" style={{ margin: '0 0 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}><span><WarningCircle size={20} /> {loadError}{users.length ? ' Previously loaded user records remain visible.' : ''}</span><button type="button" className="btn-secondary" onClick={() => void fetchUsers(targetDisplayMonth)} disabled={loading}>Retry</button></div>}
 
             <div className="header-controls">
               <div className="filter-group" style={{ position: 'relative', width: '300px' }}>
@@ -504,11 +510,11 @@ export default function UserManagement() {
                   placeholder={`Search ${selectedRole}s by name or email...`} 
                   style={{ width: '100%' }}
                   value={searchQuery} 
-                  onChange={(e) => setSearchQuery(e.target.value)} 
+                  onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
                 />
               </div>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--text-muted)', fontSize: '0.85rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={showInactive} onChange={event => setShowInactive(event.target.checked)} style={{ width: 'auto' }} /> Show inactive
+                <input type="checkbox" checked={showInactive} onChange={event => { setShowInactive(event.target.checked); setPage(1); }} style={{ width: 'auto' }} /> Show inactive
               </label>
               <div className="view-toggles">
                 <button className={`view-btn ${viewType === 'grid' ? 'active' : ''}`} onClick={() => setViewType('grid')}><SquaresFour weight="fill" /></button>
@@ -520,7 +526,7 @@ export default function UserManagement() {
               <div style={{ textAlign: 'center', padding: '2rem' }}>No users found for this position.</div>
             ) : viewType === 'grid' ? (
               <div className="student-grid">
-                {filteredUsers.map((user, i) => {
+                {pagedUsers.map((user, i) => {
                   const accessLvl = String(user.access || '').toLowerCase();
                   const photoUrl = getDriveImage(user.profilePhoto);
                   const initial = user.userName ? String(user.userName).charAt(0).toUpperCase() : '?';
@@ -575,7 +581,7 @@ export default function UserManagement() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredUsers.map((user, i) => {
+                    {pagedUsers.map((user, i) => {
                       const accessLvl = String(user.access || '').toLowerCase();
                       const photoUrl = getDriveImage(user.profilePhoto);
                       const initial = user.userName ? String(user.userName).charAt(0).toUpperCase() : '?';
@@ -640,6 +646,7 @@ export default function UserManagement() {
                 </table>
               </div>
             )}
+            {filteredUsers.length > pageSize && <nav aria-label="User management pages" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '14px 4px', color: 'var(--text-muted)' }}><span>Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredUsers.length)} of {filteredUsers.length} users</span><div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><button type="button" className="btn-secondary" disabled={currentPage <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>Previous</button><span aria-live="polite">Page {currentPage} of {pageCount}</span><button type="button" className="btn-secondary" disabled={currentPage >= pageCount} onClick={() => setPage(value => Math.min(pageCount, value + 1))}>Next</button></div></nav>}
           </>
         )}
       </div>

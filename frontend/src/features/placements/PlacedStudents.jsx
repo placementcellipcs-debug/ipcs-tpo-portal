@@ -16,16 +16,10 @@ import { inAppConfirm, inAppPrompt } from '../../components/InAppDialogs';
 import StatusBadge from '../../components/StatusBadge';
 import InternationalPlacementPrompt from '../../components/InternationalPlacementPrompt';
 import { normalizePlacementText } from '../../utils/placementRecords';
+import { MAIN_PLACEMENT_COURSES, placementMainCourse } from '../../utils/placementMetrics';
 import StudentLookupStatus, { useStudentLookup } from './StudentLookup';
 
 const TILE_COLORS = ['#3b82f6', 'var(--accent-primary)', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#0ea5e9', '#f43f5e'];
-const MAIN_PLACEMENT_COURSES = [
-  'Industrial Automation',
-  'BMS AND CCTV',
-  'Embedded and IoT',
-  'Digital Marketing',
-  'Information technology (IT)'
-];
 const MANUAL_PLACEMENT_STUDENT_FIELDS = {
   name: 'name', roll: 'roll', email: 'email', phone: 'phone', course: 'course', branch: 'branch'
 };
@@ -45,20 +39,7 @@ const getStandardCourse = (c) => {
   if (lower.includes('information technology') || /(^|[^a-z])it([^a-z]|$)/.test(lower) || lower.includes('python') || lower.includes('software') || lower.includes('data science') || lower.includes('data analytics') || lower.includes('artificial intelligence') || lower.includes('cyber security') || lower.includes('web development') || lower.includes('java') || lower.includes('php')) return 'Information technology (IT)';
   return 'Others';
 };
-const getPlacementMainCourse = value => {
-  const course = String(value || '').trim().toLowerCase().replace(/[_&/+\-]+/g, ' ').replace(/\s+/g, ' ');
-  if (course.includes('bms') || course.includes('cctv') || course.includes('building management')) return 'BMS AND CCTV';
-  if (course.includes('embedded') || course.includes('iot') || course.includes('internet of things') || course.includes('microcontroller') || course.includes('vlsi')) return 'Embedded and IoT';
-  if (course.includes('automation') || course.includes('industrial') || course.includes('plc') || course.includes('scada') || course.includes('robotics') || course.includes('mechatronics')) return 'Industrial Automation';
-  if (course.includes('digital') || course.includes('marketing') || /(^|[^a-z])dm([^a-z]|$)/.test(course) || ['seo', 'social media marketing', 'content marketing'].some(token => course.includes(token))) return 'Digital Marketing';
-  if (course.includes('information technology') || /(^|[^a-z])it([^a-z]|$)/.test(course)
-    || ['python', 'software', 'data science', 'data analytics', 'artificial intelligence', 'machine learning', 'cyber security', 'web development', 'java', 'php', 'full stack', 'mern', 'mean stack', 'cloud computing', 'networking', 'programming', 'dotnet', '.net'].some(token => course.includes(token))) {
-    return 'Information technology (IT)';
-  }
-  // Match the placement report's legacy fallback so the five main-course
-  // tiles account for all placement rows, including old blank/unknown labels.
-  return 'Information technology (IT)';
-};
+const getPlacementMainCourse = placementMainCourse;
 const normalizePlacementLookupStudent = student => ({
   ...student,
   course: student.course ? getStandardCourse(student.course) : ''
@@ -120,6 +101,7 @@ export default function PlacedStudents() {
   
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
   const [loadError, setLoadError] = useState('');
   const [dataMeta, setDataMeta] = useState(null);
   
@@ -139,7 +121,7 @@ export default function PlacedStudents() {
   // 🚨 FIXED: Parse multiple assigned courses splitting by comma and newline
   const rawCourse = tpoData?.assignedCourse || 'All';
   const courseValues = (Array.isArray(rawCourse) ? rawCourse : String(rawCourse).split(/[\n,;]+/)).map(course => String(course).trim()).filter(Boolean);
-  const assignedCoursesArray = courseValues.some(course => /^all( courses)?$/i.test(course)) ? ['All'] : [...new Set(courseValues.map(getStandardCourse).filter(Boolean))];
+  const assignedCoursesArray = courseValues.some(course => /^all( courses)?$/i.test(course)) ? ['All'] : [...new Set(courseValues.map(placementMainCourse).filter(Boolean))];
   
   const assignedBranchesArray = Array.isArray(tpoData?.assignedBranchesArray) && tpoData.assignedBranchesArray.length
     ? tpoData.assignedBranchesArray
@@ -161,6 +143,8 @@ export default function PlacedStudents() {
   const [courseFilter, setCourseFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All'); 
   const [sortOrder, setSortOrder] = useState('newest');
+
+  useEffect(() => { setPage(1); }, [selectedMonth, rangeStart, rangeEnd, courseFilter, statusFilter, branchFilter, placementFilter, searchQuery]);
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -340,7 +324,7 @@ export default function PlacedStudents() {
   // 🚨 MULTI-COURSE SCOPING
   const scopedApps = applications.filter(a => {
     if (isCourseSpecific && assignedCoursesArray[0] !== 'All') {
-      if (!assignedCoursesArray.some(ac => getStandardCourse(a.course) === ac)) return false;
+      if (!assignedCoursesArray.some(ac => getPlacementMainCourse(a.course) === ac)) return false;
     }
     if (isTpo) return hasAssignedBranch(a.branch);
     return hasAssignedBranch(a.branch);
@@ -371,7 +355,7 @@ export default function PlacedStudents() {
     : globallyFiltered.filter(app => branchKey(app.branch || 'Unknown') === branchKey(branchFilter));
   const courseFilteredApps = courseFilter === 'All'
     ? globallyFiltered
-    : globallyFiltered.filter(app => getStandardCourse(app.course) === getStandardCourse(courseFilter));
+    : globallyFiltered.filter(app => getPlacementMainCourse(app.course) === getPlacementMainCourse(courseFilter));
   const branchFilteredApps = branchFilter === 'All'
     ? courseFilteredApps
     : courseFilteredApps.filter(app => branchKey(app.branch || 'Unknown') === branchKey(branchFilter));
@@ -429,6 +413,10 @@ export default function PlacedStudents() {
     if (sortOrder === 'za') return (b.name || '').localeCompare(a.name || '');
     return 0;
   });
+  const pageSize = 40;
+  const pageCount = Math.max(1, Math.ceil(filteredApps.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visibleApps = filteredApps.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const exportPlacedData = () => {
     const headers = ['Student Name', 'Roll Number', 'Email', 'Contact', 'Course', 'Branch', 'Company', 'Position', 'Placement Date', 'Status', 'Joining Status', 'Placement Officer', 'Location', 'Package (LPA)', 'Remarks'];
@@ -602,6 +590,7 @@ export default function PlacedStudents() {
           onRefresh={() => void fetchData()}
           refreshing={loading}
         />}
+        {loadError && applications.length > 0 && <div role="status" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', margin: '12px 0', padding: '11px 14px', border: '1px solid rgba(248,113,113,.35)', borderRadius: 10, color: '#fecaca', background: 'rgba(127,29,29,.2)' }}><span>Refresh failed: {loadError} Previously loaded records are still visible.</span><button type="button" className="btn-secondary" onClick={() => void fetchData()} disabled={loading}>Retry</button></div>}
 
         <div className="header-controls" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginBottom: '1.5rem', alignItems: 'center', background: 'var(--card-bg)', padding: '14px 18px', borderRadius: '12px', border: '1px solid var(--card-border)' }}>
           {/* 🚨 DYNAMIC COURSE FILTER FOR MULTI-ASSIGNMENT */}
@@ -703,7 +692,7 @@ export default function PlacedStudents() {
               </button>
               {MAIN_PLACEMENT_COURSES.map((course, index) => {
                 const count = courseSummaryCounts.get(course) || 0;
-                const active = courseFilter !== 'All' && getStandardCourse(courseFilter) === course;
+                const active = courseFilter !== 'All' && getPlacementMainCourse(courseFilter) === course;
                 const color = TILE_COLORS[index % TILE_COLORS.length];
                 return <button key={course} type="button" aria-pressed={active} onClick={() => setCourseFilter(active ? 'All' : course)} style={{ minWidth: 0, textAlign: 'left', cursor: 'pointer', color: 'var(--text-main)', background: active ? `linear-gradient(135deg, color-mix(in srgb, ${color} 22%, var(--card-bg)), var(--card-bg))` : 'var(--card-bg)', border: `1px solid ${active ? color : 'var(--card-border)'}`, borderLeft: `3px solid ${color}`, borderRadius: 12, padding: '13px 15px' }}>
                   <span style={{ display: 'block', overflow: 'hidden', color: 'var(--text-muted)', fontSize: '.72rem', fontWeight: 700, textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={course}>{course}</span>
@@ -714,12 +703,12 @@ export default function PlacedStudents() {
           </section>
         )}
 
-        {loading ? (
+        {loading && applications.length === 0 ? (
           <div style={{ textAlign: 'center', marginTop: '4rem', color: '#10b981' }}>
             <CircleNotch size={50} className="ph-spin" />
             <p style={{ marginTop: '10px', color: 'var(--text-muted)' }}>Loading records from TPO_Log...</p>
           </div>
-        ) : loadError ? (
+        ) : loadError && applications.length === 0 ? (
           <div role="alert" style={{ maxWidth: '620px', margin: '3rem auto', padding: '24px', textAlign: 'center', color: 'var(--text-main)', background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: '16px' }}>
             <p style={{ margin: '0 0 16px', color: 'var(--text-muted)' }}>{loadError}</p>
             <button type="button" onClick={fetchData} style={{ padding: '9px 18px', border: 0, borderRadius: '9px', background: 'var(--accent-primary)', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Retry</button>
@@ -749,11 +738,11 @@ export default function PlacedStudents() {
         ) : (
           <div style={{ marginTop: '1.5rem' }}>
             <section className="placed-overview" aria-label={`${periodTitle} placement summary`} style={{ marginBottom: '18px', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-              <div><span>Placed rows</span><strong>{activeMonthApps.length}</strong><small>From TPO_Log Status = Placed</small></div>
-              <div style={{ borderColor: 'rgba(56,189,248,.5)', background: 'linear-gradient(145deg, rgba(14,116,144,.18), var(--card-bg))' }}><span style={{ color: '#7dd3fc' }}>International</span><strong style={{ color: '#7dd3fc' }}>{activeMonthApps.filter(item => item.isInternationalPlacement).length}</strong><small>Highlighted by destination</small></div>
-              <div><span>Companies</span><strong>{new Set(activeMonthApps.map(item => (item.company || '').trim().toLowerCase()).filter(Boolean)).size}</strong><small>Unique employers this month</small></div>
+              <div><span>Placed rows</span><strong>{filteredApps.length}</strong><small>Matching all current filters</small></div>
+              <div style={{ borderColor: 'rgba(56,189,248,.5)', background: 'linear-gradient(145deg, rgba(14,116,144,.18), var(--card-bg))' }}><span style={{ color: '#7dd3fc' }}>International</span><strong style={{ color: '#7dd3fc' }}>{filteredApps.filter(item => item.isInternationalPlacement).length}</strong><small>Matching all current filters</small></div>
+              <div><span>Companies</span><strong>{new Set(filteredApps.map(item => (item.company || '').trim().toLowerCase()).filter(Boolean)).size}</strong><small>Matching all current filters</small></div>
               <div><span>Branches</span><strong>{branchList.length}</strong><small>With placement records</small></div>
-              <div><span>Average Package</span><strong>{(() => { const values = activeMonthApps.map(item => Number.parseFloat(String(item.packageLpa || '').replace(/[^\d.]/g, ''))).filter(value => Number.isFinite(value) && value > 0); return values.length ? `${(values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1)} LPA` : '—'; })()}</strong><small>Where reported</small></div>
+              <div><span>Average Package</span><strong>{(() => { const values = filteredApps.map(item => Number.parseFloat(String(item.packageLpa || '').replace(/[^\d.]/g, ''))).filter(value => Number.isFinite(value) && value > 0); return values.length ? `${(values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1)} LPA` : '—'; })()}</strong><small>Matching all current filters</small></div>
             </section>
             {filteredApps.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '3rem', background: 'var(--card-bg)', borderRadius: '12px', border: '1px solid var(--card-border)' }}>
@@ -765,7 +754,7 @@ export default function PlacedStudents() {
                   <span>STUDENT DETAILS</span><span>COMPANY & POSITION</span><span>PLACED DATE & LPA</span><span>STATUS & JOINING</span><span style={{ textAlign: 'center' }}>ACTION</span>
                 </div>
 
-                {filteredApps.map((app, i) => (
+                {visibleApps.map((app, i) => (
                   <div key={app.recordId || app.rowNumber || i} style={{ background: app.isInternationalPlacement ? 'linear-gradient(100deg, rgba(14,116,144,.16), var(--card-bg) 50%)' : 'var(--card-bg)', border: `1px solid ${app.isInternationalPlacement ? 'rgba(56,189,248,.58)' : 'var(--card-border)'}`, borderLeft: app.isInternationalPlacement ? '5px solid #38bdf8' : '1px solid var(--card-border)', borderRadius: '12px', padding: '1rem 1.5rem', display: 'grid', gridTemplateColumns: '2fr 2fr 1.5fr 2fr minmax(150px, 1.2fr)', alignItems: 'center', gap: '15px' }}>
                     <div>
                       <strong style={{ display: 'block', color: '#fff', fontSize: '1.05rem', marginBottom: '4px' }}>{app.name || `Student details missing · row ${app.rowNumber}`}</strong>
@@ -819,6 +808,10 @@ export default function PlacedStudents() {
                     </div>
                   </div>
                 ))}
+                {filteredApps.length > pageSize && <nav aria-label="Placed student pages" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 4px', color: 'var(--text-muted)' }}>
+                  <span>Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredApps.length)} of {filteredApps.length} placement records</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><button type="button" className="btn-secondary" disabled={currentPage <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>Previous</button><span aria-live="polite">Page {currentPage} of {pageCount}</span><button type="button" className="btn-secondary" disabled={currentPage >= pageCount} onClick={() => setPage(value => Math.min(pageCount, value + 1))}>Next</button></div>
+                </nav>}
               </div>
             )}
           </div>

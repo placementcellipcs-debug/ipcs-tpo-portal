@@ -9,33 +9,11 @@ import { PortalToast } from '../../components/PortalFeedback';
 import { API_BASE } from '../../services/apiConfig';
 import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { normalizePlacementText } from '../../utils/placementRecords';
-import { isPlacedStatus, isPlacementEligiblePending, placementOutcome } from '../../utils/placementMetrics';
+import { isPlacedStatus, isPlacementEligiblePending, MAIN_PLACEMENT_COURSES, placementMainCourse, placementOutcome } from '../../utils/placementMetrics';
 import { parsePortalDateTime } from '../../utils/dateFormat';
 
-const REPORT_MAIN_COURSES = [
-  'Industrial Automation',
-  'BMS AND CCTV',
-  'Information technology (IT)',
-  'Digital Marketing',
-  'Embedded and IoT'
-];
-const reportMainCourse = value => {
-  const course = String(value || '').trim().toLowerCase().replace(/[_&/+-]+/g, ' ').replace(/\s+/g, ' ');
-  if (!course) return '';
-  if (course.includes('bms') || course.includes('cctv') || course.includes('building management')) return 'BMS AND CCTV';
-  if (course.includes('embedded') || course.includes('internet of things') || /(^|[^a-z])iot([^a-z]|$)/.test(course)
-    || ['microcontroller', 'vlsi'].some(token => course.includes(token))) return 'Embedded and IoT';
-  if (course.includes('automation') || course.includes('industrial') || course.includes('plc') || course.includes('scada')
-    || course.includes('robotics') || course.includes('mechatronics')) return 'Industrial Automation';
-  if (course.includes('digital') || course.includes('marketing') || /(^|[^a-z])dm([^a-z]|$)/.test(course)
-    || ['accdm', 'aidm', 'pdmdm'].includes(course.replace(/[^a-z]/g, ''))
-    || ['seo', 'social media marketing', 'content marketing'].some(token => course.includes(token))) return 'Digital Marketing';
-  if (course.includes('information technology') || /(^|[^a-z])it([^a-z]|$)/.test(course)
-    || ['python', 'java', 'software', 'data science', 'data analytics', 'artificial intelligence', 'machine learning',
-      'cyber security', 'web development', 'full stack', 'mern', 'mean stack', 'cloud computing', 'networking',
-      'programming', 'dotnet', '.net', 'php', 'bde'].some(token => course.includes(token))) return 'Information technology (IT)';
-  return '';
-};
+const REPORT_MAIN_COURSES = MAIN_PLACEMENT_COURSES;
+const reportMainCourse = placementMainCourse;
 
 const getVal = (obj, searchStr) => {
   const key = Object.keys(obj || {}).find(k => k.toLowerCase().replace(/\s/g, '').includes(searchStr.toLowerCase().replace(/\s/g, '')));

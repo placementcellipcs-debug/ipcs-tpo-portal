@@ -87,6 +87,7 @@ export default function StudentsDirectory() {
   const [loadError, setLoadError] = useState('');
   const [dataMeta, setDataMeta] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [page, setPage] = useState(1);
   
   const upperRole = (tpoData?.role || '').toUpperCase();
   const isSuperAdmin = tpoData?.accessType === 'superadmin' || upperRole.includes('ADMIN') || upperRole.includes('GENERAL MANAGER') || upperRole.includes('ZONAL PLACEMENT HEAD') || upperRole === 'TECHNICAL HEAD';
@@ -228,6 +229,8 @@ export default function StudentsDirectory() {
     fetchData();
     return () => { active = false; };
   }, [reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps -- Load the signed-in account's fixed branch/course scope on mount and explicit reload.
+
+  useEffect(() => { setPage(1); }, [selectedBranch, courseFilter, monthFilter, placementStatusFilter, searchQuery, sortOrder]);
 
   const resetFilters = () => {
     setSearchQuery(''); setCourseFilter('All'); setMonthFilter(''); setPlacementStatusFilter('All'); setSortOrder('newest');
@@ -458,6 +461,10 @@ export default function StudentsDirectory() {
 
   if (sortOrder === 'az') filteredAndSorted.sort((a, b) => (a.name || '').toString().localeCompare((b.name || '').toString()));
   if (sortOrder === 'za') filteredAndSorted.sort((a, b) => (b.name || '').toString().localeCompare((a.name || '').toString()));
+  const pageSize = 40;
+  const pageCount = Math.max(1, Math.ceil(filteredAndSorted.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visibleStudents = filteredAndSorted.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <Layout>
@@ -581,15 +588,15 @@ export default function StudentsDirectory() {
 
         {loadError && <div role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px', padding: '12px 15px', border: '1px solid rgba(248,113,113,.35)', borderRadius: '10px', color: '#fecaca', background: 'rgba(127,29,29,.2)' }}><span>{loadError}</span><button type="button" onClick={() => setReloadKey(value => value + 1)} disabled={loading} style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid rgba(248,113,113,.5)', background: 'transparent', color: '#fecaca', cursor: 'pointer' }}>Retry</button></div>}
 
-        {loading ? (
+        {loading && rawStudents.length === 0 ? (
           <div style={{ textAlign: 'center', marginTop: '3rem', color: 'var(--accent-primary)' }}>
             <CircleNotch size={40} className="ph-spin" />
             <p>Fetching registered students...</p>
           </div>
-        ) : loadError ? null : !selectedBranch ? (
+        ) : loadError && rawStudents.length === 0 ? null : !selectedBranch ? (
           branchList.length === 0 && !searchQuery.trim() ? (
             <div style={{ textAlign: 'center', padding: '3rem', background: 'var(--card-bg)', borderRadius: '12px', border: '1px solid var(--card-border)' }}>
-              No students found. If you just loaded the portal, wait 10 seconds and refresh while Google Sheets syncs.
+              No student records match this access scope. Refresh the directory or check the selected branch and course access.
             </div>
           ) : (
             <>
@@ -636,7 +643,7 @@ export default function StudentsDirectory() {
           </div>
         ) : viewType === 'grid' ? (
           <div className="student-grid">
-            {filteredAndSorted.map((st, i) => (
+            {visibleStudents.map((st, i) => (
               <div className="student-card" key={st.rowIdx || i}>
                 <div className="sc-avatar">{renderAvatar(st.photo, st.name)}</div>
                 <div className="sc-name">{st.name}</div>
@@ -664,7 +671,7 @@ export default function StudentsDirectory() {
                 </tr>
               </thead>
               <tbody>
-                {filteredAndSorted.map((st, i) => (
+                {visibleStudents.map((st, i) => (
                   <tr key={st.rowIdx || i}>
                     <td>
                       <div className="avatar-cell">
@@ -697,6 +704,10 @@ export default function StudentsDirectory() {
             </table>
           </div>
         )}
+        {selectedBranch && filteredAndSorted.length > pageSize && <nav aria-label="Student directory pages" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '14px 4px', color: 'var(--text-muted)' }}>
+          <span>Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredAndSorted.length)} of {filteredAndSorted.length} students</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><button type="button" className="btn-secondary" disabled={currentPage <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>Previous</button><span aria-live="polite">Page {currentPage} of {pageCount}</span><button type="button" className="btn-secondary" disabled={currentPage >= pageCount} onClick={() => setPage(value => Math.min(pageCount, value + 1))}>Next</button></div>
+        </nav>}
       </div>
 
       {isModalOpen && selectedStudent && createPortal((
