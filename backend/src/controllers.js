@@ -52,7 +52,8 @@ const mysqlEvents = require('./mysqlEventsService');
 const mysqlStudentDirectory = require('./mysqlStudentDirectoryService');
 const mysqlAssessmentAdmin = require('./mysqlAssessmentAdminService');
 const mysqlPortalInquiries = require('./mysqlInquiryService');
-const { isMysqlFeatureEnabled } = require('./mysqlFeatureFlags');
+const { MysqlSheetArchiveService } = require('./mysqlSheetArchiveService');
+const { isMysqlFeatureEnabled, usesSheetTables } = require('./mysqlFeatureFlags');
 
 const useMysqlTpoUserManagement = () => isMysqlFeatureEnabled('MYSQL_TPO_USER_MANAGEMENT_ENABLED');
 const useMysqlTpoAuth = () => isMysqlFeatureEnabled('MYSQL_TPO_AUTH_ENABLED') || useMysqlTpoUserManagement();
@@ -236,6 +237,60 @@ const findAccountForLogin = async (cache, identity, password) => {
   }
 
   return null;
+};
+
+const makeArchiveSheetRows = (title, data) => {
+  const headers = Array.isArray(data?.headers) ? data.headers : [];
+  const worksheet = {
+    title,
+    headerValues: headers,
+    async getRows({ offset = 0, limit } = {}) {
+      const live = await MysqlSheetArchiveService.records(title, offset, limit);
+      return (live.rows || []).map((cells, index) => makeArchiveSheetRow(this, offset + index + 2, cells));
+    },
+  };
+  return (data?.rows || []).map((cells, index) => makeArchiveSheetRow(worksheet, index + 2, cells));
+};
+
+const makeArchiveSheetRow = (worksheet, rowNumber, cells) => {
+  const row = {
+    _worksheet: worksheet,
+    _rawData: cells,
+    rowNumber,
+    async save() {
+      await MysqlSheetArchiveService.writeMatrix(`${worksheet.title}!A${rowNumber}`, [cells]);
+      return this;
+    },
+    toObject() {
+      return Object.fromEntries(worksheet.headerValues.map((header, index) => [header, cells[index] ?? '']).filter(([header]) => Boolean(header)));
+    },
+  };
+  worksheet.headerValues.forEach((header, index) => {
+    if (!header) return;
+    Object.defineProperty(row, header, {
+      enumerable: true,
+      configurable: true,
+      get: () => cells[index] ?? '',
+      set: value => { cells[index] = value ?? ''; },
+    });
+  });
+  return row;
+};
+
+const loadStaffAuthCache = async () => {
+  const cached = getCache() || {};
+  if (!usesSheetTables()) return cached;
+  const [contactData, userData] = await Promise.all([
+    MysqlSheetArchiveService.records('Contact'),
+    MysqlSheetArchiveService.records('User'),
+  ]);
+  return {
+    ...cached,
+    contacts: makeArchiveSheetRows('Contact', contactData),
+    users: makeArchiveSheetRows('User', userData),
+    authCacheReady: true,
+    authSheetsHealthy: { contacts: true, users: true },
+  };
 };
 
 const getCurrentAccountRow = (email, cache = getCache()) => {
@@ -1373,7 +1428,7 @@ exports.login = async (req, res) => {
       return res.json({ success: true, tpo: { ...sessionUser, sessionToken } });
     }
 
-    let cache = getCache();
+    let cache = await loadStaffAuthCache();
     
     if (!cache?.authCacheReady || !Array.isArray(cache.contacts) || !Array.isArray(cache.users)) {
        req.auditReason = 'Login was not checked because the account cache was not ready.';
@@ -1442,8 +1497,8 @@ exports.login = async (req, res) => {
         try { refreshed = await refreshCache(); } catch (refreshError) {
           console.warn('[TPO AUTH] Account cache refresh after an account-version mismatch failed:', refreshError.message);
         }
-        cache = getCache();
-        if (!refreshed || !cache?.authCacheReady || !cache.authSheetsHealthy?.contacts || !cache.authSheetsHealthy?.users) {
+        cache = await loadStaffAuthCache();
+        if ((!refreshed && !usesSheetTables()) || !cache?.authCacheReady || !cache.authSheetsHealthy?.contacts || !cache.authSheetsHealthy?.users) {
           req.auditReason = 'Account version differed from the saved invalidation state, but the account sheets could not be refreshed.';
           req.auditResult = 'Unavailable';
           req.auditDetails = { accountVersionRefreshPending: true, authCacheReady: Boolean(cache?.authCacheReady), authSheetsHealthy: cache?.authSheetsHealthy || {} };
@@ -8614,8 +8669,9 @@ exports.getPublicPlacementTeam = async (_req, res) => {
       const team = await mysqlAdminUsers.listPublicPlacementTeam();
       return res.json({ success: true, team });
     }
-    let rows = getCache()?.contacts;
-    let userRows = getCache()?.users || [];
+    const staffCache = await loadStaffAuthCache();
+    let rows = staffCache?.contacts;
+    let userRows = staffCache?.users || [];
     if (!Array.isArray(rows) || rows.length === 0) {
       await loadDocInfo();
       const contactSheet = doc.sheetsByTitle['Contact'] || doc.sheetsByIndex.find(sheet => sheet.title.toLowerCase().replace(/[^a-z0-9]/g, '').includes('contact'));
