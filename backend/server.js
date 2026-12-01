@@ -37,8 +37,10 @@ const assetController = (mysqlHandler, sheetHandler) => (req, res, next) => {
 };
 
 const app = express();
-const useMysqlTpoUserManagement = () => String(process.env.MYSQL_TPO_USER_MANAGEMENT_ENABLED || '').trim().toLowerCase() === 'true';
-const useMysqlTpoAuth = () => String(process.env.MYSQL_TPO_AUTH_ENABLED || '').trim().toLowerCase() === 'true' || useMysqlTpoUserManagement();
+const usesSheetTables = () => String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true';
+const mysqlFeatureEnabled = flag => !usesSheetTables() && String(process.env[flag] || '').trim().toLowerCase() === 'true';
+const useMysqlTpoUserManagement = () => mysqlFeatureEnabled('MYSQL_TPO_USER_MANAGEMENT_ENABLED');
+const useMysqlTpoAuth = () => mysqlFeatureEnabled('MYSQL_TPO_AUTH_ENABLED') || useMysqlTpoUserManagement();
 const backendInstanceId = String(process.env.RENDER_INSTANCE_ID || process.env.HOSTNAME || `pid-${process.pid}`).slice(0, 120);
 const getAuditIdentity = req => {
   const headerEmail = String(req.get('x-ipcs-email') || '').trim().toLowerCase();
@@ -328,14 +330,14 @@ app.use('/api', async (req, res, next) => {
     || requestPath === '/api/tpo/placed-students'
     || requestPath === '/api/tpo/placed-students/delete';
   if (mysqlTrackerPath
-    && String(process.env.MYSQL_PLACEMENT_TRACKER_ENABLED || '').trim().toLowerCase() === 'true') return next();
+    && mysqlFeatureEnabled('MYSQL_PLACEMENT_TRACKER_ENABLED')) return next();
 
   const mysqlStudentDirectoryPath = /^\/api\/(?:tpo\/students(?:\/|$)|admin\/student-edit-requests(?:\/|$))/.test(requestPath);
   if (mysqlStudentDirectoryPath
-    && String(process.env.MYSQL_STUDENT_DIRECTORY_ENABLED || '').trim().toLowerCase() === 'true') return next();
+    && mysqlFeatureEnabled('MYSQL_STUDENT_DIRECTORY_ENABLED')) return next();
 
   if (requestPath.startsWith('/api/tpo/events')
-    && String(process.env.MYSQL_TPO_EVENTS_ENABLED || '').trim().toLowerCase() === 'true') return next();
+    && mysqlFeatureEnabled('MYSQL_TPO_EVENTS_ENABLED')) return next();
 
   if (requestPath.startsWith('/api/auth/')
     && (useMysqlTpoAuth() || useMysqlTpoUserManagement())) return next();
@@ -343,18 +345,18 @@ app.use('/api', async (req, res, next) => {
   const mysqlDeleteApprovalPath = requestPath === '/api/tpo/delete-requests'
     || /^\/api\/tpo\/delete-requests\/[^/]+\/review$/.test(requestPath);
   if (mysqlDeleteApprovalPath
-    && (String(process.env.MYSQL_VACANCY_MANAGEMENT_ENABLED || '').trim().toLowerCase() === 'true'
-      || String(process.env.MYSQL_PLACEMENT_TRACKER_ENABLED || '').trim().toLowerCase() === 'true')) return next();
+    && (mysqlFeatureEnabled('MYSQL_VACANCY_MANAGEMENT_ENABLED')
+      || mysqlFeatureEnabled('MYSQL_PLACEMENT_TRACKER_ENABLED'))) return next();
 
   const mysqlVacancyPath = requestPath.startsWith('/api/tpo/vacancies');
   if (mysqlVacancyPath
-    && String(process.env.MYSQL_VACANCY_MANAGEMENT_ENABLED || '').trim().toLowerCase() === 'true') return next();
+    && mysqlFeatureEnabled('MYSQL_VACANCY_MANAGEMENT_ENABLED')) return next();
 
   const mysqlSupportIssuePath = requestPath === '/api/tpo/issues' || requestPath === '/api/tpo/issues/update';
   const mysqlTpoSessionEnabled = ['MYSQL_TPO_AUTH_ENABLED', 'MYSQL_TPO_USER_MANAGEMENT_ENABLED']
-    .some(name => String(process.env[name] || '').trim().toLowerCase() === 'true');
+    .some(name => mysqlFeatureEnabled(name));
   if (mysqlSupportIssuePath
-    && String(process.env.MYSQL_SUPPORT_ISSUES_ENABLED || '').trim().toLowerCase() === 'true'
+    && mysqlFeatureEnabled('MYSQL_SUPPORT_ISSUES_ENABLED')
     && mysqlTpoSessionEnabled) return next();
 
   if (/^\/api\/admin\/users(?:\/|$)/.test(requestPath) && useMysqlTpoUserManagement()) return next();

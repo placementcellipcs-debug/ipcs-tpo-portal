@@ -4,5 +4,7 @@
 const mysqlEnabled = () => String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() === 'true';
 
 const isMysqlFeatureEnabled = flagName => String(process.env[flagName] || '').trim().toLowerCase() === 'true';
+const usesSheetTables = () => String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true';
+const featureEnabled = flagName => !usesSheetTables() && isMysqlFeatureEnabled(flagName);
 
-module.exports = { isMysqlFeatureEnabled, mysqlEnabled };
+module.exports = { isMysqlFeatureEnabled: featureEnabled, mysqlEnabled, usesSheetTables };

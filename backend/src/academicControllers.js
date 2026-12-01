@@ -370,6 +370,10 @@ function getAttendanceSpreadsheetId(branch) {
 }
 
 async function getAttendanceWorkbook(branch) {
+  // Branch-specific historical attendance workbooks are outside the seven
+  // approved workbooks. In sheet-table mode, never expose them as an alternate
+  // read source; current attendance lives in the imported `Attendance` table.
+  if (String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true') return null;
   const spreadsheetId = getAttendanceSpreadsheetId(branch);
   if (!spreadsheetId) return null;
   if (!attendanceWorkbooks.has(spreadsheetId)) {

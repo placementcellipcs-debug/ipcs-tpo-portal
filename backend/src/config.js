@@ -11,7 +11,7 @@ const { createEmailService } = require('./emailService');
 const { createPortalAuditLogger } = require('./portalAuditLog');
 const { isMysqlFeatureEnabled } = require('./mysqlFeatureFlags');
 const { assertGoogleSheetsWriteAllowed, guardGoogleSheetsClient, guardGoogleSpreadsheet } = require('./mysqlSheetsWriteGuard');
-const { createArchiveSheetsApi, createArchiveSpreadsheet } = require('./mysqlSheetArchiveService');
+const { MysqlSheetArchiveService, createArchiveSheetsApi, createArchiveSpreadsheet } = require('./mysqlSheetArchiveService');
 const mysqlSheetArchiveEnabled = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true';
 const cacheSourceLabel = mysqlSheetArchiveEnabled ? 'MySQL archive' : 'Google Sheets';
 if (mysqlSheetArchiveEnabled && !mysqlPool.isEnabled()) {
@@ -44,18 +44,10 @@ const recordMysqlAuditEvent = event => {
       durationMs: event?.durationMs ?? null,
       details: event?.details || {},
     });
-    void mysqlPool.query(
-      `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, request_id, details)
-       VALUES (?, NULL, ?, ?, ?, UTC_TIMESTAMP(), ?, ?)`,
-      [
-        randomUUID(),
-        String(event?.action || 'Portal action').slice(0, 180),
-        String(event?.resource || 'Portal').slice(0, 100),
-        String(event?.entityId || '').slice(0, 100) || null,
-        String(event?.requestId || '').slice(0, 120) || null,
-        details,
-      ],
-    ).catch(error => console.error('[MYSQL PORTAL AUDIT] Could not save audit event:', error.message));
+    const action = String(event?.action || 'Portal action').slice(0, 180);
+    const row = [randomUUID(), formatIndiaTimestamp(), actor.name || event?.actorName || '', actor.email || event?.actorEmail || '', actor.role || event?.actorRole || '', action, '', '', '', '', String(event?.entityId || ''), '', '', String(event?.source || 'API'), details];
+    void MysqlSheetArchiveService.appendRows('Placement_Audit_Log', [row])
+      .catch(error => console.error('[MYSQL PORTAL AUDIT] Could not save audit event:', error.message));
     return true;
   } catch (error) {
     console.error('[MYSQL PORTAL AUDIT] Could not prepare audit event:', error.message);

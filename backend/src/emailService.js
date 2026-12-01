@@ -81,7 +81,8 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
   const appsScriptQuotaSnapshotTtlMs = 30 * 60 * 1000;
 
   const useMysqlEmailPersistence = () => {
-    const enabled = String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
+    const enabled = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() !== 'true'
+      && String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
     if (enabled && !mysqlPool.isEnabled()) {
       throw new Error('MYSQL_EMAIL_ENABLED requires MYSQL_ENABLED=true and a working shared MySQL connection.');
     }

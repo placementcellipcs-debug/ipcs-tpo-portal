@@ -1,522 +1,168 @@
-const crypto = require('crypto');
+// Sheet-compatible access to the 99 imported MySQL tables.  This adapter
+// intentionally does not create tables or helper/archive tables at runtime.
 const mysqlPool = require('./mysqlPool');
 
+const quote = value => `\`${String(value).replace(/`/g, '``')}\``;
 const normalizeTab = value => String(value || '').trim().replace(/^'+|'+$/g, '').replace(/''/g, "'").toLowerCase().replace(/[^a-z0-9]/g, '');
-const parseJson = value => typeof value === 'string' ? JSON.parse(value) : value;
-const quoteIdentifier = value => `\`${String(value).replace(/`/g, '``')}\``;
 const columnIndex = label => String(label || 'A').toUpperCase().split('').reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
-const columnLabel = number => {
-  let value = Number(number) + 1;
-  let label = '';
-  while (value > 0) { value -= 1; label = String.fromCharCode(65 + value % 26) + label; value = Math.floor(value / 26); }
-  return label;
-};
-let manifestCache = { expiresAt: 0, rows: [] };
-
+const columnLabel = index => { let n = Number(index) + 1, out = ''; while (n > 0) { n--; out = String.fromCharCode(65 + n % 26) + out; n = Math.floor(n / 26); } return out; };
 function parseRange(range) {
-  const value = String(range || '');
-  const bang = value.lastIndexOf('!');
-  if (bang < 0) throw new Error(`Invalid MySQL worksheet range: ${value}`);
-  const tabName = value.slice(0, bang).replace(/^'/, '').replace(/'$/, '').replace(/''/g, "'");
-  const a1 = value.slice(bang + 1).replace(/\$/g, '').toUpperCase();
-  const match = a1.match(/^([A-Z]*)(\d*)(?::([A-Z]*)(\d*))?$/);
-  if (!match) throw new Error(`Unsupported MySQL worksheet range: ${value}`);
-  const [, startColumn, startRow, endColumn, endRow] = match;
-  return {
-    tabName,
-    startColumn: startColumn ? columnIndex(startColumn) : 0,
-    startRow: startRow ? Number(startRow) : 1,
-    endColumn: endColumn ? columnIndex(endColumn) : (a1.includes(':') ? null : (startColumn ? columnIndex(startColumn) : null)),
-    endRow: endRow ? Number(endRow) : (!a1.includes(':') && startRow ? Number(startRow) : null),
-  };
+  const text = String(range || ''), bang = text.lastIndexOf('!');
+  if (bang < 0) throw new Error(`Invalid MySQL worksheet range: ${text}`);
+  const tabName = text.slice(0, bang).replace(/^'/, '').replace(/'$/, '').replace(/''/g, "'");
+  const a1 = text.slice(bang + 1).replace(/\$/g, '').toUpperCase();
+  const m = a1.match(/^([A-Z]*)(\d*)(?::([A-Z]*)(\d*))?$/);
+  if (!m) throw new Error(`Unsupported MySQL worksheet range: ${text}`);
+  return { tabName, startColumn: m[1] ? columnIndex(m[1]) : 0, startRow: Number(m[2] || 1), endColumn: m[3] ? columnIndex(m[3]) : (a1.includes(':') ? null : (m[1] ? columnIndex(m[1]) : null)), endRow: m[4] ? Number(m[4]) : (!a1.includes(':') && m[2] ? Number(m[2]) : null) };
 }
+const makeFields = (headers, cells) => Object.fromEntries(headers.map((header, i) => [header, cells[i] ?? '']));
 
-const makeFields = (headers, cells) => {
-  const fields = {};
-  headers.forEach((header, index) => { if (header) fields[header] = cells[index] ?? ''; });
-  return fields;
+const groupTabs = {
+  students: ['Data','Student_Diary','Leave_Applications'],
+  placements: ['NewsLetter','Clients','Event','Drive_Registration','Opening_Applied','TPO_Log','TPO_Stats','Corporate Training Inquiries','Hiring Inquiries','Placed_Students','Placed_Students_Backup','Talentino_Online_Attendance'],
+  learning: ['Courses','Study_Materials','Talentino_Schedule','Talentino_Attendance','Tech_Questions','Tech_Results','Aptitude_Questions','Aptitude_Results','Talentino_Questions','Talentino_Results','Training','Batches','Topics','Sessions','Attendance','Topic_Progress','Diary','Trainer_Remarks','Assignments','Assessments','Assessment_Results','Activities','Certificate_Requests','Certificates','Attendance_Corrections','Audit_Log','Talentino_Daily_Report_Log'],
+  operations: ['Contact','User','Pass','Branches','Issues','Security_Logs','Auth_Sessions','Password_Reset_Tokens','Mail','EmailQueue','EmailQuotaUsage','Trainer/TL_Log','Mail_Usage_Dashboard','Mail_Usage_History','MailDeliveryAttempts','Placement_Audit_Log','TPO_Delete_Requests','Student_Edit_Requests'],
+  gamepal: ['GamePal_Stats','GamePal_Logs','GamePal_Challenges','GamePal_Rooms','GamePal_Room_Members'],
+  assets: ['Asset_Register_V3','Asset_Inventory_V3','Asset_Category_Master_V3','Asset_Subcategory_Master_V3','Asset_Type_Master_V3','Asset_Migration_Log','Asset_Approvals_V3','Asset_Notification_Log_V3','Asset_QR_Registry_V3','Asset_Activity_Log_V3','Asset_Assignments_V3','Asset_History_V3','Asset_Disposals_V3','Asset_Custom_Data_V3','Asset_Transfers_V3','Asset_Transfer_Items_V3','Asset_Maintenance_V3','Asset_Inventory_Transactions_V3','Asset_Vendors_V3','Asset_Documents_V3','Asset_Locations_V3','Asset_Audits_V3','Asset_Audit_Items_V3'],
+  design: ['Design_Tasks','Design_Files','Design_Categories','Design_Social_Media','Design_Activity_Log','Design_Settings'],
 };
-const rowCells = raw => {
-  const parsed = parseJson(raw) || {};
-  return Array.isArray(parsed.cells) ? parsed.cells : [];
-};
+const tabGroups = new Map(Object.entries(groupTabs).flatMap(([group,tabs]) => tabs.map(tab => [normalizeTab(tab),group])));
+const groupFor = tab => tabGroups.get(normalizeTab(tab));
+const dashboardRows = [4,12,29,32,35];
+const dashboardNames = dashboardRows.map(row => `Mail_Usage_Dashboard_Row${row}`);
 
-async function syncPerSheetTable(connection, sourceKey, tabName, rowNumber, cells, rowFingerprint, runId) {
-  let registry;
+async function tables() {
+  const pool = mysqlPool.getPool();
+  const [[db]] = await pool.query('SELECT DATABASE() AS name');
+  const [rows] = await pool.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = \'BASE TABLE\' ORDER BY TABLE_NAME', [db.name]);
+  return rows.map(row => row.TABLE_NAME);
+}
+async function tableFor(tabName) {
+  const found = (await tables()).find(name => normalizeTab(name) === normalizeTab(tabName));
+  if (!found) throw new Error(`MySQL sheet table “${tabName}” is missing. The adapter will not fall back to Google Sheets.`);
+  return found;
+}
+async function columnsFor(table) {
+  const pool = mysqlPool.getPool(), [[db]] = await pool.query('SELECT DATABASE() AS name');
+  const [rows] = await pool.execute('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [db.name, table]);
+  return rows.map(row => row.COLUMN_NAME);
+}
+const isHeaderless = cols => cols.length === 1 && cols[0] === '__headers_later__';
+async function records(tabName, offset = 0, limit = 1000000) {
+  if (normalizeTab(tabName) === normalizeTab('EmailQuotaUsage')) {
+    const left = await records('EmailQuotaUsage_A_I', offset, limit), right = await records('EmailQuotaUsage_J_R', offset, limit);
+    return { table: tabName, headers: [...left.headers, ...right.headers], rows: Array.from({length:Math.max(left.rows.length,right.rows.length)},(_,i)=>[...(left.rows[i]||Array(left.headers.length).fill('')),...(right.rows[i]||Array(right.headers.length).fill(''))]) };
+  }
+  if (normalizeTab(tabName) === normalizeTab('Mail_Usage_Dashboard')) return { table: tabName, headers: [], rows: [] };
+  const table = await tableFor(tabName), headers = await columnsFor(table);
+  if (isHeaderless(headers)) return { table, headers: [], rows: [] };
+  const [rows] = await mysqlPool.query(`SELECT * FROM ${quote(table)} LIMIT ? OFFSET ?`, [Math.max(0, Math.min(Number(limit) || 0, 1000000)), Math.max(0, Number(offset) || 0)]);
+  return { table, headers, rows: rows.map(row => headers.map(h => row[h] ?? '')) };
+}
+async function values(range) {
+  const p = parseRange(range);
+  if (normalizeTab(p.tabName) === normalizeTab('EmailQuotaUsage')) {
+    const left = await records('EmailQuotaUsage_A_I'), right = await records('EmailQuotaUsage_J_R');
+    const headers = [...left.headers, ...right.headers];
+    const dataRows = Math.max(left.rows.length, right.rows.length);
+    const all = [headers, ...Array.from({length:dataRows},(_,i)=>[...(left.rows[i]||Array(left.headers.length).fill('')),...(right.rows[i]||Array(right.headers.length).fill(''))])];
+    return all.slice(p.startRow-1,p.endRow||undefined).map(row=>row.slice(p.startColumn,p.endColumn==null?undefined:p.endColumn+1));
+  }
+  if (normalizeTab(p.tabName) === normalizeTab('Mail_Usage_Dashboard')) {
+    const out = [];
+    for (let r = p.startRow; r <= (p.endRow || 40); r++) {
+      const section = dashboardRows.reduce((found, headerRow, index) => r >= headerRow ? index : found, -1);
+      if (section < 0) { out.push([]); continue; }
+      const data = await records(dashboardNames[section]);
+      const relative = r - dashboardRows[section];
+      const cells = relative === 0 ? data.headers : (data.rows[relative - 1] || []);
+      out.push(cells.slice(p.startColumn, p.endColumn == null ? undefined : p.endColumn + 1));
+    }
+    return out;
+  }
+  const data = await records(p.tabName, Math.max(0, p.startRow - 2), p.endRow ? Math.max(0, p.endRow - p.startRow + 1) : 1000000);
+  if (!data.headers.length) return [];
+  const output = [];
+  const lastRow = p.startRow === 1 ? data.rows.length + 1 : p.startRow + data.rows.length - 1;
+  for (let rowNum = p.startRow; rowNum <= (p.endRow || lastRow); rowNum++) {
+    const cells = rowNum === 1 ? data.headers : (data.rows[rowNum - 2 - Math.max(0,p.startRow - 2)] || []);
+    output.push(cells.slice(p.startColumn, p.endColumn == null ? undefined : p.endColumn + 1));
+  }
+  return output;
+}
+async function write(range, matrix, operation = 'update') {
+  const p = parseRange(range), rows = Array.isArray(matrix?.[0]) ? matrix : [matrix || []];
+  if (normalizeTab(p.tabName) === normalizeTab('Mail_Usage_Dashboard')) throw new Error('Mail_Usage_Dashboard is a formatted reporting view; update its source MySQL tables instead.');
+  if (normalizeTab(p.tabName) === normalizeTab('EmailQuotaUsage')) {
+    const start = p.startColumn < 9 ? 0 : 9;
+    const table = await tableFor(start === 0 ? 'EmailQuotaUsage_A_I' : 'EmailQuotaUsage_J_R');
+    const localStart = Math.max(0, p.startColumn - start);
+    return write(`${table}!${columnLabel(localStart)}${p.startRow}${p.endRow?`:${columnLabel(p.endColumn??localStart)}${p.endRow}`:''}`, rows, operation);
+  }
+  const table = await tableFor(p.tabName), headers = await columnsFor(table);
+  if (isHeaderless(headers)) throw new Error(`The MySQL table for ${p.tabName} has no headers yet; add its headers before writing.`);
+  if (p.startRow === 1) throw new Error('Sheet-table column headers are fixed to the imported MySQL column names.');
+  let changed = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const sheetRow = p.startRow + i, dataOffset = sheetRow - 2;
+    if (dataOffset < 0) continue;
+    const [found] = await mysqlPool.query(`SELECT * FROM ${quote(table)} LIMIT 1 OFFSET ?`, [dataOffset]);
+    const old = found[0];
+    if (!old) {
+      const cells = Array(headers.length).fill('');
+      rows[i].forEach((v, j) => { if (p.startColumn + j < cells.length) cells[p.startColumn+j] = v ?? ''; });
+      await mysqlPool.execute(`INSERT INTO ${quote(table)} (${headers.map(quote).join(',')}) VALUES (${headers.map(()=>'?').join(',')})`, cells.map(v => String(v ?? '')));
+      changed++; continue;
+    }
+    const next = headers.map((h,j) => j >= p.startColumn && j < p.startColumn + rows[i].length ? String(rows[i][j-p.startColumn] ?? '') : String(old[h] ?? ''));
+    const predicates = headers.map(h => `${quote(h)} <=> ?`).join(' AND ');
+    const [result] = await mysqlPool.execute(`UPDATE ${quote(table)} SET ${headers.map(h=>`${quote(h)} = ?`).join(',')} WHERE ${predicates} LIMIT 1`, [...next, ...headers.map(h=>old[h])]);
+    changed += Number(result.affectedRows || 0);
+  }
+  return { updatedCells: rows.reduce((n,row)=>n+row.length,0), updatedRows: changed, updatedRange: range, operation };
+}
+async function appendRows(tabName, inputRows) {
+  const quotaVirtual = normalizeTab(tabName) === normalizeTab('EmailQuotaUsage');
+  const quotaRightHasValues = row => (row || []).slice(9).some(value => String(value ?? '') !== '');
+  const quotaSide = quotaVirtual && (inputRows || []).some(quotaRightHasValues) ? 'EmailQuotaUsage_J_R' : 'EmailQuotaUsage_A_I';
+  const table = await tableFor(quotaVirtual ? quotaSide : tabName), headers = await columnsFor(table);
+  if (isHeaderless(headers)) throw new Error(`The MySQL table for ${tabName} has no headers yet; add its headers before writing.`);
+  const rows = inputRows || [];
+  if (!rows.length) return { firstRow: 2, count: 0 };
+  const lock = `portal-sheet-${normalizeTab(table)}`.slice(0,64), pool = mysqlPool.getPool(), conn = await pool.getConnection();
   try {
-    [[registry]] = await connection.execute(
-      'SELECT table_name, column_map_json FROM source_sheet_table_registry WHERE source_key = ? AND tab_name = ? LIMIT 1',
-      [sourceKey, tabName],
-    );
-  } catch (error) {
-    if (error.code === 'ER_NO_SUCH_TABLE') return false;
-    throw error;
-  }
-  if (!registry) return false;
-  const columnMap = parseJson(registry.column_map_json) || [];
-  const rawCells = [...cells];
-  const columns = ['source_row_number', 'raw_cells_json', 'row_fingerprint', 'source_import_run_id', ...columnMap.map(column => column.column_name)];
-  const values = [Number(rowNumber), JSON.stringify(rawCells), rowFingerprint, String(runId), ...columnMap.map(column => String(rawCells[column.index] ?? ''))];
-  const updates = columns.slice(1).map(column => `${quoteIdentifier(column)} = VALUES(${quoteIdentifier(column)})`).join(', ');
-  await connection.execute(
-    `INSERT INTO ${quoteIdentifier(registry.table_name)} (${columns.map(quoteIdentifier).join(', ')})
-     VALUES (${columns.map(() => '?').join(', ')}) ON DUPLICATE KEY UPDATE ${updates}`,
-    values,
-  );
-  return true;
+    const [[got]] = await conn.execute('SELECT GET_LOCK(?, 10) AS acquired',[lock]);
+    if (Number(got.acquired)!==1) throw new Error(`Could not obtain a MySQL write lock for ${tabName}.`);
+    const [[count]] = await conn.query(`SELECT COUNT(*) AS n FROM ${quote(table)}`);
+    const sourceOffset = quotaVirtual && quotaSide === 'EmailQuotaUsage_J_R' ? 9 : 0;
+    const values = rows.map(row => headers.map((_,i)=>String(row?.[i + sourceOffset] ?? '')));
+    const sql = `INSERT INTO ${quote(table)} (${headers.map(quote).join(',')}) VALUES ${values.map(()=>`(${headers.map(()=>'?').join(',')})`).join(',')}`;
+    await conn.execute(sql, values.flat());
+    return { firstRow: Number(count.n)+2, count: values.length };
+  } finally { await conn.execute('SELECT RELEASE_LOCK(?)',[lock]).catch(()=>{}); conn.release(); }
 }
-const sourcePriority = sourceKey => ({ tpo_academic: 0, shared_learning: 2 }[sourceKey] ?? 1);
-const selectPreferredManifest = rows => {
-  if (!rows.length) return null;
-  const ordered = [...rows].sort((a, b) => Number(b.imported_record_count || 0) - Number(a.imported_record_count || 0)
-    || sourcePriority(b.source_key) - sourcePriority(a.source_key));
-  if (ordered.length > 1
-    && Number(ordered[0].imported_record_count || 0) === Number(ordered[1].imported_record_count || 0)
-    && sourcePriority(ordered[0].source_key) === sourcePriority(ordered[1].source_key)) {
-    throw new Error(`Worksheet ${ordered[0].tab_name} exists in multiple MySQL archives with equal priority.`);
-  }
-  return ordered[0];
-};
+async function append(range, input) { const p=parseRange(range), rows=Array.isArray(input?.[0])?input:[input||[]]; if(normalizeTab(p.tabName)===normalizeTab('EmailQuotaUsage')){const physical=p.startColumn<9?'EmailQuotaUsage_A_I':'EmailQuotaUsage_J_R';const local=p.startColumn<9?0:9;const inserted=await appendRows(physical,rows);return{updates:{updatedRows:inserted.count,updatedRange:`${physical}!${columnLabel(local)}${inserted.firstRow}`}};}const inserted=await appendRows(p.tabName, rows.map(row=>[...Array(p.startColumn).fill(''),...row])); return {updates:{updatedRows:inserted.count,updatedRange:`${p.tabName}!A${inserted.firstRow}`}}; }
+async function clear(range) { const p=parseRange(range), data=await records(p.tabName,Math.max(0,p.startRow-2),p.endRow?Math.max(0,p.endRow-p.startRow+1):1000000); const width=Math.max(1,(p.endColumn??data.headers.length-1)-p.startColumn+1); for(let i=0;i<data.rows.length;i++){const rowNum=p.startRow+i;if(rowNum===1)continue;const blanks=Array(width).fill('');await write(`${p.tabName}!${columnLabel(p.startColumn)}${rowNum}`,blanks,'clear');} return true; }
+async function deleteRow(tabName, rowNumber) { const data=await records(tabName,Number(rowNumber)-2,1); if (!data.rows.length) return false; const old=data.rows[0], pred=data.headers.map(h=>`${quote(h)} <=> ?`).join(' AND '); await mysqlPool.execute(`DELETE FROM ${quote(data.table)} WHERE ${pred} LIMIT 1`,old); return true; }
+async function manifests() {
+  const names=await tables();
+  const hidden = new Set(['EmailQuotaUsage_A_I','EmailQuotaUsage_J_R',...dashboardNames]);
+  const result=names.filter(n=>!hidden.has(n)).map(tab_name=>({tab_name,headers:[],headers_json:'[]',header_row_number:1,imported_record_count:0,source_key:groupFor(tab_name)||'operations'}));
+  result.push({tab_name:'EmailQuotaUsage',headers:[],headers_json:'[]',header_row_number:1,imported_record_count:0,source_key:'operations'});
+  result.push({tab_name:'Mail_Usage_Dashboard',headers:[],headers_json:'[]',header_row_number:1,imported_record_count:0,source_key:'operations'});
+  return result;
+}
+async function manifest(tabName) { if([normalizeTab('EmailQuotaUsage'),normalizeTab('Mail_Usage_Dashboard')].includes(normalizeTab(tabName))){const results=await Promise.all((normalizeTab(tabName)===normalizeTab('EmailQuotaUsage')?['EmailQuotaUsage_A_I','EmailQuotaUsage_J_R']:dashboardNames).map(x=>manifest(x)));const isQuota=normalizeTab(tabName)===normalizeTab('EmailQuotaUsage');return{tab_name:tabName,headers:isQuota?results.flatMap(x=>x.headers):[],headers_json:JSON.stringify(isQuota?results.flatMap(x=>x.headers):[]),header_row_number:1,imported_record_count:isQuota?Math.max(...results.map(x=>x.imported_record_count)):results.reduce((n,x)=>n+x.imported_record_count,0),source_key:'operations'};}const table=await tableFor(tabName), headers=await columnsFor(table); const [[count]]=await mysqlPool.query(`SELECT COUNT(*) AS n FROM ${quote(table)}`); return {tab_name:table,headers:isHeaderless(headers)?[]:headers,headers_json:JSON.stringify(headers),header_row_number:1,imported_record_count:Number(count.n),source_key:groupFor(table)||'operations'}; }
+async function ensureTab(title) { return manifest(title); }
+function getSourceKeyForRange(value) { const name=String(value||'').includes('!')?parseRange(value).tabName:value; const key=groupFor(name); if (!key) throw new Error(`No MySQL sheet table mapping exists for ${name}.`); return `mysql:${key}`; }
+async function updateRanges(updates) { let updatedRows=0, updatedCells=0; for (const item of updates||[]) { const result=await write(item.range,item.values||[]); updatedRows+=result.updatedRows; updatedCells+=result.updatedCells; } return {totalUpdatedRows:updatedRows,totalUpdatedCells:updatedCells}; }
 
 class MysqlSheetArchiveService {
-  static async manifests() {
-    if (manifestCache.expiresAt > Date.now()) return manifestCache.rows;
-    const [rows] = await mysqlPool.query('SELECT source_key, tab_name, headers_json, header_row_number, imported_record_count FROM source_sheet_manifest ORDER BY source_key, tab_name');
-    manifestCache = { expiresAt: Date.now() + 15000, rows: rows.map(row => ({ ...row, headers: parseJson(row.headers_json) || [] })) };
-    const grouped = new Map();
-    for (const row of manifestCache.rows) grouped.set(normalizeTab(row.tab_name), [...(grouped.get(normalizeTab(row.tab_name)) || []), row]);
-    return [...grouped.values()].map(selectPreferredManifest);
-  }
-
-  static async manifest(tabName, sourceKey = '') {
-    const rows = (await this.manifests()).filter(row => normalizeTab(row.tab_name) === normalizeTab(tabName) && (!sourceKey || row.source_key === sourceKey));
-    if (!rows.length) return null;
-    const manifest = selectPreferredManifest(rows);
-    return { ...manifest, headers: parseJson(manifest.headers_json) || [] };
-  }
-
-  static async records(tabName, sourceKey = '') {
-    const manifest = await this.manifest(tabName, sourceKey);
-    if (!manifest) return { manifest: null, rows: [] };
-    let projection;
-    try {
-      [[projection]] = await mysqlPool.query(
-        'SELECT table_name FROM source_sheet_table_registry WHERE source_key = ? AND tab_name = ? LIMIT 1',
-        [manifest.source_key, manifest.tab_name],
-      );
-    } catch (error) {
-      if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
-    }
-    if (projection) {
-      const [rows] = await mysqlPool.query(
-        `SELECT source_row_number, raw_cells_json FROM ${quoteIdentifier(projection.table_name)} ORDER BY source_row_number`,
-      );
-      return { manifest, rows: rows.map(row => ({ rowNumber: Number(row.source_row_number), cells: parseJson(row.raw_cells_json) || [] })) };
-    }
-    const [rows] = await mysqlPool.query(
-      'SELECT sheet_row_number, row_data_json FROM source_sheet_records WHERE source_key = ? AND tab_name = ? ORDER BY sheet_row_number',
-      [manifest.source_key, manifest.tab_name],
-    );
-    return { manifest, rows: rows.map(row => ({ rowNumber: Number(row.sheet_row_number), cells: rowCells(row.row_data_json) })) };
-  }
-
-  static async ensureTab(tabName, headers = []) {
-    const existing = await this.manifest(tabName);
-    if (existing) return existing;
-    const pool = mysqlPool.getPool();
-    const [[run]] = await pool.execute("SELECT id FROM source_import_runs WHERE status = 'completed' ORDER BY started_at DESC LIMIT 1");
-    if (!run?.id) throw new Error('No completed MySQL archive exists; a new worksheet cannot be created yet.');
-    const all = await this.manifests();
-    const name = normalizeTab(tabName);
-    const sibling = all.find(row => (name.includes('asset') && normalizeTab(row.tab_name).includes('asset'))
-      || (name.includes('placedstudents') && normalizeTab(row.tab_name) === 'tpoolog')
-      || (name.includes('mail') && normalizeTab(row.tab_name) === 'emailqueue'));
-    const sourceKey = sibling?.source_key || (name.includes('asset') ? 'tpo_assets' : 'shared_operations');
-    await pool.execute(
-      `INSERT INTO source_sheet_manifest
-       (source_key, tab_name, workbook_sources, headers_json, header_row_number, imported_record_count, imported_run_id)
-       VALUES (?, ?, JSON_ARRAY(), ?, 1, 0, ?)`,
-      [sourceKey, tabName, JSON.stringify(headers), run.id],
-    );
-    manifestCache.expiresAt = 0;
-    return this.manifest(tabName);
-  }
-
-  static async updateHeaders(tabName, headers) {
-    const manifest = await this.manifest(tabName);
-    if (!manifest) throw new Error(`Worksheet ${tabName} is missing from the MySQL archive.`);
-    const nextHeaders = [...headers];
-    await mysqlPool.query('UPDATE source_sheet_manifest SET headers_json = ? WHERE source_key = ? AND tab_name = ?', [JSON.stringify(nextHeaders), manifest.source_key, manifest.tab_name]);
-    manifestCache.expiresAt = 0;
-    return true;
-  }
-
-  static async values(range) {
-    const parsed = parseRange(range);
-    const { manifest, rows } = await this.records(parsed.tabName);
-    if (!manifest) return [];
-    const records = new Map(rows.map(row => [row.rowNumber, row.cells]));
-    const lastRow = Math.max(Number(manifest.header_row_number || 1), ...rows.map(row => row.rowNumber));
-    const finalRow = Math.min(parsed.endRow || lastRow, lastRow);
-    const maxColumns = Math.max(manifest.headers.length, ...rows.map(row => row.cells.length), parsed.startColumn + 1);
-    const finalColumn = Math.min(parsed.endColumn ?? maxColumns - 1, maxColumns - 1);
-    const output = [];
-    for (let row = parsed.startRow; row <= finalRow; row += 1) {
-      const values = row === Number(manifest.header_row_number) ? manifest.headers : (records.get(row) || []);
-      output.push(Array.from({ length: Math.max(0, finalColumn - parsed.startColumn + 1) }, (_unused, offset) => values[parsed.startColumn + offset] ?? ''));
-    }
-    return output;
-  }
-
-  static async write(range, values, operation = 'update') {
-    const parsed = parseRange(range);
-    const rowValues = Array.isArray(values?.[0]) ? values[0] : (Array.isArray(values) ? values : []);
-    if (!parsed.endRow || parsed.startRow !== parsed.endRow) throw new Error(`MySQL sheet writes must specify one row: ${range}`);
-    const headerManifest = await this.manifest(parsed.tabName);
-    if (!headerManifest) throw new Error(`Worksheet ${parsed.tabName} is missing from the MySQL archive.`);
-    if (parsed.startRow === Number(headerManifest.header_row_number)) {
-      const headers = [...headerManifest.headers];
-      rowValues.forEach((value, offset) => { headers[parsed.startColumn + offset] = String(value ?? ''); });
-      await this.updateHeaders(parsed.tabName, headers);
-      return { updatedCells: rowValues.length, updatedRows: 1, updatedRange: range, operation };
-    }
-    const connection = await mysqlPool.getPool().getConnection();
-    try {
-      await connection.beginTransaction();
-      const foundManifest = await this.manifest(parsed.tabName);
-      const manifests = foundManifest ? [{ source_key: foundManifest.source_key, tab_name: foundManifest.tab_name, headers_json: JSON.stringify(foundManifest.headers), header_row_number: foundManifest.header_row_number }] : [];
-      if (manifests.length !== 1) throw new Error(manifests.length ? `Worksheet ${parsed.tabName} has ambiguous MySQL archives.` : `Worksheet ${parsed.tabName} is missing from the MySQL archive.`);
-      const manifest = manifests[0];
-      if (parsed.startRow === Number(manifest.header_row_number)) throw new Error('MySQL sheet header writes are disabled in runtime mode.');
-      const [found] = await connection.execute(
-        'SELECT row_data_json FROM source_sheet_records WHERE source_key = ? AND tab_name = ? AND sheet_row_number = ? FOR UPDATE',
-        [manifest.source_key, manifest.tab_name, parsed.startRow],
-      );
-      const oldJson = found.length ? parseJson(found[0].row_data_json) : null;
-      const cells = [...(oldJson?.cells || [])];
-      rowValues.forEach((value, offset) => { cells[parsed.startColumn + offset] = value ?? ''; });
-      const headers = parseJson(manifest.headers_json) || [];
-      const data = { fields: makeFields(headers, cells), cells };
-      const [runs] = await connection.execute("SELECT id FROM source_import_runs WHERE status = 'completed' ORDER BY started_at DESC LIMIT 1");
-      if (!runs.length) throw new Error('No completed MySQL data archive exists yet.');
-      const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ headers, cells })).digest('hex');
-      await connection.execute(
-        `INSERT INTO source_sheet_records (source_key, tab_name, sheet_row_number, row_data_json, row_fingerprint, imported_run_id)
-         VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE row_data_json = VALUES(row_data_json), row_fingerprint = VALUES(row_fingerprint), imported_run_id = VALUES(imported_run_id), imported_at = CURRENT_TIMESTAMP`,
-        [manifest.source_key, manifest.tab_name, parsed.startRow, JSON.stringify(data), fingerprint, runs[0].id],
-      );
-      await syncPerSheetTable(connection, manifest.source_key, manifest.tab_name, parsed.startRow, cells, fingerprint, runs[0].id);
-      await connection.execute(
-        `INSERT INTO mysql_sheet_record_history
-         (source_key, tab_name, sheet_row_number, operation, old_row_data_json, new_row_data_json)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [manifest.source_key, manifest.tab_name, parsed.startRow, operation, oldJson ? JSON.stringify(oldJson) : null, JSON.stringify(data)],
-      );
-      if (!oldJson) await connection.execute('UPDATE source_sheet_manifest SET imported_record_count = imported_record_count + 1 WHERE source_key = ? AND tab_name = ?', [manifest.source_key, manifest.tab_name]);
-      await connection.commit();
-      manifestCache.expiresAt = 0;
-      return { updatedCells: rowValues.length, updatedRows: 1, updatedRange: range, operation };
-    } catch (error) {
-      await connection.rollback().catch(() => {});
-      throw error;
-    } finally { connection.release(); }
-  }
-
-  static async append(range, values) {
-    const parsed = parseRange(range);
-    const rowsToAdd = Array.isArray(values?.[0]) ? values : [values || []];
-    const startColumn = parsed.startColumn;
-    const output = await this.appendRows(parsed.tabName, rowsToAdd.map(row => [...Array(startColumn).fill(''), ...row]));
-    return { updates: { updatedRows: output.count, updatedRange: `${parsed.tabName}!A${output.firstRow}` } };
-  }
-
-  static async appendRows(tabName, rowsToAdd) {
-    const connection = await mysqlPool.getPool().getConnection();
-    const lockName = `mysql-sheet:${normalizeTab(tabName)}`.slice(0, 64);
-    try {
-      const [[lock]] = await connection.execute('SELECT GET_LOCK(?, 10) AS acquired', [lockName]);
-      if (Number(lock.acquired) !== 1) throw new Error(`Could not obtain a MySQL worksheet lock for ${tabName}.`);
-      await connection.beginTransaction();
-      const foundManifest = await this.manifest(tabName);
-      const manifests = foundManifest ? [{ source_key: foundManifest.source_key, tab_name: foundManifest.tab_name, headers_json: JSON.stringify(foundManifest.headers), header_row_number: foundManifest.header_row_number }] : [];
-      if (manifests.length !== 1) throw new Error(manifests.length ? `Worksheet ${tabName} has ambiguous MySQL archives.` : `Worksheet ${tabName} is missing from the MySQL archive.`);
-      const manifest = manifests[0];
-      const [[last]] = await connection.execute(
-        'SELECT MAX(sheet_row_number) AS max_row FROM source_sheet_records WHERE source_key = ? AND tab_name = ? FOR UPDATE',
-        [manifest.source_key, manifest.tab_name],
-      );
-      const [[run]] = await connection.execute("SELECT id FROM source_import_runs WHERE status = 'completed' ORDER BY started_at DESC LIMIT 1");
-      if (!run?.id) throw new Error('No completed MySQL data archive exists yet.');
-      const headers = parseJson(manifest.headers_json) || [];
-      let rowNumber = Math.max(Number(manifest.header_row_number || 1), Number(last.max_row || 0)) + 1;
-      const firstRow = rowNumber;
-      for (const input of rowsToAdd || []) {
-        const cells = Array.isArray(input) ? input : headers.map(header => input?.[header] ?? '');
-        const data = { fields: makeFields(headers, cells), cells };
-        const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ headers, cells })).digest('hex');
-        await connection.execute(
-          'INSERT INTO source_sheet_records (source_key, tab_name, sheet_row_number, row_data_json, row_fingerprint, imported_run_id) VALUES (?, ?, ?, ?, ?, ?)',
-          [manifest.source_key, manifest.tab_name, rowNumber++, JSON.stringify(data), fingerprint, run.id],
-        );
-        await syncPerSheetTable(connection, manifest.source_key, manifest.tab_name, rowNumber - 1, cells, fingerprint, run.id);
-        await connection.execute(
-          `INSERT INTO mysql_sheet_record_history
-           (source_key, tab_name, sheet_row_number, operation, old_row_data_json, new_row_data_json)
-           VALUES (?, ?, ?, 'append', NULL, ?)`,
-          [manifest.source_key, manifest.tab_name, rowNumber - 1, JSON.stringify(data)],
-        );
-      }
-      await connection.execute(
-        'UPDATE source_sheet_manifest SET imported_record_count = imported_record_count + ? WHERE source_key = ? AND tab_name = ?',
-        [rowsToAdd?.length || 0, manifest.source_key, manifest.tab_name],
-      );
-      await connection.commit();
-      manifestCache.expiresAt = 0;
-      return { firstRow, count: rowsToAdd?.length || 0 };
-    } catch (error) {
-      await connection.rollback().catch(() => {});
-      throw error;
-    } finally {
-      await connection.execute('SELECT RELEASE_LOCK(?)', [lockName]).catch(() => {});
-      connection.release();
-    }
-  }
-
-  static async deleteRow(tabName, rowNumber) {
-    const manifest = await this.manifest(tabName);
-    if (!manifest) return false;
-    if (Number(rowNumber) === Number(manifest.header_row_number)) throw new Error('Cannot delete a MySQL archive header row.');
-    const cells = Array(manifest.headers.length).fill('');
-    return this.write(`${manifest.tab_name}!A${Number(rowNumber)}`, cells, 'delete');
-  }
-
-  static async writeMatrix(range, values, operation = 'update') {
-    const parsed = parseRange(range);
-    const matrix = Array.isArray(values?.[0]) ? values : [values || []];
-    for (let offset = 0; offset < matrix.length; offset += 1) {
-      await this.write(`${parsed.tabName}!${columnLabel(parsed.startColumn)}${parsed.startRow + offset}`, matrix[offset], operation);
-    }
-    return { updatedRows: matrix.length, updatedCells: matrix.reduce((sum, row) => sum + row.length, 0), updatedRange: range };
-  }
-
-  static async clear(range) {
-    const parsed = parseRange(range);
-    const { manifest, rows } = await this.records(parsed.tabName);
-    if (!manifest) return false;
-    const startRow = parsed.startRow;
-    const endRow = Math.min(parsed.endRow || Math.max(...rows.map(row => row.rowNumber), startRow), Math.max(...rows.map(row => row.rowNumber), startRow));
-    const startColumn = parsed.startColumn;
-    const width = Math.max(1, (parsed.endColumn ?? manifest.headers.length - 1) - startColumn + 1);
-    for (let rowNumber = startRow; rowNumber <= endRow; rowNumber += 1) {
-      if (rowNumber === Number(manifest.header_row_number)) continue;
-      await this.write(`${parsed.tabName}!${columnLabel(startColumn)}${rowNumber}`, Array(width).fill(''), 'clear');
-    }
-    return true;
-  }
+  static getSourceKeyForRange(v){return getSourceKeyForRange(v)} static manifests(){return manifests()} static manifest(n){return manifest(n)} static records(n,o,l){return records(n,o,l)} static ensureTab(n,h){return ensureTab(n,h)} static updateHeaders(){throw new Error('MySQL table headers are the imported sheet headers and cannot be renamed at runtime.')} static getValues(r){return values(r)} static values(r){return values(r)} static appendRow(r,row){return append(r,row)} static appendRows(t,rows){return appendRows(t,rows)} static updateRange(r,row){return write(r,row)} static updateRanges(u){return updateRanges(u)} static write(r,v,op){return write(r,v,op)} static writeMatrix(r,v,op){return write(r,v,op)} static deleteRow(t,r){return deleteRow(t,r)} static clear(r){return clear(r)} static append(r,v){return append(r,v)}
 }
-
-function makeRow(sheet, rowNumber, cells) {
-  const row = {
-    _worksheet: sheet,
-    _rawData: cells,
-    rowNumber,
-    get(key) { const index = sheet.headerValues.indexOf(key); return index < 0 ? undefined : (this._rawData[index] ?? ''); },
-    assign(values) {
-      for (const [key, value] of Object.entries(values || {})) {
-        const index = sheet.headerValues.indexOf(key);
-        if (index >= 0) this._rawData[index] = value ?? '';
-      }
-      return this;
-    },
-    toObject() { return makeFields(sheet.headerValues, this._rawData); },
-    async save() {
-      await MysqlSheetArchiveService.write(`${sheet.title}!A${this.rowNumber}`, this._rawData);
-      return this;
-    },
-    async delete() { return MysqlSheetArchiveService.deleteRow(sheet.title, this.rowNumber); },
-  };
-  sheet.headerValues.forEach((header, index) => {
-    if (!header) return;
-    Object.defineProperty(row, header, {
-      enumerable: true,
-      configurable: true,
-      get() { return this._rawData[index] ?? ''; },
-      set(value) { this._rawData[index] = value ?? ''; },
-    });
-  });
-  return row;
-}
-
-function createArchiveWorksheet(manifest) {
-  const sheet = {
-    title: manifest.tab_name,
-    sheetId: Math.abs([...manifest.tab_name].reduce((sum, char) => ((sum * 31) + char.charCodeAt(0)) | 0, 7)),
-    _headerValues: [...manifest.headers],
-    headerValues: [...manifest.headers],
-    rowCount: Math.max(1000, Number(manifest.imported_record_count || 0) + 10),
-    columnCount: manifest.headers.length,
-    async loadHeaderRow() { return this.headerValues; },
-    async setHeaderRow(headers) {
-      await MysqlSheetArchiveService.updateHeaders(this.title, headers);
-      this.headerValues = [...headers];
-      this._headerValues = [...headers];
-      this.columnCount = headers.length;
-      return this;
-    },
-    async resize() { return this; },
-    async getRows(options = {}) {
-      const { manifest, rows } = await MysqlSheetArchiveService.records(this.title);
-      if (!manifest) return [];
-      const offset = Math.max(0, Number(options.offset) || 0);
-      const selected = rows.filter(row => row.rowNumber > Number(manifest.header_row_number || 1) && row.cells.some(value => String(value ?? '') !== '')).slice(offset, options.limit ? offset + Number(options.limit) : undefined);
-      return selected.map(row => makeRow(this, row.rowNumber, [...row.cells]));
-    },
-    async addRow(values) { return (await this.addRows([values]))[0]; },
-    async addRows(values) {
-      const dataRows = (values || []).map(value => Array.isArray(value) ? value : this.headerValues.map(header => value?.[header] ?? ''));
-      const inserted = await MysqlSheetArchiveService.appendRows(this.title, dataRows);
-      return dataRows.map((cells, offset) => makeRow(this, inserted.firstRow + offset, [...cells]));
-    },
-  };
-  return sheet;
-}
-
-function createArchiveSpreadsheet(id = 'mysql:archive') {
-  const spreadsheet = {
-    spreadsheetId: id,
-    _rawProperties: null,
-    _sheets: {},
-    get sheetsByTitle() { return this._sheets; },
-    get sheetsByIndex() { return Object.values(this._sheets); },
-    async loadInfo() {
-      const manifests = await MysqlSheetArchiveService.manifests();
-      this._sheets = Object.fromEntries(manifests.map(manifest => [manifest.tab_name, createArchiveWorksheet(manifest)]));
-      this._rawProperties = { title: 'IPCS Portal MySQL Archive' };
-      return this;
-    },
-    async addSheet(options = {}) {
-      const title = String(options.title || '').trim();
-      if (!title) throw new Error('A worksheet title is required.');
-      const manifest = await MysqlSheetArchiveService.ensureTab(title, options.headerValues || []);
-      const sheet = createArchiveWorksheet(manifest);
-      this._sheets[title] = sheet;
-      return sheet;
-    },
-  };
-  return spreadsheet;
-}
-
-function createArchiveSheetsApi() {
-  const unwrap = value => value && typeof value === 'object' ? value : {};
-  const valuesApi = {
-    async get(params = {}) {
-      const values = await MysqlSheetArchiveService.values(params.range);
-      return { data: { range: params.range, majorDimension: 'ROWS', values } };
-    },
-    async batchGet(params = {}) {
-      const valueRanges = await Promise.all((params.ranges || []).map(async range => ({ range, majorDimension: 'ROWS', values: await MysqlSheetArchiveService.values(range) })));
-      return { data: { valueRanges } };
-    },
-    async update(params = {}) {
-      const updated = await MysqlSheetArchiveService.writeMatrix(params.range, params.requestBody?.values || [], 'update');
-      return { data: updated };
-    },
-    async batchUpdate(params = {}) {
-      const updates = params.requestBody?.data || [];
-      let totalUpdatedRows = 0;
-      let totalUpdatedCells = 0;
-      for (const update of updates) {
-        const result = await MysqlSheetArchiveService.writeMatrix(update.range, update.values || [], 'update');
-        totalUpdatedRows += result.updatedRows;
-        totalUpdatedCells += result.updatedCells;
-      }
-      return { data: { totalUpdatedRows, totalUpdatedCells } };
-    },
-    async clear(params = {}) { await MysqlSheetArchiveService.clear(params.range); return { data: { clearedRange: params.range } }; },
-    async append(params = {}) { return { data: await MysqlSheetArchiveService.append(params.range, params.requestBody?.values || []) }; },
-  };
-  const sheetTitleForId = async sheetId => {
-    const all = await MysqlSheetArchiveService.manifests();
-    const found = all.find(manifest => createArchiveWorksheet(manifest).sheetId === Number(sheetId));
-    if (!found) throw new Error(`MySQL archive worksheet id ${sheetId} was not found.`);
-    return found.tab_name;
-  };
-  const sheetById = async sheetId => {
-    const title = await sheetTitleForId(sheetId);
-    return { title, manifest: await MysqlSheetArchiveService.manifest(title) };
-  };
-  const spreadsheetsApi = {
-    values: valuesApi,
-    async get(params = {}) {
-      const manifests = await MysqlSheetArchiveService.manifests();
-      return { data: { spreadsheetId: params.spreadsheetId || 'mysql:archive', properties: { title: 'IPCS Portal MySQL Archive', locale: 'en_GB', timeZone: 'Asia/Kolkata' }, sheets: manifests.map(manifest => ({ properties: { sheetId: createArchiveWorksheet(manifest).sheetId, title: manifest.tab_name, gridProperties: { rowCount: Number(manifest.imported_record_count || 0) + 1, columnCount: manifest.headers.length } } })) } };
-    },
-    async batchUpdate(params = {}) {
-      const replies = [];
-      for (const request of params.requestBody?.requests || []) {
-        if (request.addSheet) {
-          const properties = request.addSheet.properties || {};
-          const sheet = await MysqlSheetArchiveService.ensureTab(properties.title, []);
-          replies.push({ addSheet: { properties: { sheetId: createArchiveWorksheet(sheet).sheetId, title: sheet.tab_name } } });
-          continue;
-        }
-        if (request.updateCells) {
-          const block = request.updateCells;
-          const sheetId = block.range?.sheetId ?? block.start?.sheetId;
-          const { title } = await sheetById(sheetId);
-          const rowIndex = block.range?.startRowIndex ?? block.start?.rowIndex ?? 0;
-          const columnIndexValue = block.range?.startColumnIndex ?? block.start?.columnIndex ?? 0;
-          const matrix = (block.rows || []).map(row => (row.values || []).map(cell => {
-            const value = cell.userEnteredValue || {};
-            if (value.stringValue !== undefined) return value.stringValue;
-            if (value.numberValue !== undefined) return value.numberValue;
-            if (value.boolValue !== undefined) return value.boolValue;
-            return '';
-          }));
-          const width = block.range ? Math.max(1, Number(block.range.endColumnIndex) - columnIndexValue) : (matrix[0]?.length || 1);
-          const startColumn = columnLabel(columnIndexValue);
-          for (let offset = 0; offset < matrix.length; offset += 1) {
-            const cells = matrix[offset];
-            while (cells.length < width) cells.push('');
-            await MysqlSheetArchiveService.write(`${title}!${startColumn}${rowIndex + offset + 1}`, cells);
-          }
-          replies.push({ updateCells: {} });
-          continue;
-        }
-        if (request.deleteDimension) {
-          const range = request.deleteDimension.range || {};
-          const { title } = await sheetById(range.sheetId);
-          if (range.dimension !== 'ROWS') throw new Error('Only row deletion is supported by the MySQL worksheet adapter.');
-          for (let row = Number(range.startIndex || 0) + 1; row < Number(range.endIndex || 0) + 1; row += 1) await MysqlSheetArchiveService.deleteRow(title, row);
-          replies.push({ deleteDimension: {} });
-          continue;
-        }
-        if (request.copyPaste) {
-          const copy = request.copyPaste;
-          const { title: sourceTitle } = await sheetById(copy.source.sheetId);
-          const { title: destinationTitle } = await sheetById(copy.destination.sheetId);
-          const startRow = Number(copy.source.startRowIndex || 0) + 1;
-          const endRow = Number(copy.source.endRowIndex || startRow);
-          const startColumn = Number(copy.source.startColumnIndex || 0);
-          const endColumn = Number(copy.source.endColumnIndex || startColumn + 1);
-          for (let row = startRow; row <= endRow; row += 1) {
-            const cells = await MysqlSheetArchiveService.values(`'${sourceTitle.replace(/'/g, "''")}'!${columnLabel(startColumn)}${row}:${columnLabel(endColumn - 1)}${row}`);
-            const destinationRow = Number(copy.destination.startRowIndex || 0) + 1 + row - startRow;
-            await MysqlSheetArchiveService.write(`${destinationTitle}!${columnLabel(Number(copy.destination.startColumnIndex || 0))}${destinationRow}`, cells[0] || []);
-          }
-          replies.push({ copyPaste: {} });
-          continue;
-        }
-        if (request.updateSpreadsheetProperties || request.updateSheetProperties || request.repeatCell || request.setBasicFilter || request.updateDimensionProperties || request.autoResizeDimensions || request.addConditionalFormatRule || request.deleteConditionalFormatRule || request.addChart || request.updateChartSpec || request.deleteEmbeddedObject) {
-          replies.push({});
-          continue;
-        }
-        throw new Error(`Unsupported MySQL worksheet batch operation: ${Object.keys(request)[0] || 'unknown'}`);
-      }
-      return { data: { replies } };
-    },
-  };
-  return { spreadsheets: spreadsheetsApi };
-}
-
-module.exports = { MysqlSheetArchiveService, createArchiveSheetsApi, createArchiveSpreadsheet, columnIndex, columnLabel, normalizeTab, parseRange };
+function makeSheet(info) { const sheet={ title:info.tab_name, sheetId:Math.abs([...info.tab_name].reduce((s,c)=>((s*31)+c.charCodeAt(0))|0,7)), headerValues:info.headers||[], _headerValues:info.headers||[], rowCount:info.imported_record_count+10, columnCount:(info.headers||[]).length, async loadHeaderRow(){const m=await manifest(this.title);this.headerValues=m.headers;this._headerValues=m.headers;return this.headerValues;}, async setHeaderRow(){throw new Error('MySQL table headers are fixed to source sheet headers.');}, async resize(){return this;}, async getRows(opts={}){const {headers,rows}=await records(this.title,Number(opts.offset)||0,opts.limit?Number(opts.limit):1000000);return rows.map((cells,i)=>makeRow(this,Number(opts.offset||0)+i+2,headers,cells));}, async addRow(v){return (await this.addRows([v]))[0];}, async addRows(vals){const data=(vals||[]).map(v=>Array.isArray(v)?v:this.headerValues.map(h=>v?.[h]??''));const x=await appendRows(this.title,data);return data.map((cells,i)=>makeRow(this,x.firstRow+i,this.headerValues,cells));}}; return sheet; }
+function makeRow(sheet,rowNumber,headers,cells){const row={_worksheet:sheet,_rawData:cells,rowNumber,get(k){return cells[headers.indexOf(k)]},assign(o){for(const[k,v]of Object.entries(o||{})){const i=headers.indexOf(k);if(i>=0)cells[i]=v??'';}return this;},toObject(){return makeFields(headers,cells)},async save(){await write(`${sheet.title}!A${rowNumber}`,cells);return this;},async delete(){return deleteRow(sheet.title,rowNumber);}};headers.forEach((h,i)=>{if(!h)return;Object.defineProperty(row,h,{enumerable:true,configurable:true,get(){return cells[i]??''},set(v){cells[i]=v??''}})});return row;}
+function createArchiveWorksheet(info){return makeSheet(info);}
+function createArchiveSpreadsheet(id='mysql:all') { const s={spreadsheetId:id,_rawProperties:null,_sheets:{},get sheetsByTitle(){return this._sheets},get sheetsByIndex(){return Object.values(this._sheets)},async loadInfo(){let items=await manifests();if(id==='mysql:assets'||id==='mysql:legacy-assets')items=items.filter(x=>groupFor(x.tab_name)==='assets');if(id==='mysql:design')items=items.filter(x=>groupFor(x.tab_name)==='design');this._sheets=Object.fromEntries(await Promise.all(items.map(async x=>[x.tab_name,createArchiveWorksheet(await manifest(x.tab_name))])));this._rawProperties={title:'IPCS Portal MySQL Tables'};return this;},async addSheet(o={}){return createArchiveWorksheet(await ensureTab(o.title));}};return s;}
+function createArchiveSheetsApi(){const valuesApi={async get(p={}){return{data:{range:p.range,majorDimension:'ROWS',values:await values(p.range)}}},async batchGet(p={}){return{data:{valueRanges:await Promise.all((p.ranges||[]).map(async range=>({range,majorDimension:'ROWS',values:await values(range)})))}}},async update(p={}){return{data:await MysqlSheetArchiveService.writeMatrix(p.range,p.requestBody?.values||[]) }},async batchUpdate(p={}){return{data:await updateRanges(p.requestBody?.data||[]) }},async clear(p={}){await clear(p.range);return{data:{clearedRange:p.range}}},async append(p={}){return{data:await append(p.range,p.requestBody?.values||[])}}};const api={values:valuesApi,async get(p={}){const all=await manifests();return{data:{spreadsheetId:p.spreadsheetId||'mysql:all',properties:{title:'IPCS Portal MySQL Tables'},sheets:await Promise.all(all.map(async x=>{const m=await manifest(x.tab_name);return{properties:{sheetId:Math.abs([...m.tab_name].reduce((s,c)=>((s*31)+c.charCodeAt(0))|0,7)),title:m.tab_name,gridProperties:{rowCount:m.imported_record_count+1,columnCount:m.headers.length}}}}))}}},async batchUpdate(p={}){const replies=[];for(const req of p.requestBody?.requests||[]){if(req.addSheet){await ensureTab(req.addSheet.properties?.title);replies.push({addSheet:{properties:{title:req.addSheet.properties?.title}}});}else if(req.updateCells){const b=req.updateCells,sid=b.range?.sheetId??b.start?.sheetId,all=await manifests(),item=all.find(x=>Math.abs([...x.tab_name].reduce((s,c)=>((s*31)+c.charCodeAt(0))|0,7))===Number(sid));if(!item)throw new Error('MySQL table for updateCells was not found');const r=b.range?.startRowIndex??b.start?.rowIndex??0,c=b.range?.startColumnIndex??b.start?.columnIndex??0,m=(b.rows||[]).map(x=>(x.values||[]).map(y=>{const v=y.userEnteredValue||{};return v.stringValue??v.numberValue??v.boolValue??''}));for(let i=0;i<m.length;i++)await write(`${item.tab_name}!${columnLabel(c)}${r+i+1}`,m[i]);replies.push({updateCells:{}});}else if(req.deleteDimension){const range=req.deleteDimension.range;if(range.dimension!=='ROWS')throw new Error('Only row deletion is supported');const all=await manifests(),item=all.find(x=>Math.abs([...x.tab_name].reduce((s,c)=>((s*31)+c.charCodeAt(0))|0,7))===Number(range.sheetId));for(let r=range.startIndex;r<range.endIndex;r++)await deleteRow(item.tab_name,r+1);replies.push({deleteDimension:{}});}else if(req.copyPaste||req.updateSpreadsheetProperties||req.updateSheetProperties||req.repeatCell||req.setBasicFilter||req.updateDimensionProperties||req.autoResizeDimensions||req.addConditionalFormatRule||req.deleteConditionalFormatRule||req.addChart||req.updateChartSpec||req.deleteEmbeddedObject)replies.push({});else throw new Error(`Unsupported table operation: ${Object.keys(req)[0]}`);}return{data:{replies}};}};return{spreadsheets:api};}
+module.exports={MysqlSheetArchiveService,createArchiveSheetsApi,createArchiveSpreadsheet,columnIndex,columnLabel,normalizeTab,parseRange};

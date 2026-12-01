@@ -772,7 +772,7 @@ const sendCompanyOpeningDailyReport = async ({ reportDate, openingRows, cache })
 };
 
 const sendMailAndLog = async (mailOptions, logDetails, sendDetails = {}) => {
-  const mysqlEmailPersistence = String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
+  const mysqlEmailPersistence = isMysqlFeatureEnabled('MYSQL_EMAIL_ENABLED');
   try {
     const result = await sendIPCSMail(mailOptions, {
       category: logDetails?.category || 'placement',
@@ -949,7 +949,7 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
     });
   }
 
-  const mysqlEmailPersistence = String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
+  const mysqlEmailPersistence = isMysqlFeatureEnabled('MYSQL_EMAIL_ENABLED');
   let ledgerRows = [];
   let mailLedgerError = '';
   if (mysqlEmailPersistence) {
@@ -1032,7 +1032,7 @@ exports.sendMonthlyReferralEmails = async ({ now = new Date(), period: requested
     }
   }
 
-  const mysqlEmailPersistence = String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
+  const mysqlEmailPersistence = isMysqlFeatureEnabled('MYSQL_EMAIL_ENABLED');
   const ledger = mysqlEmailPersistence ? null : await ensureReferralMailLog();
   const ledgerRows = ledger ? await ledger.getRows() : [];
   const deliveries = [];

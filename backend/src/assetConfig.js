@@ -4,6 +4,7 @@ const { JWT } = require('google-auth-library');
 const { google } = require('googleapis');
 const { randomUUID } = require('crypto');
 const { logPortalAuditEvent, createArchiveSpreadsheet } = require('./config');
+const { createArchiveSheetsApi } = require('./mysqlSheetArchiveService');
 const assetTaxonomy = require('./assetTaxonomy');
 const { isMysqlFeatureEnabled } = require('./mysqlFeatureFlags');
 const { guardGoogleSpreadsheet } = require('./mysqlSheetsWriteGuard');
@@ -17,12 +18,19 @@ const serviceAccountAuth = new JWT({
 const legacyAssetSpreadsheetId = process.env.ASSET_LEGACY_SPREADSHEET_ID || '17tEo324Xyfc3ku98hmsnKZDry4OgCt_hnUlK8hGtVXA';
 const mysqlArchiveMode = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() === 'true';
 const assetStorageLabel = mysqlArchiveMode ? 'MySQL archive' : 'Google Sheets';
+const assetSourceLogLabel = mysqlArchiveMode ? 'ASSET MYSQL' : 'ASSET SHEETS';
 const assetDoc = mysqlArchiveMode
   ? createArchiveSpreadsheet('mysql:assets')
   : guardGoogleSpreadsheet(new GoogleSpreadsheet(process.env.ASSET_SPREADSHEET_ID || '1rSinOxDvXjYlkJJUeqdLngP_iUGCa1I0vduOf8DtJFE', serviceAccountAuth));
 const legacyAssetDoc = mysqlArchiveMode
   ? createArchiveSpreadsheet('mysql:legacy-assets')
   : guardGoogleSpreadsheet(new GoogleSpreadsheet(legacyAssetSpreadsheetId, serviceAccountAuth));
+// Use the archive's MySQL-backed Sheets-compatible adapter in archive mode.
+// Calling google.sheets() with the synthetic `mysql:assets` ID still talks to
+// Google's API and can misleadingly look like an asset workbook connection.
+const assetSheetsApi = mysqlArchiveMode
+  ? createArchiveSheetsApi()
+  : google.sheets({ version: 'v4', auth: serviceAccountAuth });
 
 const assetRegisterHeaders = [
   'Asset_ID', 'Record_Type', 'Asset_Name', 'Category_ID', 'Category', 'Subcategory_ID', 'Subcategory', 'Asset_Type_ID', 'Asset_Type',
@@ -129,14 +137,14 @@ async function prepareBlankStarterTab(sheetsApi) {
   });
   const hasContent = (response.data?.values || []).some(row => row.some(value => String(value ?? '').trim()));
   if (hasContent) {
-    console.warn('[ASSET SHEETS] Preserving the non-empty starter tab; it was not imported into the asset register.');
+    console.warn(`[${assetSourceLogLabel}] Preserving the non-empty starter tab; it was not imported into the asset register.`);
     return;
   }
   await starter.updateProperties({ title: 'Asset_Register_V3' });
   starter._headerValues = [];
   await starter.setHeaderRow(assetRegisterHeaders);
   starter._headerValues = assetRegisterHeaders;
-  console.log('[ASSET SHEETS] Rebuilt the blank starter tab as Asset_Register_V3.');
+  console.log(`[${assetSourceLogLabel}] Rebuilt the blank starter tab as Asset_Register_V3.`);
 }
 
 async function ensureOperationalSheets() {
@@ -163,11 +171,11 @@ async function ensureOperationalSheets() {
           gridProperties: { rowCount: 1000, columnCount: Math.max(26, definition.headers.length) }
         });
         if (definition.headers.length > (Number(created.columnCount) || 0)) await created.resize({ columnCount: definition.headers.length });
-        console.log(`[ASSET SHEETS] Created operational tab ${definition.title}.`);
+        console.log(`[${assetSourceLogLabel}] Created operational tab ${definition.title}.`);
         logPortalAuditEvent({ actorType: 'Bot', source: 'Automation', action: 'Asset operational tab created', resource: definition.title, result: 'Success', details: { columns: definition.headers.length, rowsSeeded: definition.seed?.length || 0 } });
       } catch (error) {
         setupHadErrors = true;
-        console.error(`[ASSET SHEETS] Could not create ${definition.title}: ${error.message}`);
+        console.error(`[${assetSourceLogLabel}] Could not create ${definition.title}: ${error.message}`);
         logPortalAuditEvent({ actorType: 'Bot', source: 'Automation', action: 'Asset operational tab creation failed', resource: definition.title, result: 'Error', details: { error: String(error.message || error).slice(0, 400) } });
       }
     }
@@ -681,7 +689,7 @@ async function seedTaxonomySheet(sheet, definition) {
     if (definition.key === 'categories' && cache) cache.categories = cache.assetcategorymaster;
     if (definition.key === 'subcategories' && cache) cache.subcategories = cache.assetsubcategorymaster;
     if (definition.key === 'assetTypes' && cache) cache.assetTypes = cache.assettypemaster;
-    console.log(`[ASSET SHEETS] Added ${rows.length} missing canonical rows in ${definition.title}.`);
+    console.log(`[${assetSourceLogLabel}] Added ${rows.length} missing canonical rows in ${definition.title}.`);
   }
 }
 
@@ -730,9 +738,10 @@ async function refreshAssetCache() {
     if (!assetMetadataLoaded) {
       await assetDoc.loadInfo();
       assetMetadataLoaded = true;
-      console.log(`[ASSET SHEETS] Connected to workbook ending ${String(assetDoc.spreadsheetId).slice(-6)}.`);
+      if (mysqlArchiveMode) console.log('[ASSET MYSQL] Connected to the MySQL worksheet archive for asset data.');
+      else console.log(`[ASSET SHEETS] Connected to workbook ending ${String(assetDoc.spreadsheetId).slice(-6)}.`);
     }
-    const sheetsApi = google.sheets({ version: 'v4', auth: serviceAccountAuth });
+    const sheetsApi = assetSheetsApi;
     await prepareBlankStarterTab(sheetsApi);
     await ensureOperationalSheets();
     if (!operationalSheetsReady) throw new Error('One or more required asset tabs could not be initialized.');
@@ -839,12 +848,13 @@ async function refreshAssetCache() {
   }
 }
 
-// Start after the placement cache's initial load has begun when Sheets remain
-// the configured asset source. MySQL mode must not poll the old workbook.
+// The legacy cache is only needed while the normalized MySQL asset feature is
+// off. In archive mode its adapter reads MySQL worksheet tables, never a live
+// workbook; with the feature on, asset routes query the operational MySQL tables.
 if (!isMysqlFeatureEnabled('MYSQL_ASSET_MANAGEMENT_ENABLED')) {
   setTimeout(refreshAssetCache, 15000);
-  // Writes through the portal update the in-memory cache immediately; the poll
-  // only needs to pick up edits made directly in Google Sheets.
+  // Writes through the portal update the in-memory cache immediately; polling
+  // picks up external edits from the currently configured archive/source.
   setInterval(refreshAssetCache, 600000);
 }
 
