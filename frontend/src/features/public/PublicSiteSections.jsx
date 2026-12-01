@@ -506,7 +506,7 @@ export default function PublicSiteSections({ page = 'all' }) {
       ...profile,
       ...member,
       name: member.name,
-      role: member.role || profile?.role || 'Placement Officer',
+      role: isGifty ? placementTeamLead.role : (member.role || profile?.role || 'Placement Officer'),
       bio: member.bio || profile?.bio || `Supporting student placements and employer partnerships${member.branches ? ` across ${member.branches}` : ''} at IPCS Global.`,
       image: member.photo ? '' : (profile?.image || ''),
       linkedin: member.linkedin || (isGifty ? 'https://www.linkedin.com/in/gifty-kp/' : '')

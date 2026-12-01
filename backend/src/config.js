@@ -877,20 +877,20 @@ async function performCacheRefresh() {
       getSheetFuzzy("Courses"), getSheetFuzzy("DriveRegistration"), getSheetFuzzy("Contact"), getSheetFuzzy("User"), getSheetFuzzy("Branches"), getSheetFuzzy("Mail"),
       doc.sheetsByTitle['Trainer/TL_Log'] || getSheetFuzzy("TrainerTLLog"), getSheetFuzzy("security"), getSheetFuzzy("TPOStats"), placedStudentsSheet,
       getSheetFuzzy("HiringInquiries"), getSheetFuzzy("StudentEditRequests"), getSheetFuzzy("TPODeleteRequests"),
-      getSheetFuzzy("CorporateTrainingInquiries"), getSheetFuzzy("Pass")
+      getSheetFuzzy("CorporateTrainingInquiries")
     ];
 
     const cacheFields = [
       'students', 'applications', 'vacancies', 'events', 'issues', 'tSched', 'tAtt', 'clients', 'tpoLogs',
       'materials', 'techQuestions', 'techResults', 'aptQuestions', 'aptResults', 'talQuestions', 'talResults',
-      'coursesRows', 'drives', 'contacts', 'users', 'branches', 'mails', 'trainerLogs', 'securityLogs', 'tpoStats', 'placedStudents', 'hiringInquiries', 'studentEditRequests', 'tpoDeleteRequests', 'corporateTrainingInquiries', 'passRows'
+      'coursesRows', 'drives', 'contacts', 'users', 'branches', 'mails', 'trainerLogs', 'securityLogs', 'tpoStats', 'placedStudents', 'hiringInquiries', 'studentEditRequests', 'tpoDeleteRequests', 'corporateTrainingInquiries'
     ];
     const emptyCache = {
       students: [], applications: [], vacancies: [], events: [], issues: [], tSched: [], tAtt: [], clients: [],
       tpoLogs: [], materials: [], techQuestions: [], techResults: [], aptQuestions: [], aptResults: [],
       talQuestions: [], talResults: [], coursesRows: [], drives: [], contacts: [], users: [], branches: [],
       mails: [], trainerLogs: [], securityLogs: [], tpoStats: [], placedStudents: [], hiringInquiries: [],
-      studentEditRequests: [], tpoDeleteRequests: [], corporateTrainingInquiries: [], passRows: [], coursesDict: {}
+      studentEditRequests: [], tpoDeleteRequests: [], corporateTrainingInquiries: [], coursesDict: {}
     };
     const previousCache = globalCache || {};
     const cacheFailedSheets = [];
@@ -953,25 +953,22 @@ async function performCacheRefresh() {
     let remainingOperationIndexes = [];
     if (groupedIndexes.has(operationsSpreadsheetId)) {
       const operationIndexes = groupedIndexes.get(operationsSpreadsheetId);
-      const authIndexes = operationIndexes.filter(index => [18, 19, 30].includes(index));
+      const authIndexes = operationIndexes.filter(index => index === 18 || index === 19);
       await readSpreadsheetGroup(operationsSpreadsheetId, authIndexes);
       groupedIndexes.delete(operationsSpreadsheetId);
-      remainingOperationIndexes = operationIndexes.filter(index => ![18, 19, 30].includes(index));
+      remainingOperationIndexes = operationIndexes.filter(index => index !== 18 && index !== 19);
     }
     const contactRows = fetchedData[18] || previousCache.contacts || [];
     const userRows = fetchedData[19] || previousCache.users || [];
-    const passRows = fetchedData[30] || previousCache.passRows || [];
     globalCache = {
       ...emptyCache,
       ...previousCache,
       contacts: contactRows,
       users: userRows,
-      passRows,
       authCacheReady: true,
       authSheetsHealthy: {
         contacts: !cacheFailedSheets.includes(sheetsToFetch[18]?.title || 'contacts'),
         users: !cacheFailedSheets.includes(sheetsToFetch[19]?.title || 'users'),
-        passwords: !cacheFailedSheets.includes(sheetsToFetch[30]?.title || 'passRows'),
       },
     };
 
@@ -1037,7 +1034,6 @@ async function performCacheRefresh() {
       techQuestions: tqRows, techResults: trRows, aptQuestions: aptQRows, aptResults: aptRRows, 
       talQuestions: talQRows, talResults: talRRows, coursesDict: coursesDict, drives: driveRows,
       contacts: contactRows, users: userRows, branches: branchRows, mails: mailRows,
-      passRows,
       trainerLogs: trainerLogRows,
       securityLogs: securityRows,
       tpoStats: tpoStatsRows,
