@@ -55,7 +55,11 @@ export default function Login() {
     setError('');
 
     try {
-      const res = await axios.post(`${API_BASE}/api/auth/login`, { email: loginId, password }, { timeout: 30000 });
+      // The staff API runs on Render's free instance, which may need over 50
+      // seconds to wake after inactivity. Keep the login request alive long
+      // enough to receive that cold-start response instead of showing a false
+      // sign-in timeout at 30 seconds.
+      const res = await axios.post(`${API_BASE}/api/auth/login`, { email: loginId, password }, { timeout: 90000 });
       if (!res.data.success) {
         setError(res.data.message || 'Login failed. Please check your credentials.');
         setLoading(false);
