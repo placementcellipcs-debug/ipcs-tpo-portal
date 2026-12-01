@@ -12521,9 +12521,10 @@ exports.verifySession = async (req, res) => {
     });
   }
 
-  const user = exports.getSessionUser(email, sessionToken);
+  const sessionCache = usesSheetTables() ? await loadStaffAuthCache() : getCache();
+  const user = getSessionUserFromCache(cleanEmail, sessionToken, sessionCache);
   if (!user) {
-    const cache = getCache();
+    const cache = sessionCache;
     const authSourcesHealthy = Boolean(cache?.authCacheReady && cache.authSheetsHealthy?.contacts && cache.authSheetsHealthy?.users);
     if (!authSourcesHealthy) {
       req.auditReason = 'Session verification was postponed because one or more account sheets are temporarily unavailable.';
@@ -12549,7 +12550,7 @@ exports.verifySession = async (req, res) => {
   req.auditActor = user;
   req.auditResult = 'Success';
   void persistSecuritySessionActivity(user, req.body).catch(error => console.warn('[SECURITY ACTIVITY] Could not update session duration:', error.message));
-  const accountRow = getCurrentAccountRow(cleanEmail);
+  const accountRow = getCurrentAccountRow(cleanEmail, sessionCache);
   return res.json({
     valid: true,
     expiresIn: SESSION_TOKEN_TTL_MS,
@@ -12561,11 +12562,11 @@ exports.verifySession = async (req, res) => {
   });
 };
 
-exports.getSessionUser = (email, sessionToken) => {
+const getSessionUserFromCache = (email, sessionToken, cache) => {
   const cleanEmail = String(email || '').trim().toLowerCase();
   if (!cleanEmail || !sessionToken) return null;
 
-  const row = getCurrentAccountRow(cleanEmail);
+  const row = getCurrentAccountRow(cleanEmail, cache);
   if (!row || !isAccountEnabled(row)) return null;
   const currentVersion = getAccountVersion(accountAuthState(row));
   const expectedVersion = invalidatedAccountVersions.has(cleanEmail)
@@ -12574,6 +12575,8 @@ exports.getSessionUser = (email, sessionToken) => {
   if (!expectedVersion || expectedVersion !== currentVersion) return null;
   return readPortalSessionToken(cleanEmail, sessionToken, expectedVersion);
 };
+
+exports.getSessionUser = (email, sessionToken) => getSessionUserFromCache(email, sessionToken, getCache());
 
 async function getMysqlSessionAccount(email, sessionToken) {
   const cleanEmail = String(email || '').trim().toLowerCase();
@@ -12588,7 +12591,11 @@ async function getMysqlSessionAccount(email, sessionToken) {
 }
 
 exports.getSessionUserAsync = async (email, sessionToken) => {
-  if (!useMysqlTpoAuth()) return exports.getSessionUser(email, sessionToken);
+  if (!useMysqlTpoAuth()) {
+    if (!usesSheetTables()) return exports.getSessionUser(email, sessionToken);
+    const cache = await loadStaffAuthCache();
+    return getSessionUserFromCache(email, sessionToken, cache);
+  }
   const checkedSession = await getMysqlSessionAccount(email, sessionToken);
   return checkedSession?.user || null;
 };
