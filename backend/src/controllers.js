@@ -234,13 +234,40 @@ const findAccountForLogin = async (cache, identity, password) => {
       course: account.assignedcourses || (isRegionalOrTerritoryTechnicalHead({ role }) ? '' : 'All'),
       department: account.department, userName: getValByHeader(row, ['username', 'name']) || 'User' };
   }
+
+  // The source workbook keeps some staff credentials in its dedicated Pass
+  // tab. Include it as a legacy login source so those accounts are not rejected
+  // simply because they have no matching Contact or User row.
+  for (const row of cache?.passRows || []) {
+    const name = getValByHeader(row, ['name']).toLowerCase();
+    const email = getValByHeader(row, ['email', 'mailid']).toLowerCase();
+    const sheetPass = getValByHeader(row, ['password']);
+    if (![name, email].includes(identity) || !identity || !password
+      || !isAccountEnabled(row) || !await verifyPassword(password, sheetPass)) continue;
+    const account = {
+      email: getValByHeader(row, ['email', 'mailid']) || identity,
+      sittingbranch: getValByHeader(row, ['sittingbranch', 'branch']),
+      assignedbranches: getValByHeader(row, ['assignedbranches']),
+      assignedcourses: getValByHeader(row, ['assignedcourses', 'assignedcourse', 'course']),
+      department: getValByHeader(row, ['department']),
+      access: getValByHeader(row, ['access', 'accesstype']),
+      profilephoto: getValByHeader(row, ['profilephoto', 'profilephotourl', 'photo']),
+      contactnumber: getValByHeader(row, ['contactnumber', 'contact', 'phoneno']),
+      empId: getValByHeader(row, ['empid', 'employeeid']),
+      target: getValByHeader(row, ['target', 'targetofthemonth']),
+    };
+    const role = getValByHeader(row, ['role', 'portalrole']) || 'TPO';
+    return { accountRow: row, storedPassword: sheetPass, foundUser: account, role,
+      course: account.assignedcourses || (isRegionalOrTerritoryTechnicalHead({ role }) ? '' : 'All Courses'),
+      department: account.department, userName: getValByHeader(row, ['name']) || 'TPO User' };
+  }
   return null;
 };
 
 const getCurrentAccountRow = (email, cache = getCache()) => {
   const identity = String(email || '').trim().toLowerCase();
   if (!identity || !cache?.authCacheReady) return null;
-  const rows = [...(cache.contacts || []), ...(cache.users || [])];
+  const rows = [...(cache.contacts || []), ...(cache.users || []), ...(cache.passRows || [])];
   return rows.find(row => {
     const state = accountAuthState(row);
     return (state.email || state.loginId) === identity;
@@ -1374,7 +1401,7 @@ exports.login = async (req, res) => {
 
     let cache = getCache();
     
-    if (!cache?.authCacheReady || !Array.isArray(cache.contacts) || !Array.isArray(cache.users)) {
+    if (!cache?.authCacheReady || !Array.isArray(cache.contacts) || !Array.isArray(cache.users) || !Array.isArray(cache.passRows)) {
        req.auditReason = 'Login was not checked because the account cache was not ready.';
        req.auditResult = 'Unavailable';
        req.auditDetails = {
@@ -1398,7 +1425,7 @@ exports.login = async (req, res) => {
     let department = matchedAccount?.department || '';
 
     if (!foundUser) {
-      if (!cache.authSheetsHealthy?.contacts || !cache.authSheetsHealthy?.users) {
+      if (!cache.authSheetsHealthy?.contacts || !cache.authSheetsHealthy?.users || !cache.authSheetsHealthy?.passwords) {
         req.auditReason = 'Login could not be checked because one or more account sheets were unavailable.';
         req.auditResult = 'Unavailable';
         req.auditDetails = {

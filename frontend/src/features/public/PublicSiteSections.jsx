@@ -512,7 +512,14 @@ export default function PublicSiteSections({ page = 'all' }) {
       linkedin: member.linkedin || (isGifty ? 'https://www.linkedin.com/in/gifty-kp/' : '')
     };
   });
-  const placementTeamLeadProfile = placementTeam.find(person => normalizeTeamName(person.name) === normalizeTeamName(placementTeamLead.name));
+  const placementTeamLeadProfile = placementTeam.find(person => normalizeTeamName(person.name) === normalizeTeamName(placementTeamLead.name)) || {
+    ...placementTeamProfiles.find(person => person.aliases.some(alias => normalizeTeamName(alias) === normalizeTeamName(placementTeamLead.name))),
+    name: placementTeamLead.name,
+    role: placementTeamLead.role,
+    bio: placementTeamLead.bio,
+    image: giftyPhoto,
+    linkedin: 'https://www.linkedin.com/in/gifty-kp/'
+  };
   const placementTeamMembers = placementTeam.filter(person => person !== placementTeamLeadProfile);
   const allOpenings = vacancies;
   const vacancyQuery = vacancySearch.trim().toLowerCase();
