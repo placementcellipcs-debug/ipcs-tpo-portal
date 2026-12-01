@@ -44,10 +44,30 @@ const getPool = () => {
     return pool;
 };
 
-const query = (sql, values = []) => getPool().execute(sql, values);
+const RETRYABLE_CONNECTION_ERRORS = new Set([
+    'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE',
+    'PROTOCOL_CONNECTION_LOST', 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR',
+]);
+const isReadOnlyStatement = sql => /^\s*(SELECT|SHOW|DESCRIBE|EXPLAIN)\b/i.test(String(sql || ''));
+
+// The remote MySQL host occasionally closes an idle pooled socket. A failed
+// read is safe to repeat on a fresh pool connection; writes are deliberately
+// never retried because their commit status may be uncertain after a reset.
+const query = async (sql, values = []) => {
+    const readOnly = isReadOnlyStatement(sql);
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            return await getPool().execute(sql, values);
+        } catch (error) {
+            if (!readOnly || attempt >= 2 || !RETRYABLE_CONNECTION_ERRORS.has(error?.code)) throw error;
+            console.warn(`[MYSQL] Retrying a read after ${error.code} (attempt ${attempt + 1}/2).`);
+            await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
+        }
+    }
+};
 
 const ping = async () => {
-    const [rows] = await getPool().execute('SELECT 1 AS ok');
+    const [rows] = await query('SELECT 1 AS ok');
     return Number(rows[0]?.ok) === 1;
 };
 

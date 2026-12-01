@@ -47,9 +47,8 @@ async function tables() {
   if (tableCache && Date.now() - tableCacheLoadedAt < SCHEMA_CACHE_TTL_MS) return tableCache;
   if (tableCachePromise) return tableCachePromise;
   tableCachePromise = (async () => {
-  const pool = mysqlPool.getPool();
-  const [[db]] = await pool.query('SELECT DATABASE() AS name');
-  const [rows] = await pool.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = \'BASE TABLE\' ORDER BY TABLE_NAME', [db.name]);
+    const [[db]] = await mysqlPool.query('SELECT DATABASE() AS name');
+    const [rows] = await mysqlPool.query('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = \'BASE TABLE\' ORDER BY TABLE_NAME', [db.name]);
     tableCache = rows.map(row => row.TABLE_NAME);
     tableCacheLoadedAt = Date.now();
     return tableCache;
@@ -68,8 +67,8 @@ async function columnsFor(table) {
   if (cached && Date.now() - cached.loadedAt < SCHEMA_CACHE_TTL_MS) return cached.columns;
   if (columnCachePromises.has(table)) return columnCachePromises.get(table);
   const pending = (async () => {
-  const pool = mysqlPool.getPool(), [[db]] = await pool.query('SELECT DATABASE() AS name');
-  const [rows] = await pool.execute('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [db.name, table]);
+    const [[db]] = await mysqlPool.query('SELECT DATABASE() AS name');
+    const [rows] = await mysqlPool.query('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [db.name, table]);
     const columns = rows.map(row => row.COLUMN_NAME);
     columnCache.set(table, { columns, loadedAt: Date.now() });
     return columns;
