@@ -277,20 +277,42 @@ const makeArchiveSheetRow = (worksheet, rowNumber, cells) => {
   return row;
 };
 
+const STAFF_AUTH_CACHE_TTL_MS = 3000;
+let staffAuthCache = null;
+let staffAuthCacheLoadedAt = 0;
+let staffAuthCachePromise = null;
+
 const loadStaffAuthCache = async () => {
   const cached = getCache() || {};
   if (!usesSheetTables()) return cached;
-  const [contactData, userData] = await Promise.all([
-    MysqlSheetArchiveService.records('Contact'),
-    MysqlSheetArchiveService.records('User'),
-  ]);
-  return {
-    ...cached,
-    contacts: makeArchiveSheetRows('Contact', contactData),
-    users: makeArchiveSheetRows('User', userData),
-    authCacheReady: true,
-    authSheetsHealthy: { contacts: true, users: true },
-  };
+  if (staffAuthCache && Date.now() - staffAuthCacheLoadedAt < STAFF_AUTH_CACHE_TTL_MS) {
+    return { ...cached, ...staffAuthCache };
+  }
+  if (!staffAuthCachePromise) {
+    staffAuthCachePromise = (async () => {
+      const [contactData, userData] = await Promise.all([
+        MysqlSheetArchiveService.records('Contact'),
+        MysqlSheetArchiveService.records('User'),
+      ]);
+      const authData = {
+        contacts: makeArchiveSheetRows('Contact', contactData),
+        users: makeArchiveSheetRows('User', userData),
+        authCacheReady: true,
+        authSheetsHealthy: { contacts: true, users: true },
+      };
+      staffAuthCache = authData;
+      staffAuthCacheLoadedAt = Date.now();
+      return authData;
+    })();
+  }
+  try {
+    return { ...cached, ...await staffAuthCachePromise };
+  } catch (error) {
+    staffAuthCache = null;
+    throw error;
+  } finally {
+    staffAuthCachePromise = null;
+  }
 };
 
 const getCurrentAccountRow = (email, cache = getCache()) => {

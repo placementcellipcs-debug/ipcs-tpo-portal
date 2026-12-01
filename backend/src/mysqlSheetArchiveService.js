@@ -32,11 +32,31 @@ const dashboardRows = [4,12,29,32,35];
 const dashboardNames = dashboardRows.map(row => `Mail_Usage_Dashboard_Row${row}`);
 const referralHeaders = ['Period','Branch','Idempotency Key','Status','Registered Students','Referrals Listed','Recipient','Delivery Reference','Updated At','Error'];
 
+// Table names and column headers change only when the imported archive schema
+// changes. Avoid querying information_schema for every worksheet read: a page
+// loading several APIs at once otherwise consumes most of the MySQL pool on
+// metadata lookups before it can read any records.
+const SCHEMA_CACHE_TTL_MS = 5 * 60 * 1000;
+let tableCache = null;
+let tableCacheLoadedAt = 0;
+let tableCachePromise = null;
+const columnCache = new Map();
+const columnCachePromises = new Map();
+
 async function tables() {
+  if (tableCache && Date.now() - tableCacheLoadedAt < SCHEMA_CACHE_TTL_MS) return tableCache;
+  if (tableCachePromise) return tableCachePromise;
+  tableCachePromise = (async () => {
   const pool = mysqlPool.getPool();
   const [[db]] = await pool.query('SELECT DATABASE() AS name');
   const [rows] = await pool.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = \'BASE TABLE\' ORDER BY TABLE_NAME', [db.name]);
-  return rows.map(row => row.TABLE_NAME);
+    tableCache = rows.map(row => row.TABLE_NAME);
+    tableCacheLoadedAt = Date.now();
+    return tableCache;
+  })();
+  try { return await tableCachePromise; }
+  catch (error) { tableCache = null; throw error; }
+  finally { tableCachePromise = null; }
 }
 async function tableFor(tabName) {
   const found = (await tables()).find(name => normalizeTab(name) === normalizeTab(tabName));
@@ -44,9 +64,20 @@ async function tableFor(tabName) {
   return found;
 }
 async function columnsFor(table) {
+  const cached = columnCache.get(table);
+  if (cached && Date.now() - cached.loadedAt < SCHEMA_CACHE_TTL_MS) return cached.columns;
+  if (columnCachePromises.has(table)) return columnCachePromises.get(table);
+  const pending = (async () => {
   const pool = mysqlPool.getPool(), [[db]] = await pool.query('SELECT DATABASE() AS name');
   const [rows] = await pool.execute('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [db.name, table]);
-  return rows.map(row => row.COLUMN_NAME);
+    const columns = rows.map(row => row.COLUMN_NAME);
+    columnCache.set(table, { columns, loadedAt: Date.now() });
+    return columns;
+  })();
+  columnCachePromises.set(table, pending);
+  try { return await pending; }
+  catch (error) { columnCache.delete(table); throw error; }
+  finally { columnCachePromises.delete(table); }
 }
 const isHeaderless = cols => cols.length === 1 && cols[0] === '__headers_later__';
 async function records(tabName, offset = 0, limit = 1000000) {
