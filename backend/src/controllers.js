@@ -3150,6 +3150,7 @@ exports.getApplications = async (req, res) => {
         user: req.portalUser,
         isAdmin: isPlacementTrackerAdmin(req.portalUser || {}),
         isTpo: isPlacementTrackerTpo(req.portalUser || {}),
+        scope: req.body?.scope,
       });
       return res.json({ success: true, applications, lastSyncedAt: new Date().toISOString(), source: 'mysql' });
     } catch (error) {
@@ -3167,6 +3168,7 @@ exports.getApplications = async (req, res) => {
   const resolveApplicationLocation = createPlacementLocationResolver(getValByHeader, cache);
   
   const sourceData = cache.applications || [];
+  const branchScope = String(req.body?.scope || '').trim().toLowerCase() === 'branch';
   const studentByRoll = new Map();
   const studentsByName = new Map();
   (cache.students || []).forEach(student => {
@@ -3215,9 +3217,9 @@ exports.getApplications = async (req, res) => {
       const withinAssignedScope = hasPlacementBranchAccess(branch, portalUser);
       const allowedForTracker = isPlacementTrackerAdmin(portalUser)
         || (isPlacementTrackerTpo(portalUser)
-          // TPOs own openings, not every opening in their assigned branches.
-          // Keep this rule even when a client requests branch-wide scope.
-          ? isOwnedPlacementApplication(row, portalUser)
+          // Student Apps asks for branch scope and can review records managed
+          // by another TPO. The tracker omits scope and stays owner-only.
+          ? (branchScope ? withinAssignedScope : isOwnedPlacementApplication(row, portalUser))
           : withinAssignedScope);
       if (allowedForTracker) {
       const phone = getValByHeader(row, ['contact', 'phone', 'mobilenumber']) || (studentData && getValByHeader(studentData, ['phone', 'contact', 'mobilenumber'])) || '';

@@ -221,11 +221,12 @@ async function addManualPlacement({ user, record }) {
   } finally { connection.release(); }
 }
 
-async function listApplications({ user, isAdmin, isTpo, connection: suppliedConnection = null }) {
+async function listApplications({ user, isAdmin, isTpo, scope = '', connection: suppliedConnection = null }) {
   const ownsConnection = !suppliedConnection;
   const connection = suppliedConnection || await mysqlPool.getPool().getConnection();
   try {
     const actor = await getActor(connection, user);
+    const branchScope = String(scope || '').trim().toLowerCase() === 'branch';
     if ((!actor && !isAdmin) || (actor && normalized(actor.status) === 'inactive')) {
       const error = new Error('Your staff profile is not available in the MySQL directory yet.');
       error.status = 403;
@@ -302,7 +303,11 @@ async function listApplications({ user, isAdmin, isTpo, connection: suppliedConn
     for (const row of trackerRows) {
       const fields = parseJson(row.metadata)?.fields || {};
       let allowed = isAdmin;
-      if (!allowed && isTpo) {
+      if (!allowed && isTpo && branchScope) {
+        // Student Apps is a branch-level review view. It includes applications
+        // owned by another TPO when the student belongs to this TPO's scope.
+        allowed = await branchAllowed(connection, actor, row.branch_id);
+      } else if (!allowed && isTpo) {
         // Explicit tracker ownership wins; older rows inherit the linked
         // opening's assigned placement officer.
         const ownerId = row.owner_tpo_user_id || row.assigned_tpo_user_id;
@@ -323,7 +328,11 @@ async function listApplications({ user, isAdmin, isTpo, connection: suppliedConn
     const currentApplications = [];
     for (const row of applicationRows) {
       let allowed = isAdmin;
-      if (!allowed && isTpo) {
+      if (!allowed && isTpo && branchScope) {
+        // Match the Google Sheets path: branch scope is for Student Apps;
+        // the default scope remains limited to openings this TPO manages.
+        allowed = await branchAllowed(connection, actor, row.branch_id);
+      } else if (!allowed && isTpo) {
         // Student-submitted applications may have no application owner. In
         // that case, scope them by the owner assigned to the vacancy.
         const ownerId = row.owner_tpo_user_id || row.vacancy_owner_id;
