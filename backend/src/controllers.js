@@ -12829,18 +12829,29 @@ const getMonthlyReportRecipientDirectory = cache => {
   (cache?.users || []).forEach(row => addRecipient(row, 'Portal user'));
   return [...byEmail.values()].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 };
+const loadMonthlyReportRecipientDirectory = async cache => {
+  if (useMysqlTpoUserManagement() || useMysqlTpoAuth()) {
+    const staff = await mysqlAdminUsers.listUsers({});
+    return getMonthlyReportRecipientDirectory({
+      contacts: staff.filter(account => account.sheet === 'Contact'),
+      users: staff.filter(account => account.sheet !== 'Contact'),
+    });
+  }
+  return getMonthlyReportRecipientDirectory(cache);
+};
 exports.getMonthlyReportRecipients = async (req, res) => {
   if (!isPlacementTrackerTpo(req.portalUser || {})) {
     return res.status(403).json({ success: false, message: 'Only TPOs can view monthly report recipients.' });
   }
   try {
     let cache = getCache();
-    if (!cache) { await refreshCache(); cache = getCache(); }
-    if (!cache) return res.status(503).json({ success: false, message: 'Portal users are still loading. Please retry.' });
+    const mysqlStaffDirectory = useMysqlTpoUserManagement() || useMysqlTpoAuth();
+    if (!cache && !mysqlStaffDirectory) { await refreshCache(); cache = getCache(); }
+    if (!cache && !mysqlStaffDirectory) return res.status(503).json({ success: false, message: 'Portal users are still loading. Please retry.' });
     const senderEmail = String(req.portalUser?.email || '').trim().toLowerCase();
     return res.json({
       success: true,
-      recipients: getMonthlyReportRecipientDirectory(cache).filter(recipient => recipient.email !== senderEmail)
+      recipients: (await loadMonthlyReportRecipientDirectory(cache)).filter(recipient => recipient.email !== senderEmail)
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message || 'Could not load report recipients.' });
@@ -12868,7 +12879,7 @@ exports.sendMonthlyTpoReport = async (req, res) => {
   if (!cache) { await refreshCache(); cache = getCache(); }
   if (!cache) return res.status(503).json({ success: false, message: 'Placement data is still syncing. Please retry shortly.' });
 
-  const availableReportRecipients = getMonthlyReportRecipientDirectory(cache);
+  const availableReportRecipients = await loadMonthlyReportRecipientDirectory(cache);
   const requestedCcEmails = Array.isArray(req.body?.ccRecipients)
     ? [...new Set(req.body.ccRecipients.map(value => String(value || '').trim().toLowerCase()).filter(Boolean))]
     : [];

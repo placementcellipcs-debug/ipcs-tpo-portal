@@ -149,6 +149,8 @@ export default function Reports() {
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const [monthPickerYear, setMonthPickerYear] = useState(today.getFullYear());
   const monthPickerRef = useRef(null);
+  const monthPickerPopoverRef = useRef(null);
+  const [monthPickerPosition, setMonthPickerPosition] = useState(null);
   const [reportTpoFilter, setReportTpoFilter] = useState('all');
 
   const [students, setStudents] = useState([]);
@@ -203,17 +205,32 @@ export default function Reports() {
 
   useEffect(() => {
     if (!showMonthPicker) return undefined;
+    const updateMonthPickerPosition = () => {
+      const anchor = monthPickerRef.current?.getBoundingClientRect();
+      if (!anchor) return;
+      const width = Math.min(340, window.innerWidth - 32);
+      const left = Math.max(16, Math.min(anchor.right - width, window.innerWidth - width - 16));
+      const popoverHeight = monthPickerPopoverRef.current?.getBoundingClientRect().height || 400;
+      let top = anchor.bottom + 11;
+      if (top + popoverHeight > window.innerHeight - 12) top = Math.max(12, anchor.top - popoverHeight - 11);
+      setMonthPickerPosition({ top, left });
+    };
     const dismissOnOutsidePointer = event => {
-      if (!monthPickerRef.current?.contains(event.target)) setShowMonthPicker(false);
+      if (!monthPickerRef.current?.contains(event.target) && !monthPickerPopoverRef.current?.contains(event.target)) setShowMonthPicker(false);
     };
     const dismissOnEscape = event => {
       if (event.key === 'Escape') setShowMonthPicker(false);
     };
+    updateMonthPickerPosition();
     document.addEventListener('pointerdown', dismissOnOutsidePointer);
     document.addEventListener('keydown', dismissOnEscape);
+    window.addEventListener('resize', updateMonthPickerPosition);
+    window.addEventListener('scroll', updateMonthPickerPosition, true);
     return () => {
       document.removeEventListener('pointerdown', dismissOnOutsidePointer);
       document.removeEventListener('keydown', dismissOnEscape);
+      window.removeEventListener('resize', updateMonthPickerPosition);
+      window.removeEventListener('scroll', updateMonthPickerPosition, true);
     };
   }, [showMonthPicker]);
 
@@ -813,7 +830,7 @@ export default function Reports() {
     .report-month-value { color: #ccfbf1; font-size: 1rem; font-weight: 800; letter-spacing: -.015em; white-space: nowrap; }
     .report-month-chevron { color: #64748b; transition: transform .18s ease; }
     .report-month-trigger[aria-expanded="true"] .report-month-chevron { transform: rotate(180deg); color: #5eead4; }
-    .report-month-popover { position: absolute; z-index: 150; top: calc(100% + 11px); right: 0; width: min(340px, calc(100vw - 32px)); box-sizing: border-box; padding: 17px; border: 1px solid rgba(45,212,191,.2); border-radius: 17px; color: #e2e8f0; background: radial-gradient(ellipse at 5% 0%, rgba(13,148,136,.13), transparent 48%), linear-gradient(145deg, #111a2a, #0b1220 74%); box-shadow: 0 24px 70px rgba(0,0,0,.58), inset 0 1px 0 rgba(255,255,255,.045); animation: report-month-pop .16s ease-out; transform-origin: top right; }
+    .report-month-popover { position: fixed; z-index: 100000; width: min(340px, calc(100vw - 32px)); box-sizing: border-box; padding: 17px; border: 1px solid rgba(45,212,191,.2); border-radius: 17px; color: #e2e8f0; background: radial-gradient(ellipse at 5% 0%, rgba(13,148,136,.13), transparent 48%), linear-gradient(145deg, #111a2a, #0b1220 74%); box-shadow: 0 24px 70px rgba(0,0,0,.58), inset 0 1px 0 rgba(255,255,255,.045); animation: report-month-pop .16s ease-out; transform-origin: top right; }
     .report-month-popover-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
     .report-month-popover-title { display: flex; align-items: center; gap: 8px; color: #99f6e4; font-size: .67rem; font-weight: 850; letter-spacing: .12em; }
     .report-month-close { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid rgba(148,163,184,.13); border-radius: 8px; color: #94a3b8; background: rgba(15,23,42,.58); cursor: pointer; }
@@ -838,7 +855,6 @@ export default function Reports() {
     @media (max-width: 600px) {
       .report-cc-picker { right: 0 !important; padding: 12px !important; }
       .report-month-trigger { min-width: 195px; }
-      .report-month-popover { right: auto; left: 0; }
       .report-cc-heading { display: none; }
       .report-cc-row { grid-template-columns: 22px minmax(0, 1fr); gap: 8px; }
       .report-cc-identity { grid-column: 2; }
@@ -883,14 +899,23 @@ export default function Reports() {
                 if (!showMonthPicker) {
                   const selectedYear = Number(String(monthFilter).slice(0, 4));
                   setMonthPickerYear(Number.isInteger(selectedYear) && selectedYear > 0 ? selectedYear : today.getFullYear());
+                  const anchor = monthPickerRef.current?.getBoundingClientRect();
+                  if (anchor) {
+                    const width = Math.min(340, window.innerWidth - 32);
+                    setMonthPickerPosition({ top: anchor.bottom + 11, left: Math.max(16, Math.min(anchor.right - width, window.innerWidth - width - 16)) });
+                  }
+                  setShowMonthPicker(true);
+                  return;
                 }
-                setShowMonthPicker(value => !value);
+                setShowMonthPicker(false);
               }}>
                 <span className="report-month-icon"><CalendarBlank size={20} weight="duotone" /></span>
                 <span className="report-month-copy"><span className="report-month-eyebrow">REPORT MONTH</span><span className="report-month-value">{monthLabel}</span></span>
                 <CaretDown className="report-month-chevron" size={16} weight="bold" />
               </button>
-              {showMonthPicker && <div className="report-month-popover" role="dialog" aria-label="Choose report month">
+            </div>
+            {showMonthPicker && monthPickerPosition && createPortal(
+              <div ref={monthPickerPopoverRef} className="report-month-popover" role="dialog" aria-label="Choose report month" style={monthPickerPosition}>
                 <div className="report-month-popover-top">
                   <span className="report-month-popover-title"><CalendarBlank size={15} weight="fill" /> SELECT REPORT MONTH</span>
                   <button type="button" className="report-month-close" aria-label="Close month picker" onClick={() => setShowMonthPicker(false)}><X size={15} weight="bold" /></button>
@@ -912,8 +937,8 @@ export default function Reports() {
                   <span className="report-month-selected-label">Selected · {monthLabel}</span>
                   <button type="button" className="report-month-today" onClick={() => { setMonthFilter(currentMonthStr); setMonthPickerYear(today.getFullYear()); setShowMonthPicker(false); }}><CalendarBlank size={14} weight="fill" /> This month</button>
                 </div>
-              </div>}
-            </div>
+              </div>, document.body
+            )}
             {isSuperAdmin && <select aria-label="Filter reports by TPO" className="sleek-input" style={{ background: '#0f1523', border: '1px solid var(--card-border)', color: 'var(--text-main)', fontWeight: 700, padding: '12px 16px', minWidth: '210px' }} value={reportTpoFilter} onChange={event => setReportTpoFilter(event.target.value)}>
               <option value="all">All TPOs</option>
               {tpoList.map((tpo, index) => <option key={`${reportTpoKey(tpo)}-${index}`} value={reportTpoKey(tpo)}>{tpo.userName || tpo.name || tpo.email}</option>)}
