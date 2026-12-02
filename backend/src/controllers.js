@@ -10111,10 +10111,42 @@ exports.updateClient = async (req, res) => {
       const hLogo = getSafeH(['companylogo', 'logo']); if(hLogo && logoLink) updateObj[hLogo] = logoLink;
 
       if (Object.keys(updateObj).length === 0) return res.status(400).json({ success: false, message: 'No editable client columns were found in the Clients sheet.' });
-      rows[0].assign(updateObj); 
-      await rows[0].save(); 
-      refreshCache(); 
-      res.json({ success: true, logoLink });
+      const originalValues = typeof rows[0].toObject === 'function' ? rows[0].toObject() : { ...rows[0] };
+      rows[0].assign(updateObj);
+      await rows[0].save();
+
+      // MySQL sheet-table writes can match zero rows without throwing (for
+      // example, if a row moved between the cached listing and this save).
+      // Read the exact source row back before reporting success.
+      const [persistedRow] = await sheet.getRows({ offset: numericRow - 2, limit: 1 });
+      if (!persistedRow) return res.status(409).json({ success: false, message: 'The client changed before it could be confirmed. Refresh the client list and try again.' });
+      const persistedValues = typeof persistedRow.toObject === 'function' ? persistedRow.toObject() : persistedRow;
+      const mismatchedFields = [
+        ...Object.entries(updateObj).filter(([header, value]) => (
+          String(persistedValues?.[header] ?? '') !== String(value ?? '')
+        )),
+        ...Object.entries(originalValues).filter(([header, value]) => (
+          !Object.hasOwn(updateObj, header)
+          && String(persistedValues?.[header] ?? '') !== String(value ?? '')
+        )),
+      ];
+      if (mismatchedFields.length) {
+        return res.status(409).json({ success: false, message: 'MySQL did not confirm the client changes. Refresh the client list and try again.' });
+      }
+
+      // Keep the shared cache coherent immediately. If a background refresh
+      // cannot read Clients, the next cache pass will preserve these verified
+      // values instead of restoring the older row.
+      const cachedClient = getCache()?.clients?.find(row => Number(row.rowNumber) === numericRow);
+      const cachedHeaders = cachedClient?._worksheet?.headerValues || headers;
+      for (const [header, value] of Object.entries(updateObj)) {
+        const columnIndex = cachedHeaders.indexOf(header);
+        if (columnIndex >= 0 && Array.isArray(cachedClient?._rawData)) {
+          cachedClient._rawData[columnIndex] = persistedValues?.[header] ?? value;
+        }
+      }
+      void refreshCache();
+      return res.json({ success: true, logoLink });
     } else { 
       res.status(404).json({ success: false, message: "Row not found." }); 
     }
