@@ -7046,6 +7046,10 @@ const ensureEventHeaders = async (sheet, titles) => {
   let headers = [...(sheet.headerValues || [])];
   const missing = titles.filter(title => !findEventHeader(headers, [title]));
   if (!missing.length) return headers;
+  // Imported MySQL worksheet tables mirror fixed source-sheet columns. Event
+  // workflows can still write their core fields and any optional columns that
+  // exist, but must never try to alter the imported table header at runtime.
+  if (usesSheetTables()) return headers;
   const requiredColumns = headers.length + missing.length;
   if ((Number(sheet.columnCount) || 0) < requiredColumns) await sheet.resize({ columnCount: requiredColumns });
   headers = [...headers, ...missing];
