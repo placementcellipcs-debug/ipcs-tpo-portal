@@ -8,7 +8,7 @@ import {
 import Layout from '../../layouts/Layout';
 import DateInput from '../../components/DateInput';
 import { formatPortalDate, formatPortalTime, parsePortalDateTime } from '../../utils/dateFormat';
-import { isPortalAdminAccount } from '../../utils/roleAccess';
+import { isPlacementOfficerAccount, isPortalAdminAccount } from '../../utils/roleAccess';
 
 import { API_BASE } from '../../services/apiConfig';
 
@@ -32,8 +32,8 @@ export default function Events() {
   const tpoData = tpoDataStr ? JSON.parse(tpoDataStr) : null;
   const eventRole = String(tpoData?.role || '').toUpperCase();
   const isDesigner = ['DESIGN', 'MEDIA', 'CREATIVE'].some(part => eventRole.includes(part));
-  const isTpo = eventRole.includes('TPO') || eventRole.includes('PLACEMENT OFFICER');
-  const canManageEvents = isPortalAdminAccount(tpoData) || eventRole.includes('TPO') || eventRole.includes('PLACEMENT OFFICER');
+  const isTpo = isPlacementOfficerAccount(tpoData);
+  const canManageEvents = isPortalAdminAccount(tpoData) || isTpo;
   const defaultTalentinoBranch = getFirstAssignedBranch(tpoData?.assignedBranchesArray || tpoData?.assignedBranches || tpoData?.sittingBranch);
   
   const [events, setEvents] = useState([]);

@@ -8,6 +8,7 @@ import {
 } from '@phosphor-icons/react';
 import Layout from '../../layouts/Layout';
 import { API_BASE } from '../../services/apiConfig';
+import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 
 const ClientLogo = ({ client, size = 70, noMargin = false }) => {
   const [imgErr, setImgErr] = useState(false);
@@ -46,7 +47,7 @@ export default function Clients() {
   
   // ROLE COMPUTATIONS
   const isSuperAdmin = accessType === 'superadmin' || upperRole.includes('SYSTEM ADMIN') || upperRole.includes('GENERAL MANAGER') || upperRole.includes('ZONAL PLACEMENT HEAD') || upperRole === 'TECHNICAL HEAD';
-  const isTpo = upperRole.includes('TPO') || upperRole.includes('PLACEMENT OFFICER');
+  const isTpo = isPlacementOfficerAccount(tpoData);
   const canManageClients = isTpo && !isSuperAdmin;
   const isBranchManager = upperRole === 'BM' || upperRole.includes('BRANCH MANAGER');
   const isRestrictedTechnicalRole = /(^|[^A-Z0-9])RTH([^A-Z0-9]|$)/.test(upperRole) || upperRole.includes('REGIONAL TECHNICAL HEAD') || upperRole.includes('TECHNICAL LEAD') || /(^|[^A-Z0-9])TTH([^A-Z0-9]|$)/.test(upperRole) || upperRole.includes('TRAINER');

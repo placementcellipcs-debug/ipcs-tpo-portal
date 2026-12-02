@@ -1,7 +1,7 @@
 const { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } = require('crypto');
 const { hashPassword, verifyPassword, isPasswordHash, validatePassword } = require('./passwords');
 const { SESSION_TOKEN_TTL_MS, getAccountVersion, createPortalSessionToken, readPortalSessionToken } = require('./sessionTokens');
-const { hasRoleToken, isRegionalOrTerritoryTechnicalHead } = require('./rolePolicy');
+const { hasRoleToken, isPlacementOfficerRole, isRegionalOrTerritoryTechnicalHead } = require('./rolePolicy');
 
 function parseUserAgent(ua = '') {
   let browser = 'Unknown Browser';
@@ -1630,7 +1630,7 @@ const isPlacementTrackerAdmin = user => {
   return user?.accessType === 'superadmin' || isCentralPlacementTeam(user) || role.includes('ADMIN') ||
     role === 'GENERAL MANAGER' || role === 'TECHNICAL HEAD' || role === 'ZONAL PLACEMENT HEAD';
 };
-const isPlacementTrackerTpo = user => /(^|\b)(TPO|PLACEMENT OFFICER)(\b|$)/i.test(String(user?.role || ''));
+const isPlacementTrackerTpo = user => isPlacementOfficerRole(user?.role);
 const placementOwnerMatchesUser = (owner, user) => {
   const normalizedOwner = normalizePlacementText(owner);
   if (!normalizedOwner) return false;
@@ -4038,7 +4038,7 @@ exports.addApplication = async (req, res) => {
   }
 };
 
-const isPlacementOfficer = user => /(^|\b)(TPO|PLACEMENT OFFICER)(\b|$)/i.test(String(user?.role || ''));
+const isPlacementOfficer = user => isPlacementOfficerRole(user?.role);
 const escapePlacementMailHtml = value => String(value || '').replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[character]));
@@ -4355,7 +4355,7 @@ exports.getVacancies = async (req, res) => {
       return [name, logo];
     }).filter(([name, logo]) => name && logo));
     const user = req.portalUser;
-    const canSeeVacancyEditFields = /(TPO|PLACEMENT OFFICER)/i.test(String(user?.role || '')) && String(user?.accessType || '').toLowerCase() !== 'superadmin';
+    const canSeeVacancyEditFields = isPlacementOfficerRole(user?.role) && String(user?.accessType || '').toLowerCase() !== 'superadmin';
 
     let vacs = vacancyRows.map(row => {
       const company = getValByHeader(row, ['companyname', 'company']);
@@ -7488,8 +7488,7 @@ exports.getEvents = async (req, res) => {
     || role.includes('ADMIN')
     || role === 'BM'
     || role.includes('BRANCH MANAGER')
-    || role.includes('TPO')
-    || role.includes('PLACEMENT OFFICER')
+    || isPlacementOfficerRole(role)
     || isRegionalOrTerritoryTechnicalHead(user)
     || /TECH(?:NICAL)?\s+LEAD/.test(role)
     || hasRoleToken(role, 'TL')

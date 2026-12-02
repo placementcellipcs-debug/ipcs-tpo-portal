@@ -11,6 +11,7 @@ import DateInput from '../../components/DateInput';
 import DataSourceStatus from '../../components/DataSourceStatus';
 import { formatPortalDate, getTodayPortalDateInput, parsePortalDateTime } from '../../utils/dateFormat';
 import { API_BASE } from '../../services/apiConfig';
+import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { inAppConfirm, inAppPrompt } from '../../components/InAppDialogs';
 import StatusBadge from '../../components/StatusBadge';
@@ -106,7 +107,7 @@ export default function PlacedStudents() {
   const [dataMeta, setDataMeta] = useState(null);
   
   const upperRole = (tpoData?.role || '').toUpperCase();
-  const isTpo = upperRole.includes('TPO') || upperRole.includes('PLACEMENT OFFICER');
+  const isTpo = isPlacementOfficerAccount(tpoData);
   const isPlacementTeam = upperRole.includes('PLACEMENT TEAM');
   const isAdmin = tpoData?.accessType === 'superadmin' || upperRole.includes('ADMIN') || upperRole.includes('GENERAL MANAGER') || upperRole.includes('ZONAL PLACEMENT HEAD') || upperRole === 'TECHNICAL HEAD';
   const isSuperAdmin = String(tpoData?.accessType || '').trim().toLowerCase() === 'superadmin'

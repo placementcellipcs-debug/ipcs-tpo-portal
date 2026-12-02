@@ -12,6 +12,7 @@ import DataSourceStatus from '../../components/DataSourceStatus';
 import InternationalPlacementPrompt from '../../components/InternationalPlacementPrompt';
 import SafeAvatar from '../../components/SafeAvatar';
 import { API_BASE } from '../../services/apiConfig';
+import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import StatusBadge from '../../components/StatusBadge';
 import { parsePortalDateTime } from '../../utils/dateFormat';
@@ -149,7 +150,7 @@ export default function StudentsDirectory() {
     return () => window.removeEventListener('ipcs:approval-notification', handleApprovalNotification);
   }, []);
 
-  const isTpo = upperRole === 'TPO' || upperRole.includes('PLACEMENT OFFICER');
+  const isTpo = isPlacementOfficerAccount(tpoData);
   const isRth = /(^|[^A-Z0-9])RTH([^A-Z0-9]|$)/.test(upperRole) || upperRole.includes('REGIONAL TECHNICAL HEAD');
   const isTth = /(^|[^A-Z0-9])TTH([^A-Z0-9]|$)/.test(upperRole) || upperRole.includes('TERRITORY TECHNICAL HEAD');
   const isTrainer = upperRole.includes('TRAINER');

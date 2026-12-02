@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const mysqlPool = require('./mysqlPool');
 const mysqlPlacementTracker = require('./mysqlPlacementTracker');
+const { isPlacementOfficerRole } = require('./rolePolicy');
 
 const text = value => String(value ?? '').normalize('NFKC').trim();
 const normalize = value => text(value).toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
@@ -208,7 +209,7 @@ async function createVacancy({ actor, input, logoUrl }) {
     await connection.beginTransaction();
     const user = await resolveUser(connection, actor);
     const role = normalize(user.role);
-    if (!role.includes('tpo') && !role.includes('placement officer')) throw Object.assign(new Error('Only placement officers can add vacancies.'), { status: 403 });
+    if (!isPlacementOfficerRole(user.role)) throw Object.assign(new Error('Only placement officers can add vacancies.'), { status: 403 });
     const [sequenceRows] = await connection.execute("SELECT next_number FROM vacancy_sequences WHERE sequence_name = 'job_code' FOR UPDATE");
     if (!sequenceRows.length) throw new Error('The vacancy job-number sequence has not been initialized. Apply database migration 004.');
     const [maximumRows] = await connection.execute("SELECT MAX(CAST(REGEXP_SUBSTR(job_code, '[0-9]+') AS UNSIGNED)) AS max_number FROM vacancies WHERE job_code REGEXP '^JOB[[:space:]]*-[[:space:]]*[0-9]+$'");

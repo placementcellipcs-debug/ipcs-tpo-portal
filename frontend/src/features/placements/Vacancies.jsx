@@ -10,6 +10,7 @@ import { inAppConfirm, inAppPrompt } from '../../components/InAppDialogs';
 import DateInput from '../../components/DateInput';
 import { formatPortalDate, formatPortalDateTime, parsePortalDateTime } from '../../utils/dateFormat';
 import { API_BASE } from '../../services/apiConfig';
+import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 import StatusBadge from '../../components/StatusBadge';
 
 // 🚨 ERROR BOUNDARY: Intercepts fatal crashes and prevents the "Black Screen of Death"
@@ -310,11 +311,11 @@ function VacanciesContent() {
   const accessType = String(tpoData?.accessType || '').toLowerCase();
   
   const isSuperAdmin = accessType === 'superadmin' || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(userRole);
-  const isTpo = userRole.includes('TPO') || userRole.includes('PLACEMENT OFFICER');
+  const isTpo = isPlacementOfficerAccount(tpoData);
   const isBranchManager = userRole === 'BM' || userRole.includes('BRANCH MANAGER');
   const isRth = /(^|[^A-Z0-9])RTH([^A-Z0-9]|$)/.test(userRole) || userRole.includes('REGIONAL TECHNICAL HEAD');
   const hideTpoFilter = isBranchManager || isRth;
-  const canAddOpening = (isTpo || userRole.includes('PLACEMENT OFFICER')) && !isSuperAdmin;
+  const canAddOpening = isTpo && !isSuperAdmin;
   const isCourseSpecific = userRole.includes('TRAINER') || userRole.includes('RTH') || userRole.includes('REGIONAL TECHNICAL HEAD') || userRole.includes('TTH') || userRole.includes('TERRITORY TECHNICAL HEAD');
   
   const rawCourse = String(tpoData?.assignedCourse || 'All').toLowerCase();

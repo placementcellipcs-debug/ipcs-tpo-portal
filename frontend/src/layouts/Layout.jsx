@@ -12,7 +12,7 @@ import {
 import { API_BASE } from '../services/apiConfig';
 import { applyAppearance, readAppearance } from '../services/appearance';
 import { formatPortalDateTime, parsePortalDateTime } from '../utils/dateFormat';
-import { isAcademicTrainerAccount, isPortalAdminAccount } from '../utils/roleAccess';
+import { isAcademicTrainerAccount, isPlacementOfficerAccount, isPortalAdminAccount } from '../utils/roleAccess';
 import AssetPortalShell from '../features/assets/AssetPortalShell';
 import MediaPortalShell from '../features/media/MediaPortalShell';
 import TrainerPortalShell from '../features/learning/TrainerPortalShell';
@@ -217,7 +217,7 @@ export default function Layout({ children }) {
   const showPlacementAndAcademic = !isDesignerWorkspace;
 
   const canCollapseAdminNav = isSuperAdmin || userRole.includes('ADMIN');
-  const isTpo = userRole.includes('TPO') || userRole.includes('PLACEMENT OFFICER');
+  const isTpo = isPlacementOfficerAccount(tpoData);
   const canViewPlacementDrives = isSuperAdmin || userRole.includes('ADMIN') || isBranchManager || isTpo;
   // Role Checks
   const showTracker = (isTpo && !isSuperAdmin) && showPlacementAndAcademic;

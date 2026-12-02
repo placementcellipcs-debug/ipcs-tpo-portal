@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
-import { isAcademicTrainerAccount, isPortalAdminAccount } from '../utils/roleAccess';
+import { isAcademicTrainerAccount, isPlacementOfficerAccount, isPortalAdminAccount } from '../utils/roleAccess';
 import PortalAuditCapture from '../services/PortalAuditCapture';
 import InAppDialogs from '../components/InAppDialogs';
 
@@ -97,9 +97,8 @@ const AcademicWorkspace = lazyRoute(() => import('../features/learning/AcademicW
 function PlacementDrivesRoute() {
   let account = null;
   try { account = JSON.parse(localStorage.getItem('tpoData') || 'null'); } catch { /* Login will handle an invalid session. */ }
-  const role = String(account?.role || '').toUpperCase();
   const isAdmin = isPortalAdminAccount(account);
-  const isTpo = role.includes('TPO') || role.includes('PLACEMENT OFFICER');
+  const isTpo = isPlacementOfficerAccount(account);
   return isTpo && !isAdmin ? <Navigate to="/tracker" replace /> : <PlacementDrives />;
 }
 
@@ -107,8 +106,7 @@ function PlacementTrackerRoute() {
   let account = null;
   try { account = JSON.parse(localStorage.getItem('tpoData') || 'null'); } catch { /* An invalid session should return to sign in. */ }
   if (!account) return <Navigate to="/login" replace />;
-  const role = String(account.role || '').toUpperCase();
-  const isTpo = role.includes('TPO') || role.includes('PLACEMENT OFFICER');
+  const isTpo = isPlacementOfficerAccount(account);
   return isTpo && !isPortalAdminAccount(account) ? <JobTracker /> : <Navigate to="/dashboard" replace />;
 }
 

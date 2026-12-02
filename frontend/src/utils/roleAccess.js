@@ -16,3 +16,15 @@ export const isAcademicTrainerAccount = account => {
   const department = String(account?.department || '').trim().toUpperCase();
   return role.includes('TRAINER') && (!department || department === 'ACADEMIC');
 };
+
+const PLACEMENT_OFFICER_ROLE_ALIASES = new Set([
+  'CORPORATE RELATIONS OFFICER',
+  'SENIOR CORPORATE RELATIONS OFFICER',
+  'CORPORATE RELATIONSHIP OFFICER',
+  'SENIOR CORPORATE RELATIONSHIP OFFICER',
+]);
+
+export const isPlacementOfficerAccount = account => {
+  const role = String(account?.role || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  return /\bTPO\b|\bPLACEMENT OFFICER\b/.test(role) || PLACEMENT_OFFICER_ROLE_ALIASES.has(role);
+};

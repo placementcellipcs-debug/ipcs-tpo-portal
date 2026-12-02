@@ -11,6 +11,7 @@ import Layout from '../../layouts/Layout';
 import DateInput from '../../components/DateInput';
 import InternationalPlacementPrompt from '../../components/InternationalPlacementPrompt';
 import { API_BASE } from '../../services/apiConfig';
+import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { getStatusTone } from '../../utils/statusTone';
 import { formatPortalDate, formatPortalDateTime, formatPortalTime, parsePortalDateTime } from '../../utils/dateFormat';
@@ -102,8 +103,7 @@ export default function JobTracker() {
     try { return JSON.parse(localStorage.getItem('tpoData') || 'null'); }
     catch { return null; }
   });
-  const role = String(account?.role || '').toUpperCase();
-  const isStrictTpo = (role.includes('TPO') || role.includes('PLACEMENT OFFICER')) && account?.accessType !== 'superadmin';
+  const isStrictTpo = isPlacementOfficerAccount(account) && account?.accessType !== 'superadmin';
   const [applications, setApplications] = useState([]);
   const [drives, setDrives] = useState([]);
   const reloadInFlight = useRef(false);

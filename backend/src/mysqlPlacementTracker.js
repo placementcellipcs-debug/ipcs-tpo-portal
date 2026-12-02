@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const mysqlPool = require('./mysqlPool');
+const { isPlacementOfficerRole } = require('./rolePolicy');
 
 const text = value => String(value ?? '').normalize('NFKC').trim();
 const normalized = value => text(value).toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
@@ -473,7 +474,7 @@ async function createPlacedStudentDeleteRequest({ user, rowNumber, recordId = ''
     }
     const ownerId = row.owner_tpo_user_id || (!record.owner ? row.vacancy_owner_id : null);
     const branchAccess = await branchAllowed(connection, actor, row.branch_id);
-    const isTpo = /tpo|placement[_ ]officer/i.test(text(actor.role));
+    const isTpo = isPlacementOfficerRole(actor.role);
     if (isTpo && ownerId !== actor.id && normalized(record.owner) !== normalized(actor.full_name) && !( !record.owner && branchAccess)) {
       const error = new Error('You can request deletion only for placements assigned to you.'); error.status = 403; throw error;
     }

@@ -7,6 +7,7 @@ import Layout from '../../layouts/Layout';
 import DataSourceStatus from '../../components/DataSourceStatus';
 import { PortalToast } from '../../components/PortalFeedback';
 import { API_BASE } from '../../services/apiConfig';
+import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { normalizePlacementText } from '../../utils/placementRecords';
 import { isPlacedStatus, isPlacementEligiblePending, MAIN_PLACEMENT_COURSES, placementMainCourse, placementOutcome } from '../../utils/placementMetrics';
@@ -135,7 +136,7 @@ export default function Reports() {
   try { tpoData = tpoDataStr ? JSON.parse(tpoDataStr) : null; } catch { tpoData = null; }
   const role = String(tpoData?.role || '').toUpperCase();
   const isSuperAdmin = tpoData?.accessType === 'superadmin' || role.includes('ADMIN') || role.includes('PLACEMENT TEAM') || ['GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].some(adminRole => role.includes(adminRole));
-  const isTpo = /\b(TPO|PLACEMENT OFFICER)\b/.test(role);
+  const isTpo = isPlacementOfficerAccount(tpoData);
   const canSendMonthlyReport = isTpo;
   const myName = (tpoData?.name || '').toLowerCase().trim();
   const myIdentities = tpoIdentityValues(tpoData);
