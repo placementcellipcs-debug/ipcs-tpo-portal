@@ -201,8 +201,8 @@ export default function StudentsDirectory() {
         };
 
         const [stuResult, statResult] = await Promise.allSettled([
-          withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/students`, payload, { timeout: 30000 }), { shouldRetry: () => active }),
-          withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/dashboard-stats`, payload, { timeout: 30000 }), { shouldRetry: () => active })
+          withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/students`, payload, { timeout: 90000 }), { shouldRetry: () => active }),
+          withCacheSyncRetry(() => axios.post(`${API_BASE}/api/tpo/dashboard-stats`, payload, { timeout: 90000 }), { shouldRetry: () => active })
         ]);
         if (stuResult.status === 'rejected') throw stuResult.reason;
         const stuRes = stuResult.value;

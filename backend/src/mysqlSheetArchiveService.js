@@ -249,6 +249,16 @@ async function appendRows(tabName, inputRows) {
   if (isHeaderless(headers)) throw new Error(`The MySQL table for ${tabName} has no headers yet; add its headers before writing.`);
   const rows = inputRows || [];
   if (!rows.length) return { firstRow: 2, count: 0 };
+  // Placement audit rows are append-only and their callers do not need a
+  // sheet row index. Skip the serialized count/GET_LOCK path so audit traffic
+  // cannot occupy most of the shared connection pool while operational tabs
+  // are loading.
+  if (normalizeTab(table) === normalizeTab('Placement_Audit_Log')) {
+    const values = rows.map(row => headers.map((_, index) => String(row?.[index] ?? '')));
+    const sql = `INSERT INTO ${quote(table)} (${headers.map(quote).join(',')}) VALUES ${values.map(() => `(${headers.map(() => '?').join(',')})`).join(',')}`;
+    await mysqlPool.query(sql, values.flat());
+    return { firstRow: 0, count: values.length };
+  }
   const lock = `portal-sheet-${normalizeTab(table)}`.slice(0,64), pool = mysqlPool.getPool(), conn = await pool.getConnection();
   try {
     const [[got]] = await conn.execute('SELECT GET_LOCK(?, 10) AS acquired',[lock]);

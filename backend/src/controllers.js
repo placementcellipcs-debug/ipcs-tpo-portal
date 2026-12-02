@@ -2454,7 +2454,7 @@ const ensurePlacementHeaders = async (sheet, titles) => {
   if (!Array.isArray(sheet._headerValues) || !sheet._headerValues.length) await sheet.loadHeaderRow();
   let headers = [...(sheet.headerValues || [])];
   const missing = titles.filter(title => !headers.some(header => normalizePlacementHeader(header) === normalizePlacementHeader(title)));
-  if (missing.length) {
+  if (missing.length && !usesSheetTables()) {
     const requiredColumns = headers.length + missing.length;
     if ((Number(sheet.columnCount) || 0) < requiredColumns) await sheet.resize({ columnCount: requiredColumns });
     headers = [...headers, ...missing];
@@ -7150,6 +7150,7 @@ const ensureTalentinoScheduleSheet = async () => {
     await sheet.loadHeaderRow();
   } catch (error) {
     if (Array.isArray(sheet._headerValues) && sheet._headerValues.length) throw error;
+    if (usesSheetTables()) throw error;
     await sheet.setHeaderRow(TALENTINO_SCHEDULE_FIELDS.map(field => field.header));
     await sheet.loadHeaderRow();
   }
@@ -7165,7 +7166,7 @@ const ensureTalentinoScheduleSheet = async () => {
       renamedScheduleHeaders = true;
     }
   });
-  if (renamedScheduleHeaders) {
+  if (renamedScheduleHeaders && !usesSheetTables()) {
     await sheet.setHeaderRow(headers);
     await sheet.loadHeaderRow();
     headers = [...(sheet.headerValues || headers)];
@@ -7173,7 +7174,7 @@ const ensureTalentinoScheduleSheet = async () => {
   const missing = TALENTINO_SCHEDULE_FIELDS
     .filter(field => !findEventHeader(headers, field.aliases))
     .map(field => field.header);
-  if (missing.length) {
+  if (missing.length && !usesSheetTables()) {
     const requiredColumns = headers.length + missing.length;
     if ((Number(sheet.columnCount) || 0) < requiredColumns) await sheet.resize({ columnCount: requiredColumns });
     headers = [...headers, ...missing];
@@ -12404,7 +12405,8 @@ async function ensureSecuritySessionColumns(sheet) {
   const headers = [...(sheet.headerValues || [])];
   const existing = new Set(headers.map(normalizePlacementText));
   const missing = securitySessionHeaders.filter(header => !existing.has(normalizePlacementText(header)));
-  if (missing.length) await sheet.setHeaderRow([...headers, ...missing]);
+  // MySQL archive columns are fixed to the imported source sheet schema.
+  if (missing.length && !usesSheetTables()) await sheet.setHeaderRow([...headers, ...missing]);
 }
 
 async function recordSecuritySessionStart(user, req) {
