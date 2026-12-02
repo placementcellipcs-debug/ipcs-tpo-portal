@@ -3164,8 +3164,6 @@ exports.getApplications = async (req, res) => {
   }
   let appsList = [];
   const portalUser = req.portalUser || {};
-  const scope = String(req.body?.scope || '').toLowerCase();
-  const showBranchRecords = scope === 'branch';
   const resolveApplicationLocation = createPlacementLocationResolver(getValByHeader, cache);
   
   const sourceData = cache.applications || [];
@@ -3217,7 +3215,9 @@ exports.getApplications = async (req, res) => {
       const withinAssignedScope = hasPlacementBranchAccess(branch, portalUser);
       const allowedForTracker = isPlacementTrackerAdmin(portalUser)
         || (isPlacementTrackerTpo(portalUser)
-          ? (showBranchRecords ? withinAssignedScope : isOwnedPlacementApplication(row, portalUser))
+          // TPOs own openings, not every opening in their assigned branches.
+          // Keep this rule even when a client requests branch-wide scope.
+          ? isOwnedPlacementApplication(row, portalUser)
           : withinAssignedScope);
       if (allowedForTracker) {
       const phone = getValByHeader(row, ['contact', 'phone', 'mobilenumber']) || (studentData && getValByHeader(studentData, ['phone', 'contact', 'mobilenumber'])) || '';

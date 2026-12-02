@@ -261,7 +261,8 @@ async function listApplications({ user, isAdmin, isTpo, connection: suppliedConn
               sp.roll_number, sp.personal_email AS student_email, sp.phone AS student_phone,
               sp.resume_url, sp.branch_id, u.full_name AS student_name, c.name AS course_name,
               b.name AS branch_name, v.job_code, v.title AS position_title,
-              v.company_name, v.qualification, owner.full_name AS owner_name
+              v.company_name, v.qualification, v.assigned_tpo_user_id AS vacancy_owner_id,
+              owner.full_name AS owner_name, vacancy_owner.full_name AS vacancy_owner_name
        FROM job_applications ja
        JOIN student_profiles sp ON sp.id = ja.student_id
        LEFT JOIN users u ON u.id = sp.user_id
@@ -269,6 +270,7 @@ async function listApplications({ user, isAdmin, isTpo, connection: suppliedConn
        LEFT JOIN branches b ON b.id = sp.branch_id
        JOIN vacancies v ON v.id = ja.vacancy_id
        LEFT JOIN users owner ON owner.id = ja.owner_tpo_user_id
+       LEFT JOIN users vacancy_owner ON vacancy_owner.id = v.assigned_tpo_user_id
        WHERE LOWER(COALESCE(ja.status, '')) <> 'deleted'
        ORDER BY ja.applied_at DESC`,
     );
@@ -299,15 +301,18 @@ async function listApplications({ user, isAdmin, isTpo, connection: suppliedConn
     const trackerApplications = [];
     for (const row of trackerRows) {
       const fields = parseJson(row.metadata)?.fields || {};
-      const ownerLabel = text(valueFrom(fields, 'Placement Officer', 'Assigned TPO', 'TPO Name', 'TPO'));
-      const ownerId = row.owner_tpo_user_id || (!ownerLabel ? row.assigned_tpo_user_id : null);
       let allowed = isAdmin;
-      if (!allowed && isTpo) allowed = ownerId === actor.id;
+      if (!allowed && isTpo) {
+        // Explicit tracker ownership wins; older rows inherit the linked
+        // opening's assigned placement officer.
+        const ownerId = row.owner_tpo_user_id || row.assigned_tpo_user_id;
+        allowed = String(ownerId || '') === String(actor.id || '');
+      }
       if (!allowed && !isTpo) allowed = await branchAllowed(connection, actor, row.branch_id);
       if (!allowed) continue;
       const resolved = {
         ...row,
-        owner_name: row.owner_name || (!ownerLabel ? row.vacancy_owner_name : '') || (actor && ownerId === actor.id ? actor.full_name : ''),
+        owner_name: row.owner_name || row.vacancy_owner_name || actor?.full_name || '',
       };
       trackerApplications.push(applicationShape(
         resolved, fields, `tracker:${row.id}`,
@@ -318,11 +323,16 @@ async function listApplications({ user, isAdmin, isTpo, connection: suppliedConn
     const currentApplications = [];
     for (const row of applicationRows) {
       let allowed = isAdmin;
-      if (!allowed && isTpo) allowed = row.owner_tpo_user_id === actor.id;
+      if (!allowed && isTpo) {
+        // Student-submitted applications may have no application owner. In
+        // that case, scope them by the owner assigned to the vacancy.
+        const ownerId = row.owner_tpo_user_id || row.vacancy_owner_id;
+        allowed = String(ownerId || '') === String(actor.id || '');
+      }
       if (!allowed && !isTpo) allowed = await branchAllowed(connection, actor, row.branch_id);
       if (!allowed) continue;
       currentApplications.push(applicationShape(
-        row, parseJson(row.metadata), `application:${row.id}`,
+        { ...row, owner_name: row.owner_name || row.vacancy_owner_name || '' }, parseJson(row.metadata), `application:${row.id}`,
         historyByApplication.get(row.id) || [],
       ));
     }
