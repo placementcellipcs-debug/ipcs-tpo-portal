@@ -928,12 +928,27 @@ async function performCacheRefresh() {
         const response = await fetchCacheBatch(sheetsApi, spreadsheetId, [...dataRanges, ...headerRanges]);
         const valueRanges = response.data.valueRanges || [];
         indexes.forEach((index, rangeIndex) => {
-          const sheetValues = valueRanges[rangeIndex]?.values || [];
+          const valueRange = valueRanges[rangeIndex];
+          if (valueRange?.archiveReadError) {
+            const sheet = sheetsToFetch[index];
+            const field = cacheFields[index];
+            cacheFailedSheets.push(field);
+            if (sheet?.title) cacheFailedSheets.push(sheet.title);
+            fetchedData[index] = Array.isArray(previousCache[field]) ? previousCache[field] : emptyCache[field];
+            console.warn(`⚠️ Could not refresh ${sheet?.title || field}; keeping its previous cached rows:`, valueRange.archiveReadError);
+            return;
+          }
+          const sheetValues = valueRange?.values || [];
           const headers = setWorksheetHeaderValues(sheetsToFetch[index], sheetValues[0] || []);
           fetchedData[index] = createCachedRows(sheetsToFetch[index], sheetValues.slice(1), headers);
         });
         additionalHeaderSheets.forEach((sheet, index) => {
-          setWorksheetHeaderValues(sheet, valueRanges[indexes.length + index]?.values?.[0] || []);
+          const valueRange = valueRanges[indexes.length + index];
+          if (valueRange?.archiveReadError) {
+            console.warn(`⚠️ Could not refresh the ${sheet.title} table header:`, valueRange.archiveReadError);
+            return;
+          }
+          setWorksheetHeaderValues(sheet, valueRange?.values?.[0] || []);
         });
       } catch (error) {
         indexes.forEach(index => {
