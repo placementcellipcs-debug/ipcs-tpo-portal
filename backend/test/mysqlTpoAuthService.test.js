@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { accountFor, isAccountEnabled } = require('../src/mysqlTpoAuthService');
+const { accountFor, findAccountByEmail, findAccountByIdentity, isAccountEnabled } = require('../src/mysqlTpoAuthService');
 
 const makeRow = overrides => ({
   id: 'test-user-id',
@@ -38,6 +38,24 @@ const makeRow = overrides => ({
   ...overrides,
 });
 
+const makeSourceRow = (source, role, overrides = {}) => {
+  const base = makeRow();
+  const email = overrides.email || base.email;
+  const fields = { ...base.metadata.fields, Email: email, Role: role };
+  return {
+    ...base,
+    ...overrides,
+    email,
+    normalized_email: email.toLowerCase(),
+    role: role.toLowerCase(),
+    metadata: { ...base.metadata, source, fields },
+  };
+};
+
+const connectionWithRows = rows => ({
+  execute: async () => [rows],
+});
+
 test('builds the existing TPO session shape and account-version fields from normalized MySQL rows', () => {
   const account = accountFor(makeRow());
   assert.equal(account.sessionUser.name, 'Test TPO');
@@ -62,4 +80,25 @@ test('uses the live account status and rejects inactive or disabled accounts', (
 
 test('does not treat student or unrelated-source records as TPO staff accounts', () => {
   assert.equal(accountFor(makeRow({ metadata: { source: 'student_portal:registration', fields: {} } })), null);
+});
+
+test('placement officer email resolves only to Contact when a duplicate User row exists', async () => {
+  const contact = makeSourceRow('shared_operations:Contact', 'Placement Officer');
+  const user = makeSourceRow('shared_operations:User', 'Branch Manager');
+  const account = await findAccountByIdentity('tpo@example.com', { connection: connectionWithRows([user, contact]) });
+  assert.equal(account.row.id, contact.id);
+});
+
+test('non-placement staff email ignores a Contact row with a non-placement role', async () => {
+  const contact = makeSourceRow('shared_operations:Contact', 'Branch Manager');
+  const user = makeSourceRow('shared_operations:User', 'Branch Manager');
+  const account = await findAccountByEmail('tpo@example.com', { connection: connectionWithRows([contact, user]) });
+  assert.equal(account.row.id, user.id);
+});
+
+test('ambiguous duplicate rows in the role-specific source fail closed', async () => {
+  const first = makeSourceRow('shared_operations:User', 'Branch Manager', { id: 'first' });
+  const second = makeSourceRow('shared_operations:User', 'Branch Manager', { id: 'second' });
+  const account = await findAccountByIdentity('tpo@example.com', { connection: connectionWithRows([first, second]) });
+  assert.equal(account, null);
 });

@@ -1,7 +1,10 @@
 const mysqlPool = require('./mysqlPool');
 const { verifyPassword } = require('./passwords');
+const { isPlacementOfficerRole } = require('./rolePolicy');
 
 const STAFF_SOURCES = ['shared_operations:Contact', 'shared_operations:User'];
+const CONTACT_SOURCE = 'shared_operations:Contact';
+const USER_SOURCE = 'shared_operations:User';
 const clean = value => String(value ?? '').normalize('NFKC').trim();
 const normalized = value => clean(value).toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
 const headerKey = value => normalized(value).replace(/[^a-z0-9]/g, '');
@@ -156,6 +159,20 @@ function accountFor(row) {
   };
 }
 
+function expectedStaffSource(account) {
+  return isPlacementOfficerRole(account?.sessionUser?.role) ? CONTACT_SOURCE : USER_SOURCE;
+}
+
+function uniqueRoleSourceMatch(accounts, predicate) {
+  const matches = accounts.filter(account => (
+    String(parseJson(account.row.metadata).source || '') === expectedStaffSource(account)
+    && predicate(account)
+  ));
+  const placementContacts = matches.filter(account => String(parseJson(account.row.metadata).source || '') === CONTACT_SOURCE);
+  const preferred = placementContacts.length ? placementContacts : matches.filter(account => String(parseJson(account.row.metadata).source || '') === USER_SOURCE);
+  return preferred.length === 1 ? preferred[0] : null;
+}
+
 async function selectStaffAccounts(connection) {
   const period = currentIndiaTargetPeriod();
   const [rows] = await connection.execute(
@@ -179,19 +196,16 @@ async function findAccountByIdentity(identity, { connection: suppliedConnection 
   const connection = suppliedConnection || await mysqlPool.getPool().getConnection();
   try {
     const accounts = await selectStaffAccounts(connection);
-    for (const account of accounts) {
+    return uniqueRoleSourceMatch(accounts, account => {
       const email = normalized(account.row.normalized_email || account.row.email);
       const fields = account.fields;
       const source = String(parseJson(account.row.metadata).source || '');
-      if (email === normalizedIdentity) return account;
-      if (source !== 'shared_operations:User') continue;
+      if (email === normalizedIdentity) return true;
       const userName = sourceField(fields, 'Username', 'Name', 'TPO Name');
-      const loginId = sourceField(fields, 'Login ID', 'User ID', 'User_Id');
-      if (normalized(userName) === normalizedIdentity || normalized(loginId) === normalizedIdentity) {
-        return account;
-      }
-    }
-    return null;
+      const loginId = sourceField(fields, 'Login ID', 'User ID', 'User_Id', 'Employee ID', 'Emp ID');
+      return normalized(loginId) === normalizedIdentity
+        || (source === USER_SOURCE && normalized(userName) === normalizedIdentity);
+    });
   } finally {
     if (ownsConnection) connection.release();
   }
@@ -213,10 +227,13 @@ async function findAccountByEmail(email, { connection: suppliedConnection } = {}
            ON targets.tpo_user_id = users.id AND targets.target_year = ? AND targets.target_month = ?
         WHERE users.normalized_email = ?
           AND JSON_UNQUOTE(JSON_EXTRACT(users.metadata, '$.source')) IN (?, ?)
-        LIMIT 1`,
+        ORDER BY CASE JSON_UNQUOTE(JSON_EXTRACT(users.metadata, '$.source'))
+          WHEN 'shared_operations:Contact' THEN 0 ELSE 1 END, users.id`,
       [period.year, period.month, normalizedEmail, ...STAFF_SOURCES],
     );
-    return accountFor(rows[0]);
+    return uniqueRoleSourceMatch(rows.map(accountFor).filter(Boolean), account => (
+      normalized(account.row.normalized_email || account.row.email) === normalizedEmail
+    ));
   } finally {
     if (ownsConnection) connection.release();
   }
