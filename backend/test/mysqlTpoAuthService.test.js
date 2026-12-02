@@ -83,15 +83,15 @@ test('does not treat student or unrelated-source records as TPO staff accounts',
 });
 
 test('placement officer email resolves only to Contact when a duplicate User row exists', async () => {
-  const contact = makeSourceRow('shared_operations:Contact', 'Placement Officer');
-  const user = makeSourceRow('shared_operations:User', 'Branch Manager');
+  const contact = makeSourceRow('shared_operations:Contact', 'Placement Officer', { id: 'placement-contact' });
+  const user = makeSourceRow('shared_operations:User', 'Branch Manager', { id: 'branch-user' });
   const account = await findAccountByIdentity('tpo@example.com', { connection: connectionWithRows([user, contact]) });
   assert.equal(account.row.id, contact.id);
 });
 
 test('non-placement staff email ignores a Contact row with a non-placement role', async () => {
-  const contact = makeSourceRow('shared_operations:Contact', 'Branch Manager');
-  const user = makeSourceRow('shared_operations:User', 'Branch Manager');
+  const contact = makeSourceRow('shared_operations:Contact', 'Branch Manager', { id: 'contact-row' });
+  const user = makeSourceRow('shared_operations:User', 'Branch Manager', { id: 'staff-user' });
   const account = await findAccountByEmail('tpo@example.com', { connection: connectionWithRows([contact, user]) });
   assert.equal(account.row.id, user.id);
 });
