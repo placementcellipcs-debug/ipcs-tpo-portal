@@ -8603,13 +8603,13 @@ exports.getClients = async (req, res) => {
       if (canManageClientRow(req.portalUser, row)) {
         result.push({
           rowNumber: row.rowNumber,
-          companyName: getValByHeader(row, ['companyname', 'company']) || 'Unknown',
-          website: getValByHeader(row, ['companywebsite', 'website']) || '',
-          location: getValByHeader(row, ['companylocation', 'location']) || '',
-          contact: getValByHeader(row, ['companycontact', 'contactnumber', 'phone']) || '',
-          email: getValByHeader(row, ['companymailid', 'companyemail', 'mailid', 'email']) || '',
-          contactPerson: getValByHeader(row, ['companycontactperson', 'contactperson', 'person']) || '',
-          logo: getValByHeader(row, ['companylogo', 'logo']) || '',
+          companyName: getExactValByHeader(row, ['companyname', 'company']) || 'Unknown',
+          website: getExactValByHeader(row, ['companywebsite', 'website']) || '',
+          location: getExactValByHeader(row, ['companylocation', 'location']) || '',
+          contact: getExactValByHeader(row, ['companycontact', 'contactnumber', 'phone']) || '',
+          email: getExactValByHeader(row, ['companymailid', 'companyemail', 'companymail', 'companyemailid']) || '',
+          contactPerson: getExactValByHeader(row, ['companycontactperson', 'contactperson']) || '',
+          logo: getExactValByHeader(row, ['companylogo', 'logo']) || '',
           mailStatus: getValByHeader(row, ['mailstatus']) || 'Pending',
           documentStatus: getValByHeader(row, ['documentstatus', 'docstatus']) || 'Pending',
           mouLink: getValByHeader(row, ['mou', 'moulink']) || '',
@@ -9915,11 +9915,11 @@ exports.getClientById = (req, res) => {
 
   res.json({ success: true, client: { 
     rowNumber: row.rowNumber, 
-    companyName: getValByHeader(row, ['companyname', 'company']) || 'Unknown', 
-    email: getValByHeader(row, ['companymailid', 'companyemail', 'mailid', 'email']) || '', 
-    contactPerson: getValByHeader(row, ['companycontactperson', 'contactperson', 'person']) || '', 
-    contact: getValByHeader(row, ['companycontact', 'contactnumber', 'phone']) || '', 
-    logo: getValByHeader(row, ['companylogo', 'logo']) || '', 
+    companyName: getExactValByHeader(row, ['companyname', 'company']) || 'Unknown',
+    email: getExactValByHeader(row, ['companymailid', 'companyemail', 'companymail', 'companyemailid']) || '',
+    contactPerson: getExactValByHeader(row, ['companycontactperson', 'contactperson']) || '',
+    contact: getExactValByHeader(row, ['companycontact', 'contactnumber', 'phone']) || '',
+    logo: getExactValByHeader(row, ['companylogo', 'logo']) || '',
     documentStatus: getValByHeader(row, ['documentstatus', 'docstatus']) || 'Pending' 
   }});
 };
@@ -10056,7 +10056,7 @@ exports.getMouByToken = async (req, res) => {
 
     return res.json({ success: true, client: {
       companyName: getValByHeader(row, ['companyname', 'company']) || 'Unknown',
-      email: getValByHeader(row, ['companymailid', 'companyemail', 'mailid', 'email']) || '',
+      email: getExactValByHeader(row, ['companymailid', 'companyemail', 'companymail', 'companyemailid']) || '',
       contactPerson: getValByHeader(row, ['companycontactperson', 'contactperson', 'person']) || '',
       logo: getValByHeader(row, ['companylogo', 'logo']) || '',
       documentStatus: getValByHeader(row, ['documentstatus', 'docstatus']) || 'Pending'
@@ -10087,24 +10087,16 @@ exports.updateClient = async (req, res) => {
       const headers = sheet.headerValues;
       const updateObj = {};
       
-      const normalizeHeader = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const getSafeH = (searchStrs) => {
-        for (let s of searchStrs) {
-          const clean = normalizeHeader(s);
-          const exact = headers.find(h => normalizeHeader(h) === clean);
-          if (exact) return exact;
-        }
-        for (let s of searchStrs) {
-          const clean = normalizeHeader(s);
-          const partial = headers.find(h => normalizeHeader(h).includes(clean));
-          if (partial) return partial;
-        }
-        return null;
+      const getSafeH = searchStrs => {
+        const aliases = searchStrs.map(normalizePlacementHeader);
+        return headers.find(header => aliases.includes(normalizePlacementHeader(header))) || null;
       };
       
       const hCompanyName = getSafeH(['companyname', 'company']); if(hCompanyName && companyName !== undefined) updateObj[hCompanyName] = String(companyName).trim();
       const hWebsite = getSafeH(['companywebsite', 'website']); if(hWebsite && website !== undefined) updateObj[hWebsite] = String(website).trim();
-      const hEmail = getSafeH(['companymailid', 'companyemail', 'mailid', 'email']); if(hEmail && email !== undefined) updateObj[hEmail] = email;
+      const hEmail = getSafeH(['companymailid', 'companyemail', 'companymail', 'companyemailid']);
+      if (email !== undefined && !hEmail) return res.status(500).json({ success: false, message: 'The Clients table is missing its Company Mail ID column. No changes were saved.' });
+      if (hEmail && email !== undefined) updateObj[hEmail] = email;
       const hPhone = getSafeH(['companycontact', 'contactnumber', 'contact', 'phone']); if(hPhone && phone !== undefined) updateObj[hPhone] = phone;
       const hLoc = getSafeH(['companylocation', 'location']); if(hLoc && location !== undefined) updateObj[hLoc] = location;
       const hPerson = getSafeH(['companycontactperson', 'contactperson', 'person']); if(hPerson && contactPerson !== undefined) updateObj[hPerson] = contactPerson;
@@ -10191,7 +10183,7 @@ exports.requestMou = async (req, res) => {
     if (!rows.length || Number(rows[0].rowNumber) !== rowNumber) return res.status(404).json({ success: false, message: 'Client record was not found.' });
     const clientRow = rows[0];
     if (!canManageClientRow(req.portalUser, clientRow)) return res.status(403).json({ success: false, message: 'You cannot send an MOU for this client.' });
-    const companyEmail = getValByHeader(clientRow, ['companymailid', 'companyemail', 'mailid', 'email']);
+    const companyEmail = getExactValByHeader(clientRow, ['companymailid', 'companyemail', 'companymail', 'companyemailid']);
     const companyName = getValByHeader(clientRow, ['companyname', 'company']);
     if (!companyEmail || !companyName) return res.status(400).json({ success: false, message: 'This client needs a company name and email before an MOU can be sent.' });
     const signingToken = createMouSigningId(rowNumber);
@@ -10283,7 +10275,7 @@ exports.submitMou = async (req, res) => {
     )) return res.status(415).json({ success: false, message: 'The company logo must be a valid PNG, JPEG, or WebP image.' });
 
     const companyName = getValByHeader(clientRow, ['companyname', 'company']) || 'Hiring Partner';
-    const companyEmail = getValByHeader(clientRow, ['companymailid', 'companyemail', 'mailid', 'email']) || '';
+    const companyEmail = getExactValByHeader(clientRow, ['companymailid', 'companyemail', 'companymail', 'companyemailid']) || '';
     const tpoName = getValByHeader(clientRow, ['placementofficer', 'tponame']);
     const tpoEmail = getTpoEmailByName(tpoName);
 
@@ -13753,9 +13745,7 @@ exports.addClient = async (req, res) => {
     const normalizeHeader = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const resolveHeader = aliases => {
       const normalizedAliases = aliases.map(normalizeHeader);
-      const exact = headers.find(header => normalizedAliases.includes(normalizeHeader(header)));
-      if (exact) return exact;
-      return headers.find(header => normalizedAliases.some(alias => alias.length >= 6 && normalizeHeader(header).includes(alias))) || null;
+      return headers.find(header => normalizedAliases.includes(normalizeHeader(header))) || null;
     };
     const ownerHeader = resolveHeader(['placementofficer', 'tponame', 'assignedtpo']);
     const companyHeader = resolveHeader(['companyname', 'company']);
@@ -13769,7 +13759,7 @@ exports.addClient = async (req, res) => {
       [['companywebsite', 'website'], website || ''],
       [['companylocation', 'location'], location || ''],
       [['companycontact', 'contactnumber', 'phone'], phone || ''],
-      [['companymailid', 'companyemail', 'mailid', 'email'], email || ''],
+      [['companymailid', 'companyemail', 'companymail', 'companyemailid'], email || ''],
       [['companycontactperson', 'contactperson', 'person'], contactPerson || ''],
       [['companylogo', 'logo'], logoUrl],
       [['mailstatus'], 'Pending'],
