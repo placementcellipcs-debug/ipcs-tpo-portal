@@ -243,6 +243,11 @@ export default function Events() {
   const isVisibleEvent = (e) => {
     const isSuper = isPortalAdminAccount(tpoData);
     if (isDesigner || isSuper) return true;
+    const normalized = value => String(value || '').trim().toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
+    const email = normalized(tpoData?.email);
+    const name = normalized(tpoData?.name);
+    if ((email && normalized(e.schedulerEmail) === email) || (name && normalized(e.tpo) === name)) return true;
+    if ((e.type || '').toLowerCase().includes('placement drive')) return true;
     const values = Array.isArray(tpoData?.assignedBranchesArray) && tpoData.assignedBranchesArray.length
       ? tpoData.assignedBranchesArray
       : [tpoData?.assignedBranchesArray || tpoData?.assignedBranches || tpoData?.sittingBranch || ''];

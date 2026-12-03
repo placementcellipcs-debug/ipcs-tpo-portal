@@ -7487,6 +7487,23 @@ const buildEventStatusEmail = (event, status, details) => {
 exports.getEvents = async (req, res) => {
   const user = req.portalUser;
   const role = String(user?.role || '').toUpperCase();
+  const isAdmin = canManageEveryDrive(user);
+  const isTpo = isPlacementOfficerRole(role);
+  const normalizedIdentity = value => String(value || '').trim().toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
+  const userEmail = normalizedIdentity(user?.email);
+  const userName = normalizedIdentity(user?.name);
+  const isOwnedByTpo = event => {
+    if (!isTpo) return true;
+    const eventEmail = normalizedIdentity(event.schedulerEmail);
+    const eventTpo = normalizedIdentity(event.tpo);
+    if ((userEmail && eventEmail && userEmail === eventEmail) || (userName && eventTpo && userName === eventTpo)) return true;
+    if (String(event.type || '').toLowerCase().includes('talentino')) {
+      const eventBranch = String(event.branch || '').trim().toLowerCase();
+      if (!eventBranch || /^(all|all branches|global)$/.test(eventBranch)) return true;
+      return hasAccess(event.branch, event.course, user?.role, user?.assignedBranchesArray, user?.assignedCourse, user?.department);
+    }
+    return false;
+  };
   const isTechnicalLead = /TECH(?:NICAL)?\s+LEAD/.test(role) || hasRoleToken(role, 'TL');
   const isTerritoryManager = role.includes('TERRITORY MANAGER') || hasRoleToken(role, 'TM');
   const scopedDriveViewer = isRegionalOrTerritoryTechnicalHead(user) || isTechnicalLead || isTerritoryManager;
@@ -7514,11 +7531,17 @@ exports.getEvents = async (req, res) => {
         }
       }
       const databaseEvents = (await mysqlEvents.listEvents()).map(serializeEvent);
-      const databaseKeys = new Set(databaseEvents.map(event => String(event.eventId || event.eventKey || '').trim().toLowerCase()).filter(Boolean));
-      const sheetTalentinos = sheetEvents.filter(event =>
-        String(event.type || '').toLowerCase().includes('talentino')
-        && !databaseKeys.has(String(event.eventId || event.eventKey || '').trim().toLowerCase()));
-      allEvents = [...databaseEvents, ...sheetTalentinos];
+      const databaseKeys = new Set(databaseEvents
+        .map(event => String(event.eventId || event.eventKey || '').trim().toLowerCase())
+        .filter(Boolean));
+      // Keep legacy/sheet-managed events visible until they are migrated. The
+      // MySQL copy wins when an event exists in both sources so status changes
+      // and reschedules are reflected immediately.
+      const legacyEvents = sheetEvents.filter(event => {
+        const key = String(event.eventId || event.eventKey || '').trim().toLowerCase();
+        return !key || !databaseKeys.has(key);
+      });
+      allEvents = [...databaseEvents, ...legacyEvents];
     } else {
       allEvents = sheetEvents;
     }
@@ -7528,7 +7551,10 @@ exports.getEvents = async (req, res) => {
   }
   const events = allEvents.filter(event => {
     if (!event.date || !event.title) return false;
-    if (!String(event.type || '').toLowerCase().includes('placement drive')) return true;
+    const isPlacementDrive = String(event.type || '').toLowerCase().includes('placement drive');
+    if (isAdmin) return true;
+    if (!isPlacementDrive && isTpo && !isOwnedByTpo(event)) return false;
+    if (!isPlacementDrive) return true;
     if (!canSeePlacementDrives) return false;
     if (!scopedDriveViewer) return true;
     return hasAccess(event.branch || 'All', event.course, user?.role, user?.assignedBranchesArray, user?.assignedCourse, user?.department);
