@@ -13414,7 +13414,7 @@ exports.sendMonthlyTpoReport = async (req, res) => {
     const branch = normalizePlacementText(getValByHeader(row, ['branch', 'sittingbranch']));
     return roll ? `roll:${roll}` : name ? `name:${name}|${branch}` : `row:${row?.rowNumber || index}`;
   })).size;
-  const pendingScopeLabel = isAdmin ? 'Eligible pending · report scope' : 'Eligible pending · assigned branches';
+  const pendingScopeLabel = isAdmin ? 'Eligible pending students · report scope' : 'Eligible pending students · assigned branches';
   const pendingScopeText = isAdmin ? 'eligible pending students across branches' : 'eligible pending students in assigned branches';
   const pendingTotalByCourse = MONTHLY_REPORT_MAIN_COURSES.map(course => new Set([...pendingByBranch.values()].flatMap(courseSets => [...courseSets.get(course)])).size);
   const applicationRows = (cache.applications || []).filter(row => {
