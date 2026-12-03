@@ -6684,7 +6684,13 @@ exports.getTalentino = async (req, res) => {
     return allowed ? { row, match, schedule, branch: rowBranch } : null;
   }).filter(Boolean).map(({ row, match, schedule, branch }) => {
     const date = getTalentinoValue(row, ['timestamp', 'date', 'time', 'present check-ins date']);
-    return { name: getTalentinoValue(row, ['name', 'student']), branch, date, rating: getTalentinoValue(row, ['rating']), notes: getTalentinoValue(row, ['notes', 'remark']), attendanceStatus: 'Present', attendanceMode: 'Offline', tpo: getTalentinoValue(row, ['tpo', 'placementofficer', 'conductedby', 'createdby']) || getTalentinoValue(schedule, ['tpo', 'placementofficer', 'conductedby', 'createdby']), sessionId: getTalentinoValue(row, ['sessionid', 'eventid', 'event id']) || getTalentinoValue(schedule, ['sessionid', 'eventid', 'event id']), sessionMatchType: match.matchType };
+    const remarks = getTalentinoValue(row, ['remarks', 'notes', 'remark', 'comments']);
+    const ratingInRemarks = remarks.match(/\brating\s*:\s*(\d+(?:\.\d+)?)\s*(?:\/\s*5)?/i);
+    const notes = remarks
+      .replace(/\brating\s*:\s*\d+(?:\.\d+)?\s*(?:\/\s*5)?\s*[·,;]?/i, '')
+      .replace(/student portal gps check-in\s*[·,;]?/i, '')
+      .trim();
+    return { name: getTalentinoValue(row, ['name', 'student']), branch, date, rating: getTalentinoValue(row, ['rating']) || (ratingInRemarks ? `${ratingInRemarks[1]} / 5 Stars` : ''), notes, attendanceStatus: 'Present', attendanceMode: 'Offline', tpo: getTalentinoValue(row, ['tpo', 'placementofficer', 'conductedby', 'createdby']) || getTalentinoValue(schedule, ['tpo', 'placementofficer', 'conductedby', 'createdby']), sessionId: getTalentinoValue(row, ['sessionid', 'eventid', 'event id']) || getTalentinoValue(schedule, ['sessionid', 'eventid', 'event id']), sessionMatchType: match.matchType };
   });
   onlineRequests.filter(request => ['present', 'absent'].includes(request.status.toLowerCase())).forEach(request => {
     records.push({
