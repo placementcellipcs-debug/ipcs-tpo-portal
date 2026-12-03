@@ -25,7 +25,7 @@ const keyCandidates = {
   Event: [['Event_ID']],
   Drive_Registration: [['Drive ID', 'Mail ID']],
   Opening_Applied: [['Roll Number', 'Job ID', 'Company Name', 'Placement Officer'], ['TimeStamp', 'Mail ID', 'Job ID', 'Company Name'], ['TimeStamp', 'Roll Number', 'Job ID', 'Student Name']],
-  Clients: [['Company Name', 'Placement Officer', 'Company Website', 'Company Location', 'Company Contact', 'Company Contact Person'], ['Company Name', 'Placement Officer', 'Company Website', 'Company Contact'], ['Company Name', 'Company Contact Person', 'Company Location']],
+  Clients: [['Company Name', 'Placement Officer', 'Company Website', 'Company Location', 'Company Contact', 'Company Contact Person'], ['Company Name', 'Placement Officer', 'Company Website', 'Company Contact'], ['Company Name', 'Company Contact Person', 'Company Location'], ['Company Name', 'Placement Officer'], ['Company Name', 'Company Location'], ['Company Name']],
   TPO_Log: [['TimeStamp', 'Roll Number', 'Job ID', 'Placement Officer', 'TPO Action Log'], ['TimeStamp', 'Roll Number', 'Job ID', 'Placement Officer', 'Status'], ['TimeStamp', 'Student Name', 'Job ID', 'Placement Officer', 'Status']],
   Placed_Students: [['Record Key']],
   Study_Materials: [['Material ID']],
