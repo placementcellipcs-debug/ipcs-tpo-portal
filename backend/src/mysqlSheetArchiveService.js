@@ -78,6 +78,26 @@ async function columnsFor(table) {
   catch (error) { columnCache.delete(table); throw error; }
   finally { columnCachePromises.delete(table); }
 }
+async function warmColumnCache(tableNames) {
+  const names = [...new Set((tableNames || []).filter(Boolean))];
+  const missing = names.filter(table => {
+    const cached = columnCache.get(table);
+    return !cached || Date.now() - cached.loadedAt >= SCHEMA_CACHE_TTL_MS;
+  });
+  if (!missing.length) return;
+  const [[db]] = await mysqlPool.query('SELECT DATABASE() AS name');
+  const placeholders = missing.map(() => '?').join(',');
+  const [rows] = await mysqlPool.query(
+    `SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (${placeholders})
+     ORDER BY TABLE_NAME, ORDINAL_POSITION`,
+    [db.name, ...missing],
+  );
+  const found = new Map(missing.map(table => [table, []]));
+  rows.forEach(row => found.get(row.TABLE_NAME)?.push(row.COLUMN_NAME));
+  const loadedAt = Date.now();
+  found.forEach((columns, table) => columnCache.set(table, { columns, loadedAt }));
+}
 const isHeaderless = cols => cols.length === 1 && cols[0] === '__headers_later__';
 async function records(tabName, offset = 0, limit = 1000000) {
   if (normalizeTab(tabName) === normalizeTab('Referral_Mailing_Log')) {
@@ -294,7 +314,33 @@ class MysqlSheetArchiveService {
 function makeSheet(info) { const sheet={ title:info.tab_name, sheetId:Math.abs([...info.tab_name].reduce((s,c)=>((s*31)+c.charCodeAt(0))|0,7)), headerValues:info.headers||[], _headerValues:info.headers||[], rowCount:info.imported_record_count+10, columnCount:(info.headers||[]).length, async loadHeaderRow(){const m=await manifest(this.title);this.headerValues=m.headers;this._headerValues=m.headers;return this.headerValues;}, async setHeaderRow(){throw new Error('MySQL table headers are fixed to source sheet headers.');}, async resize(){return this;}, async getRows(opts={}){const {headers,rows}=await records(this.title,Number(opts.offset)||0,opts.limit?Number(opts.limit):1000000);return rows.map((cells,i)=>makeRow(this,Number(opts.offset||0)+i+2,headers,cells));}, async addRow(v){return (await this.addRows([v]))[0];}, async addRows(vals){const data=(vals||[]).map(v=>Array.isArray(v)?v:this.headerValues.map(h=>v?.[h]??''));const x=await appendRows(this.title,data);return data.map((cells,i)=>makeRow(this,x.firstRow+i,this.headerValues,cells));}}; return sheet; }
 function makeRow(sheet,rowNumber,headers,cells){const row={_worksheet:sheet,_rawData:cells,rowNumber,get(k){return cells[headers.indexOf(k)]},assign(o){for(const[k,v]of Object.entries(o||{})){const i=headers.indexOf(k);if(i>=0)cells[i]=v??'';}return this;},toObject(){return makeFields(headers,cells)},async save(){await write(`${sheet.title}!A${rowNumber}`,cells);return this;},async delete(){return deleteRow(sheet.title,rowNumber);}};headers.forEach((h,i)=>{if(!h)return;Object.defineProperty(row,h,{enumerable:true,configurable:true,get(){return cells[i]??''},set(v){cells[i]=v??''}})});return row;}
 function createArchiveWorksheet(info){return makeSheet(info);}
-function createArchiveSpreadsheet(id='mysql:all') { const s={spreadsheetId:id,_rawProperties:null,_sheets:{},get sheetsByTitle(){return this._sheets},get sheetsByIndex(){return Object.values(this._sheets)},async loadInfo(){let items=await manifests();if(id==='mysql:assets'||id==='mysql:legacy-assets')items=items.filter(x=>groupFor(x.tab_name)==='assets');if(id==='mysql:design')items=items.filter(x=>groupFor(x.tab_name)==='design');this._sheets=Object.fromEntries(await Promise.all(items.map(async x=>[x.tab_name,createArchiveWorksheet(await manifest(x.tab_name))])));this._rawProperties={title:'IPCS Portal MySQL Tables'};return this;},async addSheet(o={}){return createArchiveWorksheet(await ensureTab(o.title));}};return s;}
+function createArchiveSpreadsheet(id='mysql:all') { const s={spreadsheetId:id,_rawProperties:null,_sheets:{},get sheetsByTitle(){return this._sheets},get sheetsByIndex(){return Object.values(this._sheets)},async loadInfo(){
+  // Loading worksheet metadata must not COUNT(*) every imported table. The
+  // portal reads the rows separately when it builds its cache, so those counts
+  // duplicated a full set of database round trips on every cold start.
+  const names = await tables();
+  const hidden = new Set(['EmailQuotaUsage_A_I','EmailQuotaUsage_J_R',...dashboardNames]);
+  let visibleNames = names.filter(name => !hidden.has(name));
+  if (id === 'mysql:assets' || id === 'mysql:legacy-assets') visibleNames = visibleNames.filter(name => groupFor(name) === 'assets');
+  if (id === 'mysql:design') visibleNames = visibleNames.filter(name => groupFor(name) === 'design');
+  const virtualNames = ['EmailQuotaUsage','Mail_Usage_Dashboard','Referral_Mailing_Log'];
+  if (id === 'mysql:all') visibleNames = [...visibleNames, ...virtualNames];
+  await warmColumnCache(names);
+  const byNormalizedName = new Map(names.map(name => [normalizeTab(name), name]));
+  const items = visibleNames.map(tab_name => {
+    if (normalizeTab(tab_name) === normalizeTab('Referral_Mailing_Log')) return { tab_name, headers: referralHeaders, imported_record_count: 0 };
+    if (normalizeTab(tab_name) === normalizeTab('Mail_Usage_Dashboard')) return { tab_name, headers: [], imported_record_count: 0 };
+    if (normalizeTab(tab_name) === normalizeTab('EmailQuotaUsage')) {
+      const left = columnCache.get(byNormalizedName.get(normalizeTab('EmailQuotaUsage_A_I')))?.columns || [];
+      const right = columnCache.get(byNormalizedName.get(normalizeTab('EmailQuotaUsage_J_R')))?.columns || [];
+      return { tab_name, headers: [...left, ...right], imported_record_count: 0 };
+    }
+    const actual = byNormalizedName.get(normalizeTab(tab_name)) || tab_name;
+    return { tab_name: actual, headers: columnCache.get(actual)?.columns || [], imported_record_count: 0 };
+  });
+  this._sheets = Object.fromEntries(items.map(info => [info.tab_name, createArchiveWorksheet(info)]));
+  this._rawProperties={title:'IPCS Portal MySQL Tables'};return this;
+},async addSheet(o={}){return createArchiveWorksheet(await ensureTab(o.title));}};return s;}
 const archiveReadConcurrency = () => Math.max(1, Math.min(8, Number(process.env.MYSQL_ARCHIVE_READ_CONCURRENCY) || 4));
 const mapWithConcurrency = async (items, limit, callback) => {
   const output = new Array(items.length);
