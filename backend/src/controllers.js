@@ -12916,7 +12916,7 @@ const getMonthlyReportRecipientDirectory = cache => {
     const status = normalizePlacementText(recipientValue(row, ['status', 'accountstatus', 'userstatus']));
     if (/(inactive|disabled|suspended|terminated|deleted|blocked|left|revoked)/.test(status)) return;
     const name = String(recipientValue(row, ['name', 'tponame', 'placementofficer', 'username', 'fullname']) || '').trim();
-    const position = String(recipientValue(row, ['position', 'designation', 'role', 'title']) || fallbackRole || 'Portal user').trim();
+    const position = String(recipientValue(row, ['role', 'portalrole', 'position', 'designation', 'title']) || fallbackRole || 'Portal user').trim();
     const branch = String(recipientValue(row, ['branch', 'sittingbranch', 'assignedbranch', 'assignedbranches', 'location']) || '').trim();
     const previous = byEmail.get(email);
     byEmail.set(email, previous ? {
