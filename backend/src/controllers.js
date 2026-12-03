@@ -12917,7 +12917,7 @@ const getMonthlyReportRecipientDirectory = cache => {
     if (/(inactive|disabled|suspended|terminated|deleted|blocked|left|revoked)/.test(status)) return;
     const name = String(recipientValue(row, ['name', 'tponame', 'placementofficer', 'username', 'fullname']) || '').trim();
     const position = String(recipientValue(row, ['role', 'portalrole', 'position', 'designation', 'title']) || fallbackRole || 'Portal user').trim();
-    const branch = String(recipientValue(row, ['branch', 'sittingbranch', 'assignedbranch', 'assignedbranches', 'location']) || '').trim();
+    const branch = String(recipientValue(row, ['assignedbranches', 'assignedbranch', 'branch', 'sittingbranch', 'location']) || '').trim();
     const previous = byEmail.get(email);
     byEmail.set(email, previous ? {
       ...previous,
@@ -12931,6 +12931,16 @@ const getMonthlyReportRecipientDirectory = cache => {
   return [...byEmail.values()].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 };
 const loadMonthlyReportRecipientDirectory = async cache => {
+  if (usesSheetTables()) {
+    const [contactData, userData] = await Promise.all([
+      MysqlSheetArchiveService.records('Contact'),
+      MysqlSheetArchiveService.records('User'),
+    ]);
+    return getMonthlyReportRecipientDirectory({
+      contacts: makeArchiveSheetRows('Contact', contactData),
+      users: makeArchiveSheetRows('User', userData),
+    });
+  }
   if (useMysqlTpoUserManagement() || useMysqlTpoAuth()) {
     const staff = await mysqlAdminUsers.listUsers({});
     return getMonthlyReportRecipientDirectory({
