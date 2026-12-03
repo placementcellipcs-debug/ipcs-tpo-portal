@@ -1988,6 +1988,50 @@ exports.getStudents = async (req, res) => {
     const roll = normalizePlacementText(getValByHeader(row, ['ipcsrollnumber', 'rollnumber', 'rollno', 'roll']));
     return roll || `name:${normalizePlacementText(getValByHeader(row, ['name', 'studentname', 'candidate']))}`;
   };
+  const placementHistoryByRoll = new Map();
+  const placementHistoryByStudent = new Map();
+  const addPlacementHistory = (index, key, item) => {
+    if (!key) return;
+    const entries = index.get(key) || [];
+    entries.push(item);
+    index.set(key, entries);
+  };
+  placementLogRows.forEach((record, index) => {
+    if (isTpoActionLog(record, getValByHeader) || normalizePlacementText(getValByHeader(record, ['status'])) !== 'placed') return;
+    const recordRoll = normalizePlacementText(getValByHeader(record, ['rollnumber', 'rollno', 'ipcsrollnumber', 'roll']));
+    const recordName = normalizePlacementText(getValByHeader(record, ['studentname', 'name']));
+    const recordBranch = normalizePlacementText(getValByHeader(record, ['branch', 'sittingbranch']));
+    let history = [];
+    try {
+      const rawHistory = getValByHeader(record, ['statushistory']);
+      history = Array.isArray(rawHistory) ? rawHistory : rawHistory ? JSON.parse(rawHistory) : [];
+    } catch { history = []; }
+    const placedEvent = Array.isArray(history)
+      ? [...history].reverse().find(entry => normalizePlacementText(entry?.status || entry?.newStatus) === 'placed')
+      : null;
+    const item = {
+      id: `TPO_Log:${record.rowNumber || index + 2}`,
+      company: getValByHeader(record, ['companyname', 'company']) || '',
+      position: getValByHeader(record, ['position', 'role', 'jobtitle']) || '',
+      placedAt: getValByHeader(record, ['dateplaced', 'placeddate', 'placementdate', 'placedat'])
+        || placedEvent?.changedAt || placedEvent?.occurredAt || placedEvent?.date || placedEvent?.timestamp
+        || getValByHeader(record, ['timestamp', 'date', 'time']) || '',
+    };
+    if (recordRoll) {
+      addPlacementHistory(placementHistoryByRoll, recordRoll, item);
+    }
+    if (!recordName) return;
+    const sameNameCandidates = (studentsByName.get(recordName) || []).filter(candidate => {
+      const candidateBranch = normalizePlacementText(getValByHeader(candidate, ['branch', 'sittingbranch']));
+      return !recordBranch || !candidateBranch || candidateBranch === recordBranch;
+    });
+    if (sameNameCandidates.length === 1) {
+      const candidate = sameNameCandidates[0];
+      const candidateRoll = normalizePlacementText(getValByHeader(candidate, ['ipcsrollnumber', 'rollnumber', 'rollno', 'roll']));
+      if (!recordRoll || !candidateRoll) addPlacementHistory(placementHistoryByStudent, getStudentKey(candidate), item);
+    }
+  });
+  const sortedPlacementHistory = history => [...(history || [])].sort((a, b) => String(b.placedAt || '').localeCompare(String(a.placedAt || '')));
   const getOpeningKey = row => {
     const company = normalizePlacementText(getValByHeader(row, ['companyname', 'company']));
     const position = normalizePlacementText(getValByHeader(row, ['position', 'role']));
@@ -2067,44 +2111,11 @@ exports.getStudents = async (req, res) => {
     if (!canViewStudentDirectoryDetails) return undefined;
     if (row?.sourceRecordOnly) return [];
     const studentRoll = normalizePlacementText(getValByHeader(row, ['ipcsrollnumber', 'rollnumber', 'rollno', 'roll']));
-    const studentName = normalizePlacementText(getValByHeader(row, ['name', 'studentname']));
-    const studentBranch = normalizePlacementText(getValByHeader(row, ['branch', 'sittingbranch']));
-    return placementLogRows.flatMap((record, index) => {
-      if (isTpoActionLog(record, getValByHeader) || normalizePlacementText(getValByHeader(record, ['status'])) !== 'placed') return [];
-      const recordRoll = normalizePlacementText(getValByHeader(record, ['rollnumber', 'rollno', 'ipcsrollnumber', 'roll']));
-      const recordName = normalizePlacementText(getValByHeader(record, ['studentname', 'name']));
-      const recordBranch = normalizePlacementText(getValByHeader(record, ['branch', 'sittingbranch']));
-      let isSameStudent = Boolean(studentRoll && recordRoll && studentRoll === recordRoll);
-      if (!isSameStudent && studentName && recordName === studentName && (!studentRoll || !recordRoll)) {
-        const branchMatches = !studentBranch || !recordBranch || studentBranch === recordBranch;
-        const sameNameCandidates = (studentsByName.get(recordName) || []).filter(candidate => {
-          const candidateBranch = normalizePlacementText(getValByHeader(candidate, ['branch', 'sittingbranch']));
-          return !recordBranch || !candidateBranch || recordBranch === candidateBranch;
-        });
-        isSameStudent = branchMatches && (sameNameCandidates.length === 1 ? sameNameCandidates[0] === row : false);
-      }
-      if (!isSameStudent) return [];
-
-      let history = [];
-      try {
-        const rawHistory = getValByHeader(record, ['statushistory']);
-        history = Array.isArray(rawHistory) ? rawHistory : rawHistory ? JSON.parse(rawHistory) : [];
-      } catch { history = []; }
-      const placedEvent = Array.isArray(history)
-        ? [...history].reverse().find(entry => normalizePlacementText(entry?.status || entry?.newStatus) === 'placed')
-        : null;
-      const placedAt = getValByHeader(record, ['dateplaced', 'placeddate', 'placementdate', 'placedat'])
-        || placedEvent?.changedAt || placedEvent?.occurredAt || placedEvent?.date || placedEvent?.timestamp
-        || getValByHeader(record, ['timestamp', 'date', 'time']) || '';
-      return [{
-        id: `TPO_Log:${record.rowNumber || index + 2}`,
-        company: getValByHeader(record, ['companyname', 'company']) || '',
-        position: getValByHeader(record, ['position', 'role', 'jobtitle']) || '',
-        placedAt,
-      }];
-    }).sort((a, b) => String(b.placedAt || '').localeCompare(String(a.placedAt || '')));
+    const indexed = studentRoll
+      ? placementHistoryByRoll.get(studentRoll) || placementHistoryByStudent.get(getStudentKey(row))
+      : placementHistoryByStudent.get(getStudentKey(row));
+    return sortedPlacementHistory(indexed);
   };
-
   (cache.students || []).forEach(row => {
     const branch = getValByHeader(row, ['branch']) || 'Unknown';
     const course = getValByHeader(row, ['course']) || 'Unknown';
@@ -5437,6 +5448,18 @@ exports.getReports = async (req, res) => {
     } catch(e) {}
   });
 
+  const activeReportTpos = isAdminReportUser
+    ? getHiringTpoOptions((cache.contacts || []).filter(row =>
+      getValByHeader(row, ['status', 'tpostatus']).trim().toLowerCase() === 'active'
+    )).map(tpo => ({
+      name: tpo.name,
+      userName: tpo.name,
+      email: tpo.email,
+      assignedBranches: tpo.branches,
+      status: tpo.status,
+    }))
+    : [];
+
   res.json({
     success: true,
     students,
@@ -5449,6 +5472,7 @@ exports.getReports = async (req, res) => {
     placementReportLogs,
     portalPlacementPending,
     tpoStats: tpoStatsList,
+    activeTpos: activeReportTpos,
     dataMeta: {
       lastRefreshAttemptAt: cache.cacheUpdatedAt || '',
       tpoLogSourceReadAt,

@@ -4,6 +4,18 @@ const mysqlPool = require('./mysqlPool');
 const text = value => String(value ?? '').normalize('NFKC').trim();
 const normalized = value => text(value).toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
 const compact = value => normalized(value).replace(/[^a-z0-9]/g, '');
+const DIRECTORY_ROWS_CACHE_TTL_MS = 15000;
+let directoryRowsCache = null;
+let directoryRowsCacheExpiresAt = 0;
+let directoryRowsCachePromise = null;
+let directoryRowsCacheGeneration = 0;
+
+function invalidateDirectoryRowsCache() {
+  directoryRowsCacheGeneration += 1;
+  directoryRowsCache = null;
+  directoryRowsCacheExpiresAt = 0;
+  directoryRowsCachePromise = null;
+}
 
 function parseJson(value) {
   if (!value) return {};
@@ -94,7 +106,24 @@ function applicationFields(row, history) {
   return fields;
 }
 
-async function loadDirectoryRows({ connection: suppliedConnection = null } = {}) {
+async function loadDirectoryRows({ connection: suppliedConnection = null, skipCache = false } = {}) {
+  if (!suppliedConnection && !skipCache && directoryRowsCache && directoryRowsCacheExpiresAt > Date.now()) return directoryRowsCache;
+  if (!suppliedConnection && !skipCache && directoryRowsCachePromise) return directoryRowsCachePromise;
+  if (!suppliedConnection && !skipCache) {
+    const generation = directoryRowsCacheGeneration;
+    const pendingLoad = loadDirectoryRows({ skipCache: true });
+    directoryRowsCachePromise = pendingLoad;
+    try {
+      const result = await pendingLoad;
+      if (generation === directoryRowsCacheGeneration) {
+        directoryRowsCache = result;
+        directoryRowsCacheExpiresAt = Date.now() + DIRECTORY_ROWS_CACHE_TTL_MS;
+      }
+      return result;
+    } finally {
+      if (directoryRowsCachePromise === pendingLoad) directoryRowsCachePromise = null;
+    }
+  }
   const ownsConnection = !suppliedConnection;
   const connection = suppliedConnection || await mysqlPool.getPool().getConnection();
   try {
@@ -317,6 +346,7 @@ async function updateStudentAccess({ studentId = '', rowNumber = 0, actor = {}, 
       ],
     );
     await connection.commit();
+    invalidateDirectoryRowsCache();
     return {
       studentId: row.student_id,
       vacancyAccess: text(nextFields[Object.keys(nextFields).find(key => compact(key) === 'vacancyopen') || 'Vacancy Open']),
@@ -427,7 +457,10 @@ async function updateStudentProfileFields({ rowNumber = 0, studentId = '', actor
       [crypto.randomUUID(), normalized(actor.email), row.student_id, text(requestId) || null,
         JSON.stringify({ changedFields: changedEntries.map(([header]) => header), source: 'tpo_student_directory_approval' })],
     );
-    if (ownsConnection) await connection.commit();
+    if (ownsConnection) {
+      await connection.commit();
+      invalidateDirectoryRowsCache();
+    }
     return { studentId: row.student_id, fields: nextFields };
   } catch (error) {
     if (ownsConnection) await connection.rollback().catch(() => {});
@@ -660,6 +693,7 @@ async function reviewStudentEditRequest({ requestId, decision, reviewer, decisio
         requestId, requestId, JSON.stringify({ studentProfileId: requests[0].student_profile_id, notes: text(decisionNotes).slice(0, 1000) })],
     );
     await connection.commit();
+    invalidateDirectoryRowsCache();
     return { requestId, status: decision === 'approve' ? 'Approved' : 'Rejected', executionMessage };
   } catch (error) {
     await connection.rollback().catch(() => {});
@@ -696,6 +730,6 @@ async function listPortalNotifications(email, limit = 20) {
 
 module.exports = {
   createStudentEditRequest, findStudent, listPortalNotifications, listStudentEditRequests,
-  loadDirectoryRows, lookupStudent, reviewStudentEditRequest, rowFromFields,
+  invalidateDirectoryRowsCache, loadDirectoryRows, lookupStudent, reviewStudentEditRequest, rowFromFields,
   updateStudentAccess, updateStudentProfileFields,
 };

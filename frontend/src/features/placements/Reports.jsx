@@ -281,13 +281,9 @@ export default function Reports() {
         setEvents(data.events || []);
         setPlacementReportLogs(Array.isArray(data.placementReportLogs) ? data.placementReportLogs : []);
         setTpoStatsData(data.tpoStats || []);
+        if (isSuperAdmin) setTpoList(Array.isArray(data.activeTpos) ? data.activeTpos : []);
         setAllBranchesList(uniqueBranches([...reportStudents, ...reportLogs, ...(Array.isArray(data.placementReportLogs) ? data.placementReportLogs : [])]
           .map(item => item?.branch)));
-        if (isSuperAdmin) {
-          const loggedTpos = [...new Set(reportLogs.map(placementOwnerValue).filter(Boolean))]
-            .map(name => ({ name, userName: name }));
-          setTpoList(current => current.length ? current : loggedTpos);
-        }
         if (data.dataMeta?.cacheRefreshInProgress && scheduleRetry(attempt)) return;
         setReportLoading(false);
       } catch (error) {
@@ -312,23 +308,15 @@ export default function Reports() {
   useEffect(() => {
     if (!isSuperAdmin) return undefined;
     let active = true;
-    const auxiliaryRequests = [
-      axios.get(`${API_BASE}/api/admin/users`, { params: { month: monthFilter } }),
-      axios.get(`${API_BASE}/api/admin/branches`)
-    ];
-    Promise.allSettled(auxiliaryRequests).then(([usersResult, branchesResult]) => {
+    axios.get(`${API_BASE}/api/admin/branches`).then(branchesResult => {
       if (!active) return;
-      if (usersResult.status === 'fulfilled' && usersResult.value?.data?.success) {
-        const tpos = (usersResult.value.data.users || []).filter(user => /tpo|placement officer/i.test(user.role || ''));
-        if (tpos.length) setTpoList(tpos);
-      }
-      if (branchesResult.status === 'fulfilled' && branchesResult.value?.data?.success) {
-        const branches = (branchesResult.value.data.branches || []).map(branch => branch.branch).filter(Boolean).sort((a, b) => a.localeCompare(b));
+      if (branchesResult?.data?.success) {
+        const branches = (branchesResult.data.branches || []).map(branch => branch.branch).filter(Boolean).sort((a, b) => a.localeCompare(b));
         if (branches.length) setAllBranchesList(current => uniqueBranches([...current, ...branches]));
       }
-    });
+    }).catch(() => {});
     return () => { active = false; };
-  }, [isSuperAdmin, monthFilter]);
+  }, [isSuperAdmin]);
 
   const getCourse = course => reportMainCourse(course) || 'Information technology (IT)';
   const matchesTpoStatsOwner = (stat, tpo) => {
