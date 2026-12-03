@@ -87,6 +87,7 @@ const defaultSpreadsheetIds = {
   placements: '1eSMP6u8G11ErXOYS1XTU0qR4RvyCNcFQtP19dHkNz5c',
   learning: '18alS1bVj33kZ8wX7VcQiwrPzLSfOyQWkc8fRooTD7Nk',
   operations: '1qLS3e0xJX0IVhNoGFGM8uPtet7mxI6QHzpz-AwfoBnI',
+  gamepal: '12RupXBnUo61InzNP9tWApVmDSY-h7QZCj6YAer_9jcs',
 };
 const configuredLearningSpreadsheetId = String(process.env.LEARNING_SPREADSHEET_ID || defaultSpreadsheetIds.learning).trim();
 // The previous academic controller used this workbook directly, so preserve
@@ -99,6 +100,7 @@ const spreadsheetGroupIds = {
   placements: String(process.env.PLACEMENT_SPREADSHEET_ID || defaultSpreadsheetIds.placements).trim(),
   learning: configuredLearningSpreadsheetId || legacySpreadsheetId,
   operations: String(process.env.OPERATIONS_SPREADSHEET_ID || defaultSpreadsheetIds.operations).trim(),
+  gamepal: String(process.env.GAMEPAL_SPREADSHEET_ID || defaultSpreadsheetIds.gamepal).trim(),
 };
 const learningUsesLegacySources = Boolean(legacySpreadsheetId) && configuredLearningSpreadsheetId === legacySpreadsheetId;
 
@@ -221,6 +223,7 @@ const sheetGroups = {
     'Issues', 'Contact', 'User', 'Branches', 'Mail', 'EmailQueue', 'EmailQuotaUsage', 'MailDeliveryAttempts', 'Mail_Usage_Dashboard', 'Mail_Usage_History', 'Security_Logs',
     'Auth_Sessions', 'Password_Reset_Tokens', 'Trainer/TL_Log', 'Placement_Audit_Log', 'TPO_Delete_Requests', 'Student_Edit_Requests'
   ],
+  gamepal: ['GamePal_Stats', 'GamePal_Logs', 'GamePal_Challenges', 'GamePal_Rooms', 'GamePal_Room_Members'],
 };
 const sheetGroupByNormalizedTitle = new Map(
   Object.entries(sheetGroups).flatMap(([group, titles]) => titles.map(title => [normalizeSheetTitle(title), group]))
@@ -257,6 +260,7 @@ const documentsByGroup = {
     ? uniqueDocuments([legacySpreadsheetId, legacyAcademicSpreadsheetId])
     : uniqueDocuments([configuredLearningSpreadsheetId]),
   operations: uniqueDocuments([spreadsheetGroupIds.operations]),
+  gamepal: uniqueDocuments([spreadsheetGroupIds.gamepal]),
 };
 const allDocuments = [...new Set(Object.values(documentsByGroup).flat())];
 const legacyAcademicOnlyLearningTabs = new Set([
