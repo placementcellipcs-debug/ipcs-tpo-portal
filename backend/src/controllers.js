@@ -12899,14 +12899,25 @@ const MONTHLY_REPORT_RAKESH_CC = 'rakesh@ipcsglobal.com';
 const isValidReportEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
 const getMonthlyReportRecipientDirectory = cache => {
   const byEmail = new Map();
+  const recipientValue = (row, aliases) => {
+    const sheetValue = getFirstNonEmptyValByHeader(row, aliases);
+    if (sheetValue) return sheetValue;
+    const normalizedAliases = new Set(aliases.map(normalizePlacementText));
+    for (const key of Object.keys(row || {}).filter(key => !key.startsWith('_'))) {
+      if (!normalizedAliases.has(normalizePlacementText(key))) continue;
+      const value = String(row[key] ?? '').trim();
+      if (value) return value;
+    }
+    return '';
+  };
   const addRecipient = (row, fallbackRole) => {
-    const email = String(getValByHeader(row, ['email', 'mailid', 'mail']) || '').trim().toLowerCase();
+    const email = String(recipientValue(row, ['email', 'mailid', 'mail']) || '').trim().toLowerCase();
     if (!isValidReportEmail(email) || [MONTHLY_TPO_REPORT_RECIPIENT, MONTHLY_REPORT_RAKESH_CC].includes(email)) return;
-    const status = normalizePlacementText(getValByHeader(row, ['status', 'accountstatus', 'userstatus']));
+    const status = normalizePlacementText(recipientValue(row, ['status', 'accountstatus', 'userstatus']));
     if (/(inactive|disabled|suspended|terminated|deleted|blocked|left|revoked)/.test(status)) return;
-    const name = String(getValByHeader(row, ['name', 'tponame', 'placementofficer', 'username', 'fullname']) || '').trim();
-    const position = String(getValByHeader(row, ['position', 'designation', 'role', 'title']) || fallbackRole || 'Portal user').trim();
-    const branch = String(getValByHeader(row, ['branch', 'sittingbranch', 'assignedbranch', 'assignedbranches', 'location']) || '').trim();
+    const name = String(recipientValue(row, ['name', 'tponame', 'placementofficer', 'username', 'fullname']) || '').trim();
+    const position = String(recipientValue(row, ['position', 'designation', 'role', 'title']) || fallbackRole || 'Portal user').trim();
+    const branch = String(recipientValue(row, ['branch', 'sittingbranch', 'assignedbranch', 'assignedbranches', 'location']) || '').trim();
     const previous = byEmail.get(email);
     byEmail.set(email, previous ? {
       ...previous,
