@@ -1638,9 +1638,17 @@ const placementOwnerMatchesUser = (owner, user) => {
     .some(identity => normalizePlacementText(identity) === normalizedOwner);
 };
 const placementDriveIdentityHeaders = ['driveid', 'drivename', 'eventid', 'title', 'companyname', 'company'];
+const generatedPlacementDriveId = row => {
+  const rowNumber = Number(row?.rowNumber);
+  return Number.isSafeInteger(rowNumber) && rowNumber >= 2 ? `DRK-${999 + rowNumber}` : '';
+};
 const getPlacementDriveIdentifiers = row => [...new Set(placementDriveIdentityHeaders
   .map(header => normalizePlacementText(getExactValByHeader(row, [header])))
-  .filter(Boolean))];
+  .filter(Boolean).concat(
+    getExactValByHeader(row, ['driveid', 'drive id', 'drive_id'])
+      ? []
+      : [normalizePlacementText(generatedPlacementDriveId(row))].filter(Boolean)
+  ))];
 const findPlacementDriveEvent = (events, reference) => {
   if (!reference) return null;
   const eventRows = (events || []).filter(event =>
@@ -1653,9 +1661,17 @@ const findPlacementDriveEvent = (events, reference) => {
       : [normalizePlacementText(reference)].filter(Boolean);
     if (!values.length) return null;
     const wanted = new Set(values);
-    const matches = eventRows.filter(event => eventAliases
-      .map(alias => normalizePlacementText(getExactValByHeader(event, [alias])))
-      .some(value => value && wanted.has(value)));
+    const matches = eventRows.filter(event => {
+      const eventValues = eventAliases
+        .map(alias => normalizePlacementText(getExactValByHeader(event, [alias])))
+        .filter(Boolean);
+      const aliasesIncludeDriveId = eventAliases.some(alias => ['driveid', 'drive id', 'drive_id'].includes(String(alias).toLowerCase()));
+      if (aliasesIncludeDriveId && !getExactValByHeader(event, ['driveid', 'drive id', 'drive_id'])) {
+        const generatedId = normalizePlacementText(generatedPlacementDriveId(event));
+        if (generatedId) eventValues.push(generatedId);
+      }
+      return eventValues.some(value => wanted.has(value));
+    });
     return matches.length === 1 ? matches[0] : matches.length > 1 ? false : null;
   };
 
@@ -11888,7 +11904,7 @@ exports.getDrives = async (req, res) => {
        const identifiers = getPlacementDriveIdentifiers(row);
        if (identifiers.length && type.toLowerCase().includes('drive')) {
          const eventInfo = {
-           driveId: getValByHeader(row, ['driveid', 'drivename']) || getValByHeader(row, ['title']) || getValByHeader(row, ['eventid']) || identifiers[0],
+           driveId: getValByHeader(row, ['driveid', 'drivename']) || generatedPlacementDriveId(row) || getValByHeader(row, ['title']) || getValByHeader(row, ['eventid']) || identifiers[0],
            tpo: getValByHeader(row, ['tpo', 'tponame', 'placementofficer']) || '',
            owner: getPlacementDriveOwner(row),
            ownedByUser: placementDriveOwnedByUser(row, user),
