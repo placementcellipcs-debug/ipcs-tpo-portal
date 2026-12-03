@@ -110,7 +110,7 @@ const respondWhileAssetDataLoads = res => {
   res.status(503).json({
     success: false,
     code: 'ASSET_DATA_LOADING',
-    message: 'Asset data is still syncing from the workbook. Please retry in a few seconds.'
+    message: 'Asset data is still syncing from the database. Please retry in a few seconds.'
   });
   return true;
 };
@@ -302,7 +302,7 @@ exports.registerAssetQrLabel = async (req, res) => {
     const saved = await appendAssetQrLabel({ assetId, createdBy: req.portalUser?.name || req.portalUser?.email || '' });
     if (!saved) return res.status(503).json({ success: false, message: 'The QR registry could not be updated, so the label was not prepared.' });
     await appendAssetActivity(req, { action: 'QR_LABEL_CREATED', entityType: 'Asset', entityId: assetId, branch, after: { qrVersion: 'PORTAL_LINK_V1' } });
-    refreshAssetCache();
+    await refreshAssetCache();
     return res.json({ success: true, message: 'The item label is ready.' });
   } catch (error) {
     return res.status(500).json({ success: false, message: `Could not create the QR label: ${error.message}` });
@@ -1041,7 +1041,7 @@ exports.addAsset = async (req, res) => {
     const followUpFailed = followUpResults.some(result => result.status === 'rejected');
     if (followUpFailed) console.error(`[ASSET REGISTER] Asset ${assetId} saved; a QR or activity follow-up could not be written.`);
 
-    refreshAssetCache();
+    await refreshAssetCache();
     res.status(201).json({
       success: true,
       assetId,
@@ -1056,7 +1056,7 @@ exports.addAsset = async (req, res) => {
   } catch (err) {
     console.error(err);
     if (assetRecordSaved) {
-      refreshAssetCache();
+      await refreshAssetCache();
       return res.status(201).json({ success: true, assetId, locationName, locationCreated, warning: `Asset ${assetId} was saved, but a follow-up record could not be completed. ${err.message}` });
     }
     if (locationCreated) {
@@ -1200,7 +1200,7 @@ exports.updateAsset = async (req, res) => {
       appendAssetHistory(req, { assetId, action: 'ASSET_UPDATED', before: previous, after, branch: asset.branch, remarks: locationCreated ? `Added location ${locationName}` : 'Asset details edited' }),
       appendAssetActivity(req, { action: 'ASSET_UPDATED', entityType: 'Asset', entityId: assetId, branch: asset.branch, before: previous, after })
     ]);
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, assetId, locationName, locationCreated, message: 'Asset details updated.', ...(auditWrites.every(Boolean) ? {} : { warning: 'The item changed, but one audit history record could not be saved. Check Activity history before closing this task.' }) });
   } catch (err) {
     res.status(err.status || 500).json({ success: false, message: err.message || 'Asset could not be updated.' });
@@ -1253,7 +1253,7 @@ exports.markAssetDamaged = async (req, res) => {
       appendAssetHistory(req, { assetId, action: 'ASSET_MARKED_DAMAGED', before: { status: previousStatus, condition: previousCondition }, after: { status: 'UNDER_MAINTENANCE', condition: 'DAMAGED', maintenanceId, issue }, branch, remarks: issue }),
       appendAssetActivity(req, { action: 'ASSET_MARKED_DAMAGED', entityType: 'Asset', entityId: assetId, branch, before: { status: previousStatus }, after: { status: 'UNDER_MAINTENANCE', condition: 'DAMAGED', maintenanceId, issue } })
     ]);
-    refreshAssetCache();
+    await refreshAssetCache();
     res.status(201).json({ success: true, maintenanceId, message: 'Item marked damaged and sent to maintenance.', ...(auditWrites.every(Boolean) ? {} : { warning: 'The damage ticket was opened, but one audit history record could not be saved. Check Activity history.' }) });
   } catch (err) {
     res.status(err.status || 500).json({ success: false, message: err.message || 'Damage report could not be saved.' });
@@ -1284,7 +1284,7 @@ exports.archiveAsset = async (req, res) => {
       appendAssetHistory(req, { assetId, action: 'ASSET_ARCHIVED', before, after: { status: 'ARCHIVED' }, branch, remarks: reason }),
       appendAssetActivity(req, { action: 'ASSET_ARCHIVED', entityType: 'Asset', entityId: assetId, branch, before, after: { status: 'ARCHIVED', reason } })
     ]);
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, message: 'Asset archived. Its record and history remain available.', ...(auditWrites.every(Boolean) ? {} : { warning: 'The item was archived, but one audit history record could not be saved. Check Activity history.' }) });
   } catch (err) {
     res.status(err.status || 500).json({ success: false, message: err.message || 'Asset could not be archived.' });
@@ -1574,7 +1574,7 @@ exports.assignAsset = async (req, res) => {
 
     await appendAssetActivity(req, { action: isReassignment ? 'ASSET_REASSIGNED' : 'ASSET_ASSIGNED', entityType: 'Asset', entityId: assetId, branch: assetBranch, before: { status: isReassignment ? 'ASSIGNED' : 'AVAILABLE' }, after: { status: 'ASSIGNED', employeeName } });
 
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, message: `Asset successfully ${isReassignment ? 'reassigned' : 'assigned'} to ${employeeName}.` });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -1663,7 +1663,7 @@ exports.returnAsset = async (req, res) => {
 
     await appendAssetActivity(req, { action: 'ASSET_RETURNED', entityType: 'Asset', entityId: assetId, branch: assetBranch, before: { status: 'ASSIGNED' }, after: { status: targetStatus, condition: conditionOnReturn || 'GOOD' } });
 
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, message: "Asset successfully returned and logged!" });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -1789,7 +1789,7 @@ exports.addInventory = async (req, res) => {
 
     await appendAssetActivity(req, { action: 'INVENTORY_CREATED', entityType: 'Inventory', entityId: itemId, branch: item.branch, after: { name: item.name, category: item.category, subcategory: item.subcategory, assetType: item.assetType, quantity, minimumQuantity } });
     
-    refreshAssetCache(); 
+    await refreshAssetCache();
     res.json({ success: true, message: "Item added to inventory!" });
   } catch (err) { 
     res.status(500).json({ success: false, message: err.message }); 
@@ -1852,7 +1852,7 @@ exports.updateStock = async (req, res) => {
 
     await appendAssetActivity(req, { action: `STOCK_${normalizedAction}`, entityType: 'Inventory', entityId: itemId, branch: itemRow.get(getH(iH, 'Branch')) || '', before: { quantity: currentQty }, after: { quantity: newQty, minimumQuantity: minQty } });
     
-    refreshAssetCache(); 
+    await refreshAssetCache();
     res.json({ success: true, message: `Stock successfully updated. New Quantity: ${newQty}` });
   } catch (err) { 
     res.status(500).json({ success: false, message: err.message }); 
@@ -1951,7 +1951,7 @@ exports.requestTransfer = async (req, res) => {
       appendAssetActivity(req, { action: 'TRANSFER_REQUESTED', entityType: 'Transfer', entityId: assetId, branch: currentBranch, before: { status: 'AVAILABLE', branch: currentBranch }, after: { status: 'TRANSFER_PENDING', destination: String(toBranch).trim(), transferId } })
     ]);
     
-    refreshAssetCache(); 
+    await refreshAssetCache();
     res.status(201).json({ success: true, transferId, message: 'Transfer request submitted for approval.' });
   } catch (err) { 
     res.status(500).json({ success: false, message: err.message }); 
@@ -2024,7 +2024,7 @@ exports.approveTransfer = async (req, res) => {
       appendAssetActivity(req, { action: 'TRANSFER_APPROVED', entityType: 'Transfer', entityId: assetId, branch: fromBranch, before: { status: 'PENDING' }, after: { status: 'IN_TRANSIT', transferId, destination: readTransfer('tobranch') } })
     ]);
 
-    refreshAssetCache(); 
+    await refreshAssetCache();
     res.json({ success: true, message: 'Transfer dispatched. The destination branch must confirm receipt.' });
   } catch (err) { 
     res.status(500).json({ success: false, message: err.message }); 
@@ -2084,7 +2084,7 @@ exports.rejectTransfer = async (req, res) => {
       updateAssetApproval({ requestId: transferId, decision: 'REJECTED', decidedBy: userName || '', decidedAt: timestamp, reason: String(reason).trim() }),
       appendAssetActivity(req, { action: 'TRANSFER_REJECTED', entityType: 'Transfer', entityId: assetId, branch: fromBranch, before: { status: 'PENDING' }, after: { status: 'REJECTED', transferId, reason: String(reason).trim() } })
     ]);
-    refreshAssetCache();
+    await refreshAssetCache();
     return res.json({ success: true, message: 'Transfer request rejected and the asset is available again.' });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -2144,7 +2144,7 @@ exports.receiveTransfer = async (req, res) => {
       });
     }
     await appendAssetActivity(req, { action: 'TRANSFER_RECEIVED', entityType: 'Transfer', entityId: assetId, branch: destination, before: { status: 'IN_TRANSIT' }, after: { status: 'COMPLETED', branch: destination, transferId } });
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, message: 'Receipt confirmed and asset branch updated.' });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 };
@@ -2217,7 +2217,7 @@ exports.reportMaintenance = async (req, res) => {
 
     await appendAssetActivity(req, { action: 'MAINTENANCE_REPORTED', entityType: 'Maintenance', entityId: ticketValues[getH(mH, 'Maintenance_ID')], branch: assetRow.get(getH(aH, 'Branch')) || '', before: { status: previousStatus }, after: { status: 'OPEN', issue: String(issue).trim(), assetId } });
 
-    refreshAssetCache();
+    await refreshAssetCache();
     res.status(201).json({ success: true, message: 'Maintenance ticket created.' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -2261,7 +2261,7 @@ exports.resolveMaintenance = async (req, res) => {
 
     await appendAssetActivity(req, { action: 'MAINTENANCE_COMPLETED', entityType: 'Maintenance', entityId: maintenanceId, branch: assetRow.get(getH(aH, 'Branch')) || '', before: { status: 'OPEN' }, after: { status: 'COMPLETED', cost: Number(cost), assetStatus: previousStatus === 'ASSIGNED' ? 'ASSIGNED' : 'AVAILABLE' } });
 
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, message: 'Maintenance completed and asset status restored.' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -2421,7 +2421,7 @@ exports.addLocation = async (req, res) => {
       [getH(h, 'Created_At')]: formatIndiaTimestamp()
     });
 
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, message: `Location '${locationName}' added successfully to ${branchName}!` });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 };
@@ -2447,7 +2447,7 @@ exports.addVendor = async (req, res) => {
       [getH(h, 'Created_At')]: formatIndiaTimestamp()
     });
 
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, message: `Vendor '${vendorName}' added successfully!` });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 };
@@ -2482,7 +2482,7 @@ exports.uploadAssetDocument = async (req, res) => {
       [getH(h, 'Uploaded_At')]: formatIndiaTimestamp()
     });
 
-    refreshAssetCache();
+    await refreshAssetCache();
     res.json({ success: true, message: "File uploaded successfully!", url: fileUrl });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 };
@@ -2540,7 +2540,7 @@ exports.disposeAsset = async (req, res) => {
     });
     await appendAssetActivity(req, { action: 'ASSET_RETIREMENT_REQUESTED', entityType: 'AssetApproval', entityId: cleanAssetId, branch: assetRow.get(getH(aH, 'Branch')) || '', before: { status: oldStatus }, after: { status: oldStatus, requestId, reason: cleanReason } });
 
-    refreshAssetCache();
+    await refreshAssetCache();
     return res.status(201).json({ success: true, requestId, message: 'Retirement request sent to Rakesh for approval. The item remains in the register until it is approved.' });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 };
@@ -2651,7 +2651,7 @@ exports.decideAssetApproval = async (req, res) => {
       entityType: 'AssetApproval', entityId: assetId, branch,
       before: { decision: 'PENDING' }, after: { decision, requestId, reason }
     });
-    refreshAssetCache();
+    await refreshAssetCache();
     return res.json({ success: true, message: decision === 'APPROVED' ? 'Retirement approved. The asset is now recorded as retired.' : 'Retirement request rejected. The asset remains active.' });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
