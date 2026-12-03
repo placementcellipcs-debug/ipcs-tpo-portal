@@ -2791,7 +2791,14 @@ const effectivePlacementJoiningStatus = row => {
   const stored = String(getValByHeader(row, ['joiningstatus']) || '').trim();
   // The selected value in this row's Joining Status cell is authoritative.
   // Only read the old checkboxes for legacy rows where it is still blank.
-  if (stored) return stored;
+  if (stored) {
+    // Legacy records may say "Pending" after a placement is recorded. In this
+    // context it means the student has not joined yet, so include it in the
+    // Pending Joining outcome instead of leaving the placement unclassified.
+    if (normalizePlacementText(stored) === 'pending'
+      && normalizePlacementText(getValByHeader(row, ['status'])) === 'placed') return 'Pending Joining';
+    return stored;
+  }
   // Preserve classifications saved by the earlier checkbox UI while moving
   // them into the single Joining Status dropdown on the next edit.
   if (normalizePlacementMarker(getValByHeader(row, ['multipleplacement']))) return 'Multiple Placement';
