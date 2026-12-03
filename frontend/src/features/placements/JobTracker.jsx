@@ -47,6 +47,15 @@ const dateInputValue = value => {
 };
 const isInterview = status => String(status || '').toLowerCase().includes('interview scheduled');
 const isFollowUp = status => /^(applied|pending|shortlisted|no response from student)$/i.test(String(status || '').trim());
+const isPositiveOutcome = status => /offer|placed|joined/i.test(String(status || ''));
+const statusMonthDate = record => {
+  if (isInterview(record.status)) return record.interviewDate || record.appliedAt;
+  if (isPositiveOutcome(record.status)) {
+    const outcomeHistory = [...(record.statusHistory || [])].reverse().find(entry => isPositiveOutcome(entry.status));
+    return record.datePlaced || outcomeHistory?.changedAt || record.appliedAt;
+  }
+  return record.appliedAt;
+};
 const getDrivePdf = url => {
   const value = String(url || '');
   const match = value.match(/(?:file\/d\/|id=|\/d\/)([\w-]{25,})/);
@@ -199,7 +208,7 @@ export default function JobTracker() {
     const text = query.trim().toLowerCase();
     const matchesQuery = !text || [record.name, record.roll, record.company, record.position, record.jobId, record.branch, record.course, record.remarks]
       .some(value => String(value || '').toLowerCase().includes(text));
-    const parsedDate = dateValue(record.appliedAt);
+    const parsedDate = dateValue(statusMonthDate(record));
     const recordMonth = parsedDate ? `${new Date(parsedDate).getFullYear()}-${String(new Date(parsedDate).getMonth() + 1).padStart(2, '0')}` : '';
     const matchesMonth = !month || recordMonth === month;
     const status = String(record.status || '');
@@ -213,12 +222,21 @@ export default function JobTracker() {
   }).sort((a, b) => dateValue(b.appliedAt) - dateValue(a.appliedAt)), [divisionRecords, query, month, filter]);
   const visibleGroups = useMemo(() => groupRecords(visibleRecords), [visibleRecords]);
   const getFilterCount = label => {
-    if (label === 'All records') return divisionRecords.length;
-    const candidates = divisionRecords.filter(record => !record.isEmptyDrive);
+    const text = query.trim().toLowerCase();
+    const scoped = divisionRecords.filter(record => {
+      const parsedDate = dateValue(statusMonthDate(record));
+      const recordMonth = parsedDate ? `${new Date(parsedDate).getFullYear()}-${String(new Date(parsedDate).getMonth() + 1).padStart(2, '0')}` : '';
+      const matchesMonth = !month || recordMonth === month;
+      const matchesQuery = !text || [record.name, record.roll, record.company, record.position, record.jobId, record.branch, record.course, record.remarks]
+        .some(value => String(value || '').toLowerCase().includes(text));
+      return matchesMonth && matchesQuery;
+    });
+    if (label === 'All records') return scoped.length;
+    const candidates = scoped.filter(record => !record.isEmptyDrive);
     if (label === 'Needs follow-up') return candidates.filter(record => isFollowUp(record.status)).length;
     if (label === 'Interviews') return candidates.filter(record => isInterview(record.status)).length;
     if (label === 'Incomplete details') return candidates.filter(record => !record.name || !record.email || !record.phone || !record.resume).length;
-    return candidates.filter(record => /offer|placed|joined/i.test(record.status)).length;
+    return candidates.filter(record => isPositiveOutcome(record.status)).length;
   };
   const upcomingInterviews = candidateRecords.filter(record => isInterview(record.status)).length;
   const followUps = candidateRecords.filter(record => isFollowUp(record.status)).length;
@@ -350,17 +368,18 @@ export default function JobTracker() {
         {notice && <motion.div className={`tracker-notice ${notice.tone}`} initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} role={notice.tone === 'error' ? 'alert' : 'status'}><span>{notice.tone === 'error' ? <WarningCircle size={18} /> : notice.tone === 'warning' ? <WarningCircle size={18} /> : <CheckCircle size={18} />}{notice.text}</span><button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message"><X size={16} /></button></motion.div>}
         {loadError && <div className="tracker-load-warning"><WarningCircle size={16} /> {loadError} <button type="button" onClick={() => { setLoading(true); reloadRecords().finally(() => setLoading(false)); }}>Retry</button></div>}
         {!loading && visibleRecords.length > 0 && <div className="tracker-origin-legend" aria-label="Current record section"><span className={`origin-${division}`}><i /> {division === 'drive' ? 'Drive registrations' : division === 'manual' ? 'Records explicitly marked Manual Add' : 'Student job applications'}</span></div>}
-        {loading ? <div className="tracker-state"><CircleNotch className="ph-spin" size={30} /><strong>Syncing {DIVISIONS.find(item => item.id === division)?.label.toLowerCase()}</strong><span>{division === 'application' ? 'Loading applicants for your openings…' : division === 'drive' ? 'Loading registrations for your placement drives…' : 'Loading manual additions made from your account…'}</span></div> : visibleGroups.length === 0 ? <div className="tracker-state"><div><MagnifyingGlass size={26} /></div><strong>{divisionRecords.length ? 'No matching records' : division === 'drive' ? 'No placement drive registrations yet' : division === 'manual' ? 'No manual additions yet' : 'No job applications yet'}</strong><span>{divisionRecords.length ? 'Change the filters or search terms.' : division === 'manual' ? 'Manual interview referrals you add will appear in this section only.' : division === 'drive' ? 'Registrations for placement drives created by your account will appear here.' : 'Students from any branch who applied to your openings will appear here.'}</span></div> : division === 'application' && (!selectedOpeningKey || !visibleGroups.some(group => group.key === selectedOpeningKey)) ? <div className="tracker-opening-tiles" aria-label="Job openings"><div className="tracker-tiles-intro"><div><strong>Select an opening</strong><span>Choose a Job ID to review applicants and update their progress.</span></div><span>{visibleGroups.length} openings</span></div>{visibleGroups.map((group, groupIndex) => {
-          const dueAt = dateValue(group.lastDate);
+        {loading ? <div className="tracker-state"><CircleNotch className="ph-spin" size={30} /><strong>Syncing {DIVISIONS.find(item => item.id === division)?.label.toLowerCase()}</strong><span>{division === 'application' ? 'Loading applicants for your openings…' : division === 'drive' ? 'Loading registrations for your placement drives…' : 'Loading manual additions made from your account…'}</span></div> : visibleGroups.length === 0 ? <div className="tracker-state"><div><MagnifyingGlass size={26} /></div><strong>{divisionRecords.length ? 'No matching records' : division === 'drive' ? 'No placement drive registrations yet' : division === 'manual' ? 'No manual additions yet' : 'No job applications yet'}</strong><span>{divisionRecords.length ? 'Change the filters or search terms.' : division === 'manual' ? 'Manual interview referrals you add will appear in this section only.' : division === 'drive' ? 'Registrations for placement drives created by your account will appear here.' : 'Students from any branch who applied to your openings will appear here.'}</span></div> : ['application', 'drive'].includes(division) && (!selectedOpeningKey || !visibleGroups.some(group => group.key === selectedOpeningKey)) ? <div className="tracker-opening-tiles" aria-label={division === 'drive' ? 'Placement drive tiles' : 'Job openings'}><div className="tracker-tiles-intro"><div><strong>{division === 'drive' ? 'Select a placement drive' : 'Select an opening'}</strong><span>{division === 'drive' ? 'Choose a drive to review its registrations and update student status.' : 'Choose a Job ID to review applicants and update their progress.'}</span></div><span>{visibleGroups.length} {division === 'drive' ? 'drives' : 'openings'}</span></div>{visibleGroups.map((group, groupIndex) => {
+          const tileDate = division === 'drive' ? group.driveDate : group.lastDate;
+          const dueAt = dateValue(tileDate);
           const overdue = dueAt && dueAt < Date.now() && new Date(dueAt).toDateString() !== new Date().toDateString();
           return <motion.button type="button" layout key={group.key} className="tracker-opening-tile" onClick={() => setSelectedOpeningKey(group.key)} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(groupIndex * .018, .14), duration: .18 }}>
-            <span className={`tracker-tile-due ${overdue ? 'overdue' : ''}`}><small>APPLICATION DUE DATE</small><strong>{group.lastDate ? prettyDate(group.lastDate) : 'Not provided'}</strong></span>
+            <span className={`tracker-tile-due ${overdue ? 'overdue' : ''}`}><small>{division === 'drive' ? 'DRIVE DATE' : 'APPLICATION DUE DATE'}</small><strong>{tileDate ? prettyDate(tileDate) : 'Not provided'}</strong></span>
             <span className="tracker-tile-company"><span className="tracker-opening-mark"><Buildings size={19} /></span><span><small>{group.jobId || 'Job ID unavailable'}</small><strong>{group.company}</strong><em>{group.position || 'Position not recorded'}</em></span></span>
-            <span className="tracker-tile-footer"><span><Users size={15} /> {group.records.length} {group.records.length === 1 ? 'applicant' : 'applicants'}</span><span>View applicants <ArrowRight size={15} /></span></span>
+            <span className="tracker-tile-footer"><span><Users size={15} /> {group.records.length} {division === 'drive' ? (group.records.length === 1 ? 'registration' : 'registrations') : (group.records.length === 1 ? 'applicant' : 'applicants')}</span><span>{division === 'drive' ? 'View registrations' : 'View applicants'} <ArrowRight size={15} /></span></span>
           </motion.button>;
         })}</div> : <div className="tracker-opening-list">
-          {visibleGroups.filter(group => division !== 'application' || !selectedOpeningKey || group.key === selectedOpeningKey).map((group, groupIndex) => <motion.section layout key={group.key} className={`tracker-opening-group origin-${group.originType}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(groupIndex * .025, .16), duration: .2 }}>
-            <header className="tracker-opening-header">{division === 'application' && <button type="button" className="tracker-back-openings" onClick={() => setSelectedOpeningKey('')}><CaretRight size={15} /> All openings</button>}<span className={`tracker-opening-mark ${group.originType}`}><Buildings size={19} /></span><div className="tracker-opening-copy"><span className="tracker-opening-kind">{group.originType === 'drive' ? 'PLACEMENT DRIVE' : group.originType === 'manual' ? 'MANUAL ADD' : 'JOB APPLICATION'}</span><h3>{group.company}</h3><p>{group.jobId && <code>{group.originType === 'manual' ? 'Manual Add' : group.jobId}</code>}{group.position && <span>{group.position}</span>}{group.lastDate && <span className="tracker-due-inline"><CalendarBlank size={13} /> Due {prettyDate(group.lastDate)}</span>}{group.driveDate && <span><CalendarBlank size={13} /> {prettyDate(group.driveDate)}</span>}{group.driveLocation && <span><MapPinLine size={13} /> {group.driveLocation}</span>}</p></div><div className="tracker-opening-count"><strong>{group.records.length}</strong><span>{group.records.length === 1 ? 'candidate' : 'candidates'}</span></div>{division !== 'application' && <button className="tracker-group-toggle" type="button" aria-label={`${collapsedGroups[group.key] ? 'Show' : 'Hide'} ${group.company} candidates`} aria-expanded={!collapsedGroups[group.key]} onClick={() => setCollapsedGroups(current => ({ ...current, [group.key]: !current[group.key] }))}>{collapsedGroups[group.key] ? <CaretRight size={17} weight="bold" /> : <CaretDown size={17} weight="bold" />}</button>}</header>
+          {visibleGroups.filter(group => !['application', 'drive'].includes(division) || !selectedOpeningKey || group.key === selectedOpeningKey).map((group, groupIndex) => <motion.section layout key={group.key} className={`tracker-opening-group origin-${group.originType}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(groupIndex * .025, .16), duration: .2 }}>
+            <header className="tracker-opening-header">{['application', 'drive'].includes(division) && <button type="button" className="tracker-back-openings" onClick={() => setSelectedOpeningKey('')}><CaretRight size={15} /> {division === 'drive' ? 'All drives' : 'All openings'}</button>}<span className={`tracker-opening-mark ${group.originType}`}><Buildings size={19} /></span><div className="tracker-opening-copy"><span className="tracker-opening-kind">{group.originType === 'drive' ? 'PLACEMENT DRIVE' : group.originType === 'manual' ? 'MANUAL ADD' : 'JOB APPLICATION'}</span><h3>{group.company}</h3><p>{group.jobId && <code>{group.originType === 'manual' ? 'Manual Add' : group.jobId}</code>}{group.position && <span>{group.position}</span>}{group.lastDate && <span className="tracker-due-inline"><CalendarBlank size={13} /> Due {prettyDate(group.lastDate)}</span>}{group.driveDate && <span><CalendarBlank size={13} /> {prettyDate(group.driveDate)}</span>}{group.driveLocation && <span><MapPinLine size={13} /> {group.driveLocation}</span>}</p></div><div className="tracker-opening-count"><strong>{group.records.length}</strong><span>{group.records.length === 1 ? 'candidate' : 'candidates'}</span></div>{!['application', 'drive'].includes(division) && <button className="tracker-group-toggle" type="button" aria-label={`${collapsedGroups[group.key] ? 'Show' : 'Hide'} ${group.company} candidates`} aria-expanded={!collapsedGroups[group.key]} onClick={() => setCollapsedGroups(current => ({ ...current, [group.key]: !current[group.key] }))}>{collapsedGroups[group.key] ? <CaretRight size={17} weight="bold" /> : <CaretDown size={17} weight="bold" />}</button>}</header>
             {!collapsedGroups[group.key] && <motion.div className="tracker-opening-candidates" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: .2 }}>{group.records.length === 0 ? <div style={{ padding: '18px 12px', color: '#8295ac', fontSize: '.7rem' }}>No students have registered for this drive yet.</div> : <><div className="tracker-list-header"><span>STUDENT</span><span>APPLIED / INTERVIEW</span><span>STATUS &amp; UPDATE</span><span>ACTIONS</span></div>
               {group.records.map(record => {
                 const edited = edits[record.recordKey] || {};
