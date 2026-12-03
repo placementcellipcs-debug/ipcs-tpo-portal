@@ -13152,12 +13152,38 @@ exports.sendMonthlyTpoReport = async (req, res) => {
     return monthlyReportMainCourse(getValByHeader(student, ['course', 'program'])) || 'Information technology (IT)';
   };
   const coursePlacementCounts = new Map(MONTHLY_REPORT_MAIN_COURSES.map(course => [course, 0]));
+  const reportBranchKey = value => normalizePlacementText(value).replace(/branch$/, '').trim();
+  const branchDirectoryLabels = new Map();
+  (cache.branches || []).forEach(row => {
+    const branch = String(getValByHeader(row, ['branch', 'branchname', 'name', 'sittingbranch']) || '').trim();
+    const key = reportBranchKey(branch);
+    if (key && !branchDirectoryLabels.has(key)) branchDirectoryLabels.set(key, branch);
+  });
+  const reportBranchLabel = value => {
+    const branch = String(value || '').trim();
+    if (!branch) return '';
+    return branchDirectoryLabels.get(reportBranchKey(branch)) || branch;
+  };
+  const reportAssignedBranches = isAdmin ? [] : [...new Set([
+    ...(Array.isArray(user.assignedBranchesArray) ? user.assignedBranchesArray : []),
+    ...String(user.assignedBranches || '').split(/[\n,;]+/),
+  ].map(reportBranchLabel).filter(branch => branch && !/^(?:all|all branches|global)$/i.test(branch)))];
   const branchCoursePlacementCounts = new Map();
   const branchPlacementCounts = new Map();
   const tpoPlacementRows = new Map();
+  const ensurePlacementBranch = branchValue => {
+    const branch = reportBranchLabel(branchValue);
+    if (!branch) return '';
+    if (!branchCoursePlacementCounts.has(branch)) {
+      branchCoursePlacementCounts.set(branch, new Map(MONTHLY_REPORT_MAIN_COURSES.map(mainCourse => [mainCourse, 0])));
+      branchPlacementCounts.set(branch, 0);
+    }
+    return branch;
+  };
+  reportAssignedBranches.forEach(ensurePlacementBranch);
   placementRows.forEach(row => {
     const course = placementMainCourse(row);
-    const branch = getValByHeader(row, ['branch', 'sittingbranch']) || 'Unspecified';
+    const branch = ensurePlacementBranch(getValByHeader(row, ['branch', 'sittingbranch'])) || 'Unspecified';
     const ownerKey = groupKey(row);
     const normalizedCourse = MONTHLY_REPORT_MAIN_COURSES.includes(course) ? course : 'Information technology (IT)';
     coursePlacementCounts.set(normalizedCourse, coursePlacementCounts.get(normalizedCourse) + 1);
@@ -13218,8 +13244,9 @@ exports.sendMonthlyTpoReport = async (req, res) => {
     total: branchPlacementCounts.get(branch) || 0
   })).sort((a, b) => a.branch.localeCompare(b.branch));
   const pendingByBranch = new Map();
+  reportAssignedBranches.forEach(branch => pendingByBranch.set(branch, new Map(MONTHLY_REPORT_MAIN_COURSES.map(mainCourse => [mainCourse, new Set()]))));
   pendingStudents.forEach((row, index) => {
-    const branch = getValByHeader(row, ['branch', 'sittingbranch']) || 'Unspecified';
+    const branch = reportBranchLabel(getValByHeader(row, ['branch', 'sittingbranch'])) || 'Unspecified';
     const course = monthlyReportMainCourse(getValByHeader(row, ['course', 'program'])) || 'Information technology (IT)';
     if (!pendingByBranch.has(branch)) pendingByBranch.set(branch, new Map(MONTHLY_REPORT_MAIN_COURSES.map(mainCourse => [mainCourse, new Set()])));
     const roll = normalizePlacementText(getValByHeader(row, ['rollnumber', 'rollno', 'ipcsrollnumber', 'roll']));
