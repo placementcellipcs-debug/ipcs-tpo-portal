@@ -37,11 +37,59 @@ const referralHeaders = ['Period','Branch','Idempotency Key','Status','Registere
 // loading several APIs at once otherwise consumes most of the MySQL pool on
 // metadata lookups before it can read any records.
 const SCHEMA_CACHE_TTL_MS = 5 * 60 * 1000;
+const RECORD_CACHE_TTL_MS = 15000;
+const RECORD_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const RECORD_CACHE_MAX_TABLE_BYTES = 8 * 1024 * 1024;
 let tableCache = null;
 let tableCacheLoadedAt = 0;
 let tableCachePromise = null;
 const columnCache = new Map();
 const columnCachePromises = new Map();
+const fullRecordsCache = new Map();
+const fullRecordsPromises = new Map();
+let fullRecordsCacheBytes = 0;
+const fullRecordsVersions = new Map();
+
+const recordsVersion = table => fullRecordsVersions.get(table) || 0;
+function invalidateFullRecordsCache(tabName = '') {
+  const key = normalizeTab(tabName);
+  const tablesToInvalidate = key
+    ? new Set([...fullRecordsCache.keys(), ...fullRecordsPromises.keys()].filter(table => normalizeTab(table) === key))
+    : new Set([...fullRecordsCache.keys(), ...fullRecordsPromises.keys()]);
+  tablesToInvalidate.forEach(table => {
+    const cached = fullRecordsCache.get(table);
+    if (cached) fullRecordsCacheBytes -= cached.bytes;
+    fullRecordsCache.delete(table);
+    fullRecordsPromises.delete(table);
+    fullRecordsVersions.set(table, recordsVersion(table) + 1);
+  });
+  if (!key) {
+    fullRecordsCache.clear();
+    fullRecordsPromises.clear();
+    fullRecordsCacheBytes = 0;
+  }
+}
+
+function cloneRows(rows) { return rows.map(row => [...row]); }
+
+function cacheFullRecords(table, headers, rows, version) {
+  if (version !== recordsVersion(table) || rows.length > 25000) return;
+  let bytes = 0;
+  for (const row of rows) {
+    for (const value of row) bytes += String(value ?? '').length * 2 + 8;
+    if (bytes > RECORD_CACHE_MAX_TABLE_BYTES) return;
+  }
+  const old = fullRecordsCache.get(table);
+  if (old) fullRecordsCacheBytes -= old.bytes;
+  fullRecordsCache.delete(table);
+  fullRecordsCache.set(table, { headers, rows, loadedAt: Date.now(), bytes });
+  fullRecordsCacheBytes += bytes;
+  while (fullRecordsCacheBytes > RECORD_CACHE_MAX_BYTES && fullRecordsCache.size) {
+    const [oldestTable, oldest] = fullRecordsCache.entries().next().value;
+    fullRecordsCache.delete(oldestTable);
+    fullRecordsCacheBytes -= oldest.bytes;
+  }
+}
 
 async function tables() {
   if (tableCache && Date.now() - tableCacheLoadedAt < SCHEMA_CACHE_TTL_MS) return tableCache;
@@ -118,8 +166,35 @@ async function records(tabName, offset = 0, limit = 1000000) {
   if (normalizeTab(tabName) === normalizeTab('Mail_Usage_Dashboard')) return { table: tabName, headers: [], rows: [] };
   const table = await tableFor(tabName), headers = await columnsFor(table);
   if (isHeaderless(headers)) return { table, headers: [], rows: [] };
-  const [rows] = await mysqlPool.query(`SELECT * FROM ${quote(table)} LIMIT ? OFFSET ?`, [Math.max(0, Math.min(Number(limit) || 0, 1000000)), Math.max(0, Number(offset) || 0)]);
-  return { table, headers, rows: rows.map(row => headers.map(h => row[h] ?? '')) };
+  const fullRead = Number(offset) === 0 && Number(limit) >= 1000000;
+  const cached = fullRead ? fullRecordsCache.get(table) : null;
+  if (cached && Date.now() - cached.loadedAt < RECORD_CACHE_TTL_MS) {
+    fullRecordsCache.delete(table);
+    fullRecordsCache.set(table, cached);
+    return { table, headers: [...cached.headers], rows: cloneRows(cached.rows) };
+  }
+  if (cached) {
+    fullRecordsCache.delete(table);
+    fullRecordsCacheBytes -= cached.bytes;
+  }
+  if (fullRead && fullRecordsPromises.has(table)) {
+    const rows = await fullRecordsPromises.get(table);
+    return { table, headers: [...headers], rows: cloneRows(rows) };
+  }
+  const version = recordsVersion(table);
+  const readPromise = (async () => {
+    const [result] = await mysqlPool.query(`SELECT * FROM ${quote(table)} LIMIT ? OFFSET ?`, [Math.max(0, Math.min(Number(limit) || 0, 1000000)), Math.max(0, Number(offset) || 0)]);
+    const values = result.map(row => headers.map(h => row[h] ?? ''));
+    if (fullRead) cacheFullRecords(table, headers, values, version);
+    return values;
+  })();
+  if (fullRead) fullRecordsPromises.set(table, readPromise);
+  try {
+    const rows = await readPromise;
+    return { table, headers, rows: cloneRows(rows) };
+  } finally {
+    if (fullRecordsPromises.get(table) === readPromise) fullRecordsPromises.delete(table);
+  }
 }
 async function values(range) {
   const p = parseRange(range);
@@ -195,6 +270,13 @@ async function replaceDashboardSections(matrix) {
   return { updatedRows: totalRows, updatedCells: totalRows, updatedRange: 'Mail_Usage_Dashboard!A1:ZZ100', operation: 'refresh' };
 }
 async function write(range, matrix, operation = 'update') {
+  const result = await writeRaw(range, matrix, operation);
+  const tabName = parseRange(range).tabName;
+  const virtual = ['EmailQuotaUsage', 'Mail_Usage_Dashboard'].includes(normalizeTab(tabName));
+  invalidateFullRecordsCache(virtual ? '' : tabName);
+  return result;
+}
+async function writeRaw(range, matrix, operation = 'update') {
   const p = parseRange(range), rows = Array.isArray(matrix?.[0]) ? matrix : [matrix || []];
   if (normalizeTab(p.tabName) === normalizeTab('Mail_Usage_Dashboard')) {
     if (p.startRow !== 1 || p.startColumn !== 0) throw new Error('Mail dashboard refreshes must start at A1 so all five imported sections can be replaced together.');
@@ -260,7 +342,7 @@ async function appendRows(tabName, inputRows) {
       set('ID',key);set('Category','ReferralLedger');set('EmailCategory','referral-monthly');set('Payload','');set('Context',JSON.stringify({referralMailLedger:record}));set('Status',record.Status||'SENDING');set('Attempts','0');set('NextAttemptAt','');set('CreatedAt',record['Updated At']||new Date().toISOString());set('UpdatedAt',record['Updated At']||new Date().toISOString());set('LastError',record.Error||'');set('Provider','internal');set('LogName',record.Branch||'');set('LogEmail',record.Recipient||'');set('MailType','Monthly student referral report');
       await mysqlPool.query(`INSERT INTO EmailQueue (${queueHeaders.map(quote).join(',')}) VALUES (${queueHeaders.map(()=>'?').join(',')})`,queueRow);
     }
-    const [[count]]=await mysqlPool.query("SELECT COUNT(*) AS n FROM EmailQueue WHERE Category='ReferralLedger'");return{firstRow:Number(count.n)+1,count:(inputRows||[]).length};
+    const [[count]]=await mysqlPool.query("SELECT COUNT(*) AS n FROM EmailQueue WHERE Category='ReferralLedger'");invalidateFullRecordsCache('EmailQueue');return{firstRow:Number(count.n)+1,count:(inputRows||[]).length};
   }
   const quotaVirtual = normalizeTab(tabName) === normalizeTab('EmailQuotaUsage');
   const quotaRightHasValues = row => (row || []).slice(9).some(value => String(value ?? '') !== '');
@@ -277,6 +359,7 @@ async function appendRows(tabName, inputRows) {
     const values = rows.map(row => headers.map((_, index) => String(row?.[index] ?? '')));
     const sql = `INSERT INTO ${quote(table)} (${headers.map(quote).join(',')}) VALUES ${values.map(() => `(${headers.map(() => '?').join(',')})`).join(',')}`;
     await mysqlPool.query(sql, values.flat());
+    invalidateFullRecordsCache('Placement_Audit_Log');
     return { firstRow: 0, count: values.length };
   }
   const lock = `portal-sheet-${normalizeTab(table)}`.slice(0,64), pool = mysqlPool.getPool(), conn = await pool.getConnection();
@@ -288,12 +371,13 @@ async function appendRows(tabName, inputRows) {
     const values = rows.map(row => headers.map((_,i)=>String(row?.[i + sourceOffset] ?? '')));
     const sql = `INSERT INTO ${quote(table)} (${headers.map(quote).join(',')}) VALUES ${values.map(()=>`(${headers.map(()=>'?').join(',')})`).join(',')}`;
     await conn.execute(sql, values.flat());
+    invalidateFullRecordsCache(table);
     return { firstRow: Number(count.n)+2, count: values.length };
   } finally { await conn.execute('SELECT RELEASE_LOCK(?)',[lock]).catch(()=>{}); conn.release(); }
 }
 async function append(range, input) { const p=parseRange(range), rows=Array.isArray(input?.[0])?input:[input||[]]; if(normalizeTab(p.tabName)===normalizeTab('EmailQuotaUsage')){const physical=p.startColumn<9?'EmailQuotaUsage_A_I':'EmailQuotaUsage_J_R';const local=p.startColumn<9?0:9;const inserted=await appendRows(physical,rows);return{updates:{updatedRows:inserted.count,updatedRange:`${physical}!${columnLabel(local)}${inserted.firstRow}`}};}const inserted=await appendRows(p.tabName, rows.map(row=>[...Array(p.startColumn).fill(''),...row])); return {updates:{updatedRows:inserted.count,updatedRange:`${p.tabName}!A${inserted.firstRow}`}}; }
 async function clear(range) { const p=parseRange(range), data=await records(p.tabName,Math.max(0,p.startRow-2),p.endRow?Math.max(0,p.endRow-p.startRow+1):1000000); const width=Math.max(1,(p.endColumn??data.headers.length-1)-p.startColumn+1); for(let i=0;i<data.rows.length;i++){const rowNum=p.startRow+i;if(rowNum===1)continue;const blanks=Array(width).fill('');await write(`${p.tabName}!${columnLabel(p.startColumn)}${rowNum}`,blanks,'clear');} return true; }
-async function deleteRow(tabName, rowNumber) { const data=await records(tabName,Number(rowNumber)-2,1); if (!data.rows.length) return false; const old=data.rows[0], pred=data.headers.map(h=>`${quote(h)} <=> ?`).join(' AND '); await mysqlPool.query(`DELETE FROM ${quote(data.table)} WHERE ${pred} LIMIT 1`,old); return true; }
+async function deleteRow(tabName, rowNumber) { const data=await records(tabName,Number(rowNumber)-2,1); if (!data.rows.length) return false; const old=data.rows[0], pred=data.headers.map(h=>`${quote(h)} <=> ?`).join(' AND '); await mysqlPool.query(`DELETE FROM ${quote(data.table)} WHERE ${pred} LIMIT 1`,old); invalidateFullRecordsCache(data.table); return true; }
 async function manifests() {
   const names=await tables();
   const hidden = new Set(['EmailQuotaUsage_A_I','EmailQuotaUsage_J_R',...dashboardNames]);
