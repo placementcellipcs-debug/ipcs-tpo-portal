@@ -327,7 +327,10 @@ export default function PlacedStudents() {
     if (isCourseSpecific && assignedCoursesArray[0] !== 'All') {
       if (!assignedCoursesArray.some(ac => getPlacementMainCourse(a.course) === ac)) return false;
     }
-    if (isTpo) return hasAssignedBranch(a.branch);
+    // The API already scopes TPO results to placements owned by this TPO,
+    // with a branch fallback only for legacy rows without an owner. Do not
+    // hide their placements again based on the student's branch here.
+    if (isTpo) return true;
     return hasAssignedBranch(a.branch);
   });
 

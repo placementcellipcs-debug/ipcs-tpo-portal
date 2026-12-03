@@ -10258,7 +10258,10 @@ exports.submitMou = async (req, res) => {
     const clientRow = await findClientByMouToken(sheet, signingToken);
     if (!clientRow) return res.status(404).json({ success: false, message: 'This signing link is invalid or has been replaced. Please ask IPCS to send a new MOU request.' });
     if ((getValByHeader(clientRow, ['documentstatus', 'docstatus']) || '').trim().toLowerCase() === 'completed') {
-      return res.status(409).json({ success: false, message: 'This agreement has already been submitted.' });
+      // Signing is idempotent: browsers may retry after a successful save when
+      // the completion response was lost. Report the saved state as success and
+      // do not upload the PDF or send a second completion email.
+      return res.json({ success: true, alreadyCompleted: true, emailSent: false, message: 'This agreement has already been signed and saved.' });
     }
 
     const uploadedFiles = Object.values(req.files || {}).flat();
