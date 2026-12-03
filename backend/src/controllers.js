@@ -2123,7 +2123,7 @@ exports.getStudents = async (req, res) => {
     if (hasPlacementBranchAccess(branch, placementUser)) {
       stats.total++;
       
-      let pStatus = (getValByHeader(row, ['placementstat', 'placementstatus']) || '').toString().trim();
+      let pStatus = getFirstNonEmptyValByHeader(row, ['placementstatus', 'placementstatsu', 'placementstat']);
       const rollKey = normalizePlacementText(getValByHeader(row, ['ipcsrollnumber', 'rollnumber', 'rollno', 'roll']));
       const nameKey = normalizePlacementText(getValByHeader(row, ['name', 'studentname']));
       const logHasPlacedStatus = (rollKey && !ambiguousStudentRolls.has(rollKey) && placedRolls.has(rollKey))
@@ -5271,7 +5271,7 @@ exports.getReports = async (req, res) => {
       branch: getValByHeader(row, ['branch']), 
       course: getValByHeader(row, ['course']), 
       status: getValByHeader(row, ['status']), 
-      placementStatus: isPlacedInTpoLog ? 'Placed' : getValByHeader(row, ['placementstat', 'placementstatus']),
+      placementStatus: isPlacedInTpoLog ? 'Placed' : getFirstNonEmptyValByHeader(row, ['placementstatus', 'placementstatsu', 'placementstat']),
       coursePercentage: getValByHeader(row, ['coursepercentage']),
       timestamp: getValByHeader(row, ['timestamp']) // 🚨 Added to plot the Area Chart applications
     });
@@ -5285,7 +5285,7 @@ exports.getReports = async (req, res) => {
     const branch = normalizePlacementText(getValByHeader(row, ['branch']));
     const placedInTpoLog = (roll && placedStudentRolls.has(roll))
       || (name && placedStudentNameBranches.has(`${name}|${branch}`));
-    const placementStatus = placedInTpoLog ? 'Placed' : getValByHeader(row, ['placementstat', 'placementstatus']);
+    const placementStatus = placedInTpoLog ? 'Placed' : getFirstNonEmptyValByHeader(row, ['placementstatus', 'placementstatsu', 'placementstat']);
     return count + (isPlacementEligiblePending(placementStatus, getValByHeader(row, ['coursepercentage'])) ? 1 : 0);
   }, 0);
   
@@ -13123,7 +13123,7 @@ exports.sendMonthlyTpoReport = async (req, res) => {
     const normalizedBranch = normalizePlacementText(branch);
     const status = (roll && placedRolls.has(roll)) || (name && placedNamesByBranch.has(`${name}|${normalizedBranch}`))
       ? 'Placed'
-      : getValByHeader(row, ['placementstatus', 'placementstat']);
+      : getFirstNonEmptyValByHeader(row, ['placementstatus', 'placementstatsu', 'placementstat']);
     if (isPlacementEligiblePending(status, getValByHeader(row, ['coursepercentage']))) pendingStudents.push(row);
   });
   const studentsByRoll = new Map();
@@ -13666,7 +13666,7 @@ exports.sendMonthlyBranchReport = async (req, res) => {
       const name = normalizePlacementText(getValByHeader(row, ['studentname', 'name']));
       const placed = (roll && allPlacedRollsByBranch.has(`${branch.key}|${roll}`))
         || (name && allPlacedNamesByBranch.has(`${branch.key}|${name}`));
-      const status = placed ? 'Placed' : getValByHeader(row, ['placementstatus', 'placementstat']);
+      const status = placed ? 'Placed' : getFirstNonEmptyValByHeader(row, ['placementstatus', 'placementstatsu', 'placementstat']);
       return isPlacementEligiblePending(status, getValByHeader(row, ['coursepercentage']));
     });
     const pendingCounts = Object.fromEntries(courseBuckets.map(bucket => [bucket, new Set()]));

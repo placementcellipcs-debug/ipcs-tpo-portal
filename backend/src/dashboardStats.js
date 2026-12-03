@@ -1,6 +1,14 @@
 const { normalizePlacementText, isTpoActionLog } = require('./placementRecords');
 const { isPlacedStatus, isPlacementEligiblePending } = require('./placementMetrics');
 
+const firstNonEmptyValue = (row, getValue, headers) => {
+  for (const header of headers) {
+    const value = getValue(row, [header]);
+    if (String(value ?? '').trim()) return value;
+  }
+  return '';
+};
+
 const isPlacementOutcome = (row, getValue) => {
   // Keep every real Placed event, including repeat placements. Audit snapshots
   // marked as TPO action logs are not separate placement events.
@@ -35,7 +43,9 @@ const calculateDashboardPlacementCounts = (students, placementRows, getValue, ca
     eligibleStudents.add(studentKey);
     const placedFromLog = (roll && placedStudentRolls.has(roll))
       || (name && branch && placedStudentNameBranches.has(`${name}|${branch}`));
-    const placementStatus = placedFromLog ? 'Placed' : getValue(row, ['placementstatus', 'placementstat']);
+    const placementStatus = placedFromLog
+      ? 'Placed'
+      : firstNonEmptyValue(row, getValue, ['placementstatus', 'placementstatsu', 'placementstat']);
     if (isPlacementEligiblePending(placementStatus, getValue(row, ['coursepercentage']))) pendingStudents.add(studentKey);
   });
 
