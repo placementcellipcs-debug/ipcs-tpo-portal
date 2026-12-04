@@ -31,11 +31,7 @@ const effectiveJoiningStatus = row => {
   return '';
 };
 const isPlacementTypeMarked = (row, type) => {
-  const legacyFlag = String(getVal(row, `${type}placement`) || '').trim();
-  // Dual/multiple are separate placement dimensions; retain their explicit
-  // Yes flags even when the joining dropdown says Joined or Not Joining.
-  return /^(yes|true|1|marked)$/i.test(legacyFlag)
-    || normalizePlacementText(effectiveJoiningStatus(row)) === `${type}placement`;
+  return normalizePlacementText(effectiveJoiningStatus(row)) === `${type}placement`;
 };
 const tpoDisplayName = tpo => String(tpo?.userName || tpo?.name || tpo?.email || tpo?.username || tpo?.loginId || tpo?.empId || tpo?.employeeId || 'Unassigned TPO').trim();
 const tpoIdentityValues = tpo => [tpo?.userName, tpo?.name, tpo?.email, tpo?.username, tpo?.loginId, tpo?.empId, tpo?.employeeId].map(normalizePlacementText).filter(Boolean);
@@ -363,9 +359,9 @@ export default function Reports() {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` === monthFilter;
   };
 
-  // Monthly reports group placements by when the TPO logged the placed row.
-  // DATE PLACED remains the actual placement date shown in the record.
-  const getPlacementDate = row => ['timestamp', 'date', 'dateplaced']
+  // Match the Sheets-era report month: DATE PLACED first, with the log date
+  // used only when DATE PLACED is blank.
+  const getPlacementDate = row => ['dateplaced', 'timestamp', 'date']
     .map(field => parsePortalDateTime(getVal(row, field)))
     .find(Boolean) || null;
   const checkPlacementMonth = row => checkMonth(getPlacementDate(row));
@@ -1077,7 +1073,7 @@ export default function Reports() {
 
         {dataMeta && <DataSourceStatus
           source="TPO_Log"
-          detail="Monthly targets count every canonical TPO_Log row with Status = Placed, including repeat placements. Action-history snapshots are excluded. The TPO log Timestamp assigns the report month; Date Placed remains the actual placement date."
+          detail="Monthly targets count every canonical TPO_Log row with Status = Placed, including repeat placements. Action-history snapshots are excluded. Date Placed assigns the report month; TPO_Log Timestamp or Date is used only when Date Placed is blank."
           health={targetLogHealthy}
           lastSyncedAt={targetLogLastSyncedAt}
           lastAttemptAt={dataMeta.lastRefreshAttemptAt}

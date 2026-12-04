@@ -2822,8 +2822,7 @@ const effectivePlacementJoiningStatus = row => {
   return stored;
 };
 const isMarkedPlacementType = (row, type) => {
-  return normalizePlacementText(effectivePlacementJoiningStatus(row)) === `${String(type || '').toLowerCase()}placement`
-    || normalizePlacementMarker(getValByHeader(row, [`${type}placement`]));
+  return normalizePlacementText(effectivePlacementJoiningStatus(row)) === `${String(type || '').toLowerCase()}placement`;
 };
 
 const appendTpoActionLog = async ({ changedAt, changedBy, studentName, studentContact, studentEmail, studentRoll, course, branch, qualification, resume, jobId, company, position, status, remarks, interviewDate, interviewTime, interviewVenue, datePlaced, packageLpa, joiningStatus, internationalPlacement, entrySource, actionType, actionDetails, historyEntry }) => {
@@ -13055,7 +13054,7 @@ exports.sendMonthlyTpoReport = async (req, res) => {
   const placementRows = sourceTpoLogs.filter(row => {
     if (isTpoActionLog(row, getValByHeader)) return false;
     if (normalizePlacementText(getValByHeader(row, ['status'])) !== 'placed') return false;
-    if (!isMonthDate(getFirstNonEmptyValByHeader(row, ['timestamp', 'date', 'dateplaced']))) return false;
+    if (!isMonthDate(getFirstNonEmptyValByHeader(row, ['dateplaced', 'timestamp', 'date']))) return false;
     if (isAdmin) return true;
     const owner = getPlacementTpoOwner(row);
     return placementOwnerMatchesUser(owner, user);
@@ -13249,8 +13248,8 @@ exports.sendMonthlyTpoReport = async (req, res) => {
   });
   const joinedPlacementCount = placementRows.filter(row => placementOutcome(getValByHeader(row, ['status']), effectivePlacementJoiningStatus(row)).joined).length;
   const notJoinedPlacementCount = placementRows.filter(row => placementOutcome(getValByHeader(row, ['status']), effectivePlacementJoiningStatus(row)).notJoined).length;
-  // Keep dual/multiple flags independent from the joining outcome: a student
-  // can be Joined or Not Joining and still have a dual/multiple placement.
+  // Joining Status is authoritative. For older records with a blank status,
+  // effectivePlacementJoiningStatus supplies the legacy flags.
   const dualPlacementCount = placementRows.filter(row => isMarkedPlacementType(row, 'dual')).length;
   const multiplePlacementCount = placementRows.filter(row => isMarkedPlacementType(row, 'multiple')).length;
   const pendingJoiningCount = placementRows.filter(row => normalizePlacementText(effectivePlacementJoiningStatus(row)) === 'pendingjoining').length;
@@ -13641,7 +13640,7 @@ exports.sendMonthlyBranchReport = async (req, res) => {
   const placementRows = (cache.tpoLogs || []).filter(row =>
     !isTpoActionLog(row, getValByHeader)
     && normalizePlacementText(getValByHeader(row, ['status'])) === 'placed'
-    && isMonthDate(getFirstNonEmptyValByHeader(row, ['timestamp', 'date', 'dateplaced']))
+    && isMonthDate(getFirstNonEmptyValByHeader(row, ['dateplaced', 'timestamp', 'date']))
   );
   const students = Array.isArray(cache.students) ? cache.students : [];
   const allPlacedRollsByBranch = new Set();
