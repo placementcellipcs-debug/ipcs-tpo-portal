@@ -2822,7 +2822,8 @@ const effectivePlacementJoiningStatus = row => {
   return stored;
 };
 const isMarkedPlacementType = (row, type) => {
-  return normalizePlacementText(effectivePlacementJoiningStatus(row)) === `${String(type || '').toLowerCase()}placement`;
+  return normalizePlacementText(effectivePlacementJoiningStatus(row)) === `${String(type || '').toLowerCase()}placement`
+    || normalizePlacementMarker(getValByHeader(row, [`${type}placement`]));
 };
 
 const appendTpoActionLog = async ({ changedAt, changedBy, studentName, studentContact, studentEmail, studentRoll, course, branch, qualification, resume, jobId, company, position, status, remarks, interviewDate, interviewTime, interviewVenue, datePlaced, packageLpa, joiningStatus, internationalPlacement, entrySource, actionType, actionDetails, historyEntry }) => {
@@ -13248,8 +13249,7 @@ exports.sendMonthlyTpoReport = async (req, res) => {
   });
   const joinedPlacementCount = placementRows.filter(row => placementOutcome(getValByHeader(row, ['status']), effectivePlacementJoiningStatus(row)).joined).length;
   const notJoinedPlacementCount = placementRows.filter(row => placementOutcome(getValByHeader(row, ['status']), effectivePlacementJoiningStatus(row)).notJoined).length;
-  // Joining Status is authoritative. For older records with a blank status,
-  // effectivePlacementJoiningStatus supplies the legacy flags.
+  // Dual and multiple checkboxes can be set alongside the joining outcome.
   const dualPlacementCount = placementRows.filter(row => isMarkedPlacementType(row, 'dual')).length;
   const multiplePlacementCount = placementRows.filter(row => isMarkedPlacementType(row, 'multiple')).length;
   const pendingJoiningCount = placementRows.filter(row => normalizePlacementText(effectivePlacementJoiningStatus(row)) === 'pendingjoining').length;

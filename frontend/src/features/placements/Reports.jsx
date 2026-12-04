@@ -31,7 +31,9 @@ const effectiveJoiningStatus = row => {
   return '';
 };
 const isPlacementTypeMarked = (row, type) => {
-  return normalizePlacementText(effectiveJoiningStatus(row)) === `${type}placement`;
+  const flag = String(getVal(row, `${type}placement`) || '').trim();
+  return /^(yes|true|1|marked)$/i.test(flag)
+    || normalizePlacementText(effectiveJoiningStatus(row)) === `${type}placement`;
 };
 const tpoDisplayName = tpo => String(tpo?.userName || tpo?.name || tpo?.email || tpo?.username || tpo?.loginId || tpo?.empId || tpo?.employeeId || 'Unassigned TPO').trim();
 const tpoIdentityValues = tpo => [tpo?.userName, tpo?.name, tpo?.email, tpo?.username, tpo?.loginId, tpo?.empId, tpo?.employeeId].map(normalizePlacementText).filter(Boolean);
