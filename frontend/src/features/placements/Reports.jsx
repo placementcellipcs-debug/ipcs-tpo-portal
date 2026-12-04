@@ -30,7 +30,13 @@ const effectiveJoiningStatus = row => {
   if (/^(yes|true|1|marked)$/i.test(String(getVal(row, 'dualplacement') || '').trim())) return 'Dual Placement';
   return '';
 };
-const isPlacementTypeMarked = (row, type) => normalizePlacementText(effectiveJoiningStatus(row)) === `${type}placement`;
+const isPlacementTypeMarked = (row, type) => {
+  const legacyFlag = String(getVal(row, `${type}placement`) || '').trim();
+  // Dual/multiple are separate placement dimensions; retain their explicit
+  // Yes flags even when the joining dropdown says Joined or Not Joining.
+  return /^(yes|true|1|marked)$/i.test(legacyFlag)
+    || normalizePlacementText(effectiveJoiningStatus(row)) === `${type}placement`;
+};
 const tpoDisplayName = tpo => String(tpo?.userName || tpo?.name || tpo?.email || tpo?.username || tpo?.loginId || tpo?.empId || tpo?.employeeId || 'Unassigned TPO').trim();
 const tpoIdentityValues = tpo => [tpo?.userName, tpo?.name, tpo?.email, tpo?.username, tpo?.loginId, tpo?.empId, tpo?.employeeId].map(normalizePlacementText).filter(Boolean);
 const reportTpoKey = tpo => normalizePlacementText(tpo?.email || tpo?.userName || tpo?.name || tpo?.username || tpo?.loginId || tpo?.empId || tpo?.employeeId);

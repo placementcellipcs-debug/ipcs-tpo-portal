@@ -2822,7 +2822,8 @@ const effectivePlacementJoiningStatus = row => {
   return stored;
 };
 const isMarkedPlacementType = (row, type) => {
-  return normalizePlacementText(effectivePlacementJoiningStatus(row)) === `${String(type || '').toLowerCase()}placement`;
+  return normalizePlacementText(effectivePlacementJoiningStatus(row)) === `${String(type || '').toLowerCase()}placement`
+    || normalizePlacementMarker(getValByHeader(row, [`${type}placement`]));
 };
 
 const appendTpoActionLog = async ({ changedAt, changedBy, studentName, studentContact, studentEmail, studentRoll, course, branch, qualification, resume, jobId, company, position, status, remarks, interviewDate, interviewTime, interviewVenue, datePlaced, packageLpa, joiningStatus, internationalPlacement, entrySource, actionType, actionDetails, historyEntry }) => {
@@ -13248,8 +13249,8 @@ exports.sendMonthlyTpoReport = async (req, res) => {
   });
   const joinedPlacementCount = placementRows.filter(row => placementOutcome(getValByHeader(row, ['status']), effectivePlacementJoiningStatus(row)).joined).length;
   const notJoinedPlacementCount = placementRows.filter(row => placementOutcome(getValByHeader(row, ['status']), effectivePlacementJoiningStatus(row)).notJoined).length;
-  // Dual and multiple counts come from the same Joining Status dropdown used
-  // for Joined and Not Joined. Legacy flags only provide a read fallback.
+  // Keep dual/multiple flags independent from the joining outcome: a student
+  // can be Joined or Not Joining and still have a dual/multiple placement.
   const dualPlacementCount = placementRows.filter(row => isMarkedPlacementType(row, 'dual')).length;
   const multiplePlacementCount = placementRows.filter(row => isMarkedPlacementType(row, 'multiple')).length;
   const pendingJoiningCount = placementRows.filter(row => normalizePlacementText(effectivePlacementJoiningStatus(row)) === 'pendingjoining').length;
