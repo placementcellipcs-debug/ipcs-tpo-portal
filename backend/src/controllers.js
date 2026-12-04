@@ -13055,7 +13055,7 @@ exports.sendMonthlyTpoReport = async (req, res) => {
   const placementRows = sourceTpoLogs.filter(row => {
     if (isTpoActionLog(row, getValByHeader)) return false;
     if (normalizePlacementText(getValByHeader(row, ['status'])) !== 'placed') return false;
-    if (!isMonthDate(getFirstNonEmptyValByHeader(row, ['dateplaced', 'timestamp', 'date']))) return false;
+    if (!isMonthDate(getFirstNonEmptyValByHeader(row, ['timestamp', 'date', 'dateplaced']))) return false;
     if (isAdmin) return true;
     const owner = getPlacementTpoOwner(row);
     return placementOwnerMatchesUser(owner, user);
@@ -13640,7 +13640,7 @@ exports.sendMonthlyBranchReport = async (req, res) => {
   const placementRows = (cache.tpoLogs || []).filter(row =>
     !isTpoActionLog(row, getValByHeader)
     && normalizePlacementText(getValByHeader(row, ['status'])) === 'placed'
-    && isMonthDate(getFirstNonEmptyValByHeader(row, ['dateplaced', 'timestamp', 'date']))
+    && isMonthDate(getFirstNonEmptyValByHeader(row, ['timestamp', 'date', 'dateplaced']))
   );
   const students = Array.isArray(cache.students) ? cache.students : [];
   const allPlacedRollsByBranch = new Set();

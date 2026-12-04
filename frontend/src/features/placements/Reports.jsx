@@ -361,9 +361,10 @@ export default function Reports() {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` === monthFilter;
   };
 
-  // Match the Sheets-era report month: DATE PLACED first, with the log date
-  // used only when DATE PLACED is blank.
-  const getPlacementDate = row => ['dateplaced', 'timestamp', 'date']
+  // November activity is grouped by the TPO log date so every November
+  // placement entry remains in November, even when its actual placement date
+  // is earlier. DATE PLACED remains the actual date shown on each record.
+  const getPlacementDate = row => ['timestamp', 'date', 'dateplaced']
     .map(field => parsePortalDateTime(getVal(row, field)))
     .find(Boolean) || null;
   const checkPlacementMonth = row => checkMonth(getPlacementDate(row));
@@ -1075,7 +1076,7 @@ export default function Reports() {
 
         {dataMeta && <DataSourceStatus
           source="TPO_Log"
-          detail="Monthly targets count every canonical TPO_Log row with Status = Placed, including repeat placements. Action-history snapshots are excluded. Date Placed assigns the report month; TPO_Log Timestamp or Date is used only when Date Placed is blank."
+          detail="Monthly targets count every canonical TPO_Log row with Status = Placed, including repeat placements. Action-history snapshots are excluded. TPO_Log Timestamp or Date assigns the report month; Date Placed remains the actual placement date."
           health={targetLogHealthy}
           lastSyncedAt={targetLogLastSyncedAt}
           lastAttemptAt={dataMeta.lastRefreshAttemptAt}
