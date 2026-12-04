@@ -357,7 +357,9 @@ export default function Reports() {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` === monthFilter;
   };
 
-  const getPlacementDate = row => ['dateplaced', 'timestamp', 'date']
+  // Monthly reports group placements by when the TPO logged the placed row.
+  // DATE PLACED remains the actual placement date shown in the record.
+  const getPlacementDate = row => ['timestamp', 'date', 'dateplaced']
     .map(field => parsePortalDateTime(getVal(row, field)))
     .find(Boolean) || null;
   const checkPlacementMonth = row => checkMonth(getPlacementDate(row));
@@ -468,11 +470,10 @@ export default function Reports() {
 
   placementLogs.forEach(log => {
     const b = canonicalBranch(getVal(log, 'branch'));
-    const dStr = getVal(log, 'dateplaced') || getVal(log, 'timestamp');
     const logTpoRaw = placementOwnerValue(log);
     const logTpo = normalizePlacementText(logTpoRaw);
 
-    if (branchTPO[b] && checkMonth(dStr)) {
+    if (branchTPO[b] && checkPlacementMonth(log)) {
       const outcome = placementOutcome(getVal(log, 'status'), effectiveJoiningStatus(log));
       if (outcome.placed) {
         
@@ -495,11 +496,10 @@ export default function Reports() {
   mainCourses.forEach(c => pipeline[c] = { placed: 0, joined: 0, offers: 0, notJoined: 0, pendingJoining: 0, dual: 0, multiple: 0 });
 
   placementLogs.forEach(log => {
-    const dStr = getVal(log, 'dateplaced') || getVal(log, 'timestamp');
     const logTpo = normalizePlacementText(placementOwnerValue(log));
     const hasAccessToLog = isSuperAdmin || !logTpo || myIdentities.includes(logTpo);
 
-    if (!checkMonth(dStr) || !hasAccessToLog) return;
+    if (!checkPlacementMonth(log) || !hasAccessToLog) return;
     
     const c = getPlacementCourse(log);
     if (!pipeline[c]) return;
@@ -559,8 +559,7 @@ export default function Reports() {
     // Joining Status from TPO Logs
     const logs = placementLogs.filter(log => {
        const logTpo = normalizePlacementText(placementOwnerValue(log));
-       const dStr = getVal(log, 'dateplaced') || getVal(log, 'timestamp');
-       return checkMonth(dStr) && tpoIdentities.includes(logTpo);
+       return checkPlacementMonth(log) && tpoIdentities.includes(logTpo);
     });
     
     const joined = logs.filter(log => placementOutcome(getVal(log, 'status'), effectiveJoiningStatus(log)).joined).length;
@@ -1072,7 +1071,7 @@ export default function Reports() {
 
         {dataMeta && <DataSourceStatus
           source="TPO_Log"
-          detail="Monthly targets count every canonical TPO_Log row with Status = Placed, including repeat placements. Action-history snapshots are excluded. Date Placed is used, then Timestamp if blank."
+          detail="Monthly targets count every canonical TPO_Log row with Status = Placed, including repeat placements. Action-history snapshots are excluded. The TPO log Timestamp assigns the report month; Date Placed remains the actual placement date."
           health={targetLogHealthy}
           lastSyncedAt={targetLogLastSyncedAt}
           lastAttemptAt={dataMeta.lastRefreshAttemptAt}
