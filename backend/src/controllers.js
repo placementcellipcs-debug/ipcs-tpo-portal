@@ -499,21 +499,23 @@ const getTpoEmailByName = (tpoName) => {
 };
 
 const getAssignedTpoEmail = (branch) => {
-  const cache = getCache();
-  if (!cache || !cache.contacts) return '';
-  const searchBranch = normalizeBranch(branch);
-  if (!searchBranch) return '';
+  return getAssignedTpoEmails(branch)[0] || '';
+};
 
-  for (let row of cache.contacts) {
+const getAssignedTpoEmails = (branch) => {
+  const cache = getCache();
+  if (!cache || !cache.contacts) return [];
+  const searchBranch = normalizeBranch(branch);
+  if (!searchBranch) return [];
+
+  const matching = cache.contacts.filter(row => {
     const branchKeys = branchScopeKeys([
       getValByHeader(row, ['assignedbranches']),
       getValByHeader(row, ['sittingbranch'])
     ]);
-    if (branchKeys.some(key => key === 'all' || key === 'allbranches' || key === normalizePlacementText(searchBranch))) {
-      return getValByHeader(row, ['mailid', 'email']);
-    }
-  }
-  return '';
+    return branchKeys.some(key => key === 'all' || key === 'allbranches' || key === normalizePlacementText(searchBranch));
+  });
+  return [...new Set(matching.map(row => getValByHeader(row, ['mailid', 'email']).trim()).filter(Boolean))];
 };
 
 const getBranchManagerEmail = (branch) => {
@@ -7493,7 +7495,8 @@ const eventNotificationRecipients = event => {
     const isAllBranches = /^(?:all|all branches|global)$/i.test(String(event.branch || '').trim());
     const branchContact = isAllBranches ? '' : getBranchManagerEmail(event.branch) || getAssignedTpoEmail(event.branch);
     to = isAllBranches ? getAllBranchManagerEmails() : [branchContact];
-    cc = [giftyEmail, getTpoEmailByName(event.tpo)];
+    const assignedTpos = isAllBranches ? getAllTpoEmails() : getAssignedTpoEmails(event.branch);
+    cc = [giftyEmail, getTpoEmailByName(event.tpo), ...assignedTpos];
   } else {
     to = [giftyEmail || senderEmail];
     cc = [ajithEmail, rakeshEmail];
@@ -7518,7 +7521,7 @@ const eventNotificationRecipientsMysql = async event => {
   let to; let cc; let bcc;
   if (eventType.includes('talentino')) {
     to = isAllBranches ? contacts.branchManagers : [contacts.branchManager || contacts.assignedTpo[0]];
-    cc = [giftyEmail, contacts.namedTpoEmail];
+    cc = [giftyEmail, contacts.namedTpoEmail, ...contacts.assignedTpo];
     bcc = [];
   } else {
     to = [giftyEmail];

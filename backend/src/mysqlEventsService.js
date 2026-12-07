@@ -237,11 +237,15 @@ async function eventRecipients({ branch = '', tpoName = '', includeAll = false, 
     const rows = [...userRows, ...contactRows].map(raw => {
       const email = field(raw, 'Email', 'Mail ID', 'Mail', 'Work Email');
       const name = field(raw, 'Name', 'TPO Name', 'Placement Officer', 'Username');
+      const contactTpoName = field(raw, 'TPO Name');
       const role = field(raw, 'Role', 'Portal Role');
       const position = field(raw, 'Position', 'Designation');
       const sittingBranch = field(raw, 'Sitting Branch', 'Sitting_Branch', 'Branch');
       const assignedBranches = field(raw, 'Assigned Branches', 'Assigned_Branches', 'Assigned Branch');
-      return { raw, email, name, role: normalize([role, position].filter(Boolean).join(' ')), sittingBranch, assignedBranches };
+      return {
+        raw, email, name, isContactTpo: Boolean(contactTpoName),
+        role: normalize([role, position].filter(Boolean).join(' ')), sittingBranch, assignedBranches
+      };
     }).filter(row => {
       const status = normalize(field(row.raw, 'Status', 'TPO Status'));
       return (!status || status === 'active') && row.email;
@@ -257,7 +261,9 @@ async function eventRecipients({ branch = '', tpoName = '', includeAll = false, 
       return assignments.includes(branchKey) || assignments.some(value => ['all', 'all branches'].includes(value));
     };
     const valid = values => [...new Set(values.map(emailOf).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)))];
-    const tpos = rows.filter(row => /\btpo\b|placement officer/.test(row.role));
+    // Contact rows identify placement officers by the `TPO Name` column; their
+    // HR Position can be a corporate designation and may not contain "TPO".
+    const tpos = rows.filter(row => row.isContactTpo || /\btpo\b|placement officer/.test(row.role));
     const managers = rows.filter(row => /branch manager/.test(row.role) || /\bbm\b/.test(row.role));
     const namedTpo = tpos.find(row => normalize(row.name).replace(/\s/g, '') === normalize(tpoName).replace(/\s/g, ''));
     return {
