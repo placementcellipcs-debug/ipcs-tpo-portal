@@ -223,75 +223,44 @@ async function setMailStatus({ eventKey, status, error = '', sentAt = '', connec
 
 async function eventRecipients({ branch = '', tpoName = '', includeAll = false, connection = null } = {}) {
   return withConnection(connection, async conn => {
-    const [rows] = await conn.execute(
-      `SELECT DISTINCT u.email, u.normalized_email, u.full_name, u.role, u.position_title, u.metadata,
-              b.normalized_name AS sitting_branch
-       FROM users u LEFT JOIN branches b ON b.id = u.sitting_branch_id
-       WHERE u.status = 'active' AND u.email IS NOT NULL
-         AND (LOWER(CONCAT_WS(' ', u.role, u.position_title,
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Role')),
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Position')),
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Designation')))) LIKE '%tpo%'
-           OR LOWER(CONCAT_WS(' ', u.role, u.position_title,
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Role')),
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Position')),
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Designation')))) LIKE '%placement officer%'
-           OR LOWER(CONCAT_WS(' ', u.role, u.position_title,
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Role')),
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Position')),
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Designation')))) LIKE '%branch manager%'
-           OR LOWER(CONCAT_WS(' ', u.role, u.position_title,
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Role')),
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Position')),
-                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Designation')))) = 'bm')
-       ORDER BY u.full_name`,
-    );
-    const emailOf = row => text(row.email || row.normalized_email);
-    const roleOf = row => {
-      const fields = parseJson(row.metadata).fields || {};
-      return normalize([
-        row.role, row.position_title,
-        field(fields, 'Role', 'Portal Role'),
-        field(fields, 'Position', 'Designation'),
-      ].filter(Boolean).join(' '));
-    };
-    const branchAssignmentsOf = row => {
-      const metadata = parseJson(row.metadata);
-      const fields = metadata.fields || {};
-      return [
-        row.sitting_branch,
-        metadata.rawSittingBranch,
-        ...(Array.isArray(metadata.rawAssignedBranches) ? metadata.rawAssignedBranches : [metadata.rawAssignedBranches]),
-        field(fields, 'Sitting Branch', 'Branch'),
-        field(fields, 'Assigned Branches', 'Assigned_Branches', 'Assigned Branch'),
-      ].flatMap(value => String(value || '').split(/[\n,;|]+/))
-        .map(value => normalize(value))
-        .filter(Boolean);
+    // Event notifications use the shared operations archive, whose production
+    // tables are the legacy `User` and `Contact` sheets. The normalized `users`
+    // migration table is not deployed in that database.
+    const [[userRows], [contactRows]] = await Promise.all([
+      conn.execute('SELECT * FROM `User`'),
+      conn.execute('SELECT * FROM `Contact`'),
+    ]);
+    const rows = [...userRows, ...contactRows].map(raw => {
+      const email = field(raw, 'Email', 'Mail ID', 'Mail', 'Work Email');
+      const name = field(raw, 'Name', 'TPO Name', 'Placement Officer', 'Username');
+      const role = field(raw, 'Role', 'Portal Role');
+      const position = field(raw, 'Position', 'Designation');
+      const sittingBranch = field(raw, 'Sitting Branch', 'Sitting_Branch', 'Branch');
+      const assignedBranches = field(raw, 'Assigned Branches', 'Assigned_Branches', 'Assigned Branch');
+      return { raw, email, name, role: normalize([role, position].filter(Boolean).join(' ')), sittingBranch, assignedBranches };
+    }).filter(row => {
+      const status = normalize(field(row.raw, 'Status', 'TPO Status'));
+      return (!status || status === 'active') && row.email;
+    });
+    const emailOf = row => row.email;
+    const branchAssignmentsOf = row => [row.sittingBranch, ...row.assignedBranches.split(/[\n,;|]+/)]
+      .map(value => normalize(value)).filter(Boolean);
+    const branchMatches = row => {
+      const branchKey = normalize(branch);
+      if (!branchKey) return includeAll;
+      const assignments = branchAssignmentsOf(row);
+      return assignments.includes(branchKey) || assignments.some(value => ['all', 'all branches'].includes(value));
     };
     const valid = values => [...new Set(values.map(emailOf).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)))];
-    const tpos = rows.filter(row => /\btpo\b|placement officer/.test(roleOf(row)));
-    const managers = rows.filter(row => /branch manager/.test(roleOf(row)) || /\bbm\b/.test(roleOf(row)));
-    const assigned = async candidateRows => {
-      const branchKey = normalize(branch);
-      if (!branchKey) return [];
-      const [assignedRows] = await conn.execute(
-        `SELECT DISTINCT u.normalized_email FROM users u
-         JOIN user_branch_assignments uba ON uba.user_id = u.id
-         JOIN branches b ON b.id = uba.branch_id
-         WHERE u.status = 'active' AND b.normalized_name = ?`, [branchKey],
-      );
-      const assignedEmails = new Set(assignedRows.map(row => normalize(row.normalized_email)));
-      return candidateRows.filter(row => assignedEmails.has(normalize(row.normalized_email))
-        || branchAssignmentsOf(row).includes(branchKey)
-        || branchAssignmentsOf(row).some(value => ['all', 'all branches'].includes(value)));
-    };
-    const namedTpo = tpos.find(row => normalize(row.full_name).replace(/\s/g, '') === normalize(tpoName).replace(/\s/g, ''));
+    const tpos = rows.filter(row => /\btpo\b|placement officer/.test(row.role));
+    const managers = rows.filter(row => /branch manager/.test(row.role) || /\bbm\b/.test(row.role));
+    const namedTpo = tpos.find(row => normalize(row.name).replace(/\s/g, '') === normalize(tpoName).replace(/\s/g, ''));
     return {
       tpos: valid(tpos),
-      branchManagers: valid(await assigned(managers)),
-      assignedTpo: valid(await assigned(tpos)),
+      branchManagers: valid(managers.filter(branchMatches)),
+      assignedTpo: valid(tpos.filter(branchMatches)),
       namedTpoEmail: namedTpo ? emailOf(namedTpo) : '',
-      branchManager: valid(await assigned(managers))[0] || '',
+      branchManager: valid(managers.filter(branchMatches))[0] || '',
     };
   });
 }

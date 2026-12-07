@@ -7736,7 +7736,7 @@ exports.addEvent = async (req, res) => {
     let mailOptions = null;
 
     if (evType.includes('placement drive')) {
-      const mysqlRecipients = mysqlEventMode ? await mysqlEvents.eventRecipients() : null;
+      const mysqlRecipients = mysqlEventMode ? await mysqlEvents.eventRecipients({ includeAll: true }) : null;
       const allTpos = mysqlEventMode ? mysqlRecipients.tpos : getAllTpoEmails();
       const allBMs = mysqlEventMode ? mysqlRecipients.branchManagers : getAllBranchManagerEmails();
       
