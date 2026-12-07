@@ -7659,9 +7659,13 @@ exports.addEvent = async (req, res) => {
 
     // 🚨 Check Branch Manager for Talentino BEFORE saving the event
     if (evType.includes('talentino')) {
-      if (useMysqlTpoUserManagement() || useMysqlTpoAuth()) {
-        const recipients = await mysqlEvents.eventRecipients({ branch });
-        talentinoBranchManagerEmail = recipients.branchManager || '';
+      if (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() === 'true') {
+        try {
+          const recipients = await mysqlEvents.eventRecipients({ branch });
+          talentinoBranchManagerEmail = recipients.branchManager || '';
+        } catch (lookupError) {
+          console.warn(`[TALENTINO] MySQL branch-manager lookup failed for ${branch}:`, lookupError.message);
+        }
       }
       talentinoBranchManagerEmail ||= getBranchManagerEmail(branch);
       if (!talentinoBranchManagerEmail) {

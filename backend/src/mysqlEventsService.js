@@ -255,6 +255,19 @@ async function eventRecipients({ branch = '', tpoName = '', includeAll = false, 
         field(fields, 'Position', 'Designation'),
       ].filter(Boolean).join(' '));
     };
+    const branchAssignmentsOf = row => {
+      const metadata = parseJson(row.metadata);
+      const fields = metadata.fields || {};
+      return [
+        row.sitting_branch,
+        metadata.rawSittingBranch,
+        ...(Array.isArray(metadata.rawAssignedBranches) ? metadata.rawAssignedBranches : [metadata.rawAssignedBranches]),
+        field(fields, 'Sitting Branch', 'Branch'),
+        field(fields, 'Assigned Branches', 'Assigned_Branches', 'Assigned Branch'),
+      ].flatMap(value => String(value || '').split(/[\n,;|]+/))
+        .map(value => normalize(value))
+        .filter(Boolean);
+    };
     const valid = values => [...new Set(values.map(emailOf).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)))];
     const tpos = rows.filter(row => /\btpo\b|placement officer/.test(roleOf(row)));
     const managers = rows.filter(row => /branch manager/.test(roleOf(row)) || /\bbm\b/.test(roleOf(row)));
@@ -269,7 +282,8 @@ async function eventRecipients({ branch = '', tpoName = '', includeAll = false, 
       );
       const assignedEmails = new Set(assignedRows.map(row => normalize(row.normalized_email)));
       return candidateRows.filter(row => assignedEmails.has(normalize(row.normalized_email))
-        || normalize(row.sitting_branch) === branchKey);
+        || branchAssignmentsOf(row).includes(branchKey)
+        || branchAssignmentsOf(row).some(value => ['all', 'all branches'].includes(value)));
     };
     const namedTpo = tpos.find(row => normalize(row.full_name).replace(/\s/g, '') === normalize(tpoName).replace(/\s/g, ''));
     return {
