@@ -52,7 +52,7 @@ export default function Events() {
   
   const [newEvent, setNewEvent] = useState({ 
     date: '', time: '', branch: 'All Branches',
-    type: 'Placement Drive', title: '', description: '', location: '', course: '', attendanceMode: 'Offline'
+    type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline'
   });
   const [posterFile, setPosterFile] = useState(null);
 
@@ -86,13 +86,13 @@ export default function Events() {
         const event = (response.data?.events || []).find(item => item.eventId === eventId);
         const status = String(event?.mailStatus || '').toUpperCase();
         if (status === 'SENT') {
-          setEventActionNotice({ type: 'success', message: 'Event saved and notification email sent.' });
+          setEventActionNotice({ type: 'success', message: 'Event saved. The email provider accepted the notification; inbox delivery is not confirmed.' });
           return;
         }
         if (status === 'FAILED') {
           setEventActionNotice({
             type: 'warning',
-            message: `Event saved, but the notification email failed: ${event.mailError || 'Check the Event sheet mail status.'}`
+            message: `Event saved, but the email service could not accept the notification: ${event.mailError || 'Check the event mail status.'}`
           });
           return;
         }
@@ -107,7 +107,7 @@ export default function Events() {
     }
     setEventActionNotice({
       type: 'warning',
-      message: 'Event saved. Email delivery is still pending; check the Event sheet Mail_Status column.'
+      message: 'Event saved. The email status is still pending; check again later. A provider acceptance does not confirm inbox delivery.'
     });
   };
 
@@ -138,6 +138,9 @@ export default function Events() {
     if (newEvent.type === 'Talentino' && newEvent.attendanceMode === 'Online' && (!newEvent.branch || /^all(?:\s+branches)?$/i.test(String(newEvent.branch).trim()))) {
       return alert('Choose a specific branch for an online Talentino session.');
     }
+    if (newEvent.type === 'Talentino' && newEvent.attendanceMode === 'Online' && !/^https?:\/\//i.test(String(newEvent.meetingLink || '').trim())) {
+      return alert('Enter the online session meeting link, starting with https://');
+    }
     
     setEventActionNotice(null);
     setIsSaving(true);
@@ -160,7 +163,7 @@ export default function Events() {
           type: res.data.mailStatus === 'FAILED' ? 'warning' : 'success',
           message: res.data.message || 'Event saved.'
         });
-        setNewEvent({ date: '', time: '', branch: 'All Branches', type: 'Placement Drive', title: '', description: '', location: '', course: '', attendanceMode: 'Offline' });
+        setNewEvent({ date: '', time: '', branch: 'All Branches', type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline' });
         setPosterFile(null);
         fetchEvents(); 
         if (res.data.mailStatus === 'PENDING') void monitorEventNotification(res.data.eventId);
@@ -530,7 +533,7 @@ export default function Events() {
               </div>
               <div className="form-group">
                 <label style={{ display: 'block', fontSize: '0.8rem', color: '#94a3b8', marginBottom: '5px', fontWeight: 'bold' }}>Event Location</label>
-                <input type="text" className="sleek-input" style={{ width: '100%' }} value={newEvent.location} onChange={e => setNewEvent({...newEvent, location: e.target.value})} placeholder={newEvent.type === 'Talentino' && newEvent.attendanceMode === 'Online' ? 'Meeting link or online platform' : 'e.g. Bangalore Branch'} />
+                <input type="text" className="sleek-input" style={{ width: '100%' }} value={newEvent.location} onChange={e => setNewEvent({...newEvent, location: e.target.value})} placeholder={newEvent.type === 'Talentino' && newEvent.attendanceMode === 'Online' ? 'Online platform (e.g. Google Meet)' : 'e.g. Bangalore Branch'} />
               </div>
             </div>
 
@@ -541,6 +544,14 @@ export default function Events() {
                   <option value="Offline">Offline · existing branch attendance</option>
                   <option value="Online">Online · student check-in for TPO review</option>
                 </select>
+              </div>
+            )}
+
+            {newEvent.type === 'Talentino' && newEvent.attendanceMode === 'Online' && (
+              <div className="form-group" style={{ marginBottom: '15px' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: '#94a3b8', marginBottom: '5px', fontWeight: 'bold' }}>Meeting Link *</label>
+                <input type="url" className="sleek-input" style={{ width: '100%' }} value={newEvent.meetingLink} onChange={e => setNewEvent(current => ({ ...current, meetingLink: e.target.value }))} placeholder="https://meet.google.com/..." required />
+                <small style={{ display: 'block', color: '#94a3b8', marginTop: '5px' }}>This link will appear in the event details, student Talentino page, and notification email.</small>
               </div>
             )}
 
@@ -622,6 +633,10 @@ export default function Events() {
                 </div>
                 <div style={{ color: '#cbd5e1', fontSize: '0.85rem', marginTop: '4px' }}>Branch: {String(viewEventModal.branch || 'Global')}</div>
               </div>
+              {viewEventModal.meetingLink && /^https?:\/\//i.test(String(viewEventModal.meetingLink)) && <div style={{ background: '#1e293b', padding: '15px', borderRadius: '12px', gridColumn: '1 / -1' }}>
+                <div style={{ fontSize: '0.7rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 'bold', marginBottom: '5px' }}>Online Meeting Link</div>
+                <a href={String(viewEventModal.meetingLink)} target="_blank" rel="noreferrer" style={{ color: '#7dd3fc', overflowWrap: 'anywhere' }}>Join meeting</a>
+              </div>}
               {viewEventModal.course && <div style={{ background: '#1e293b', padding: '15px', borderRadius: '12px' }}>
                 <div style={{ fontSize: '0.7rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 'bold', marginBottom: '5px' }}>Eligible Course</div>
                 <div style={{ color: '#fff', fontSize: '0.95rem', fontWeight: 600 }}>{String(viewEventModal.course)}</div>

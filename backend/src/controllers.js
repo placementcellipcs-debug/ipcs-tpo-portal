@@ -6806,10 +6806,12 @@ exports.reviewOnlineTalentinoAttendance = async (req, res) => {
     if (request.status.toLowerCase() !== 'pending') {
       return res.status(409).json({ success: false, message: `This request was already reviewed as ${request.status}.` });
     }
-    row.set('Status', decision === 'present' ? 'Present' : 'Absent');
-    row.set('Reviewed By', String(actor.name || actor.email || 'TPO').trim());
-    row.set('Reviewed At', formatIndiaTimestamp());
-    row.set('Reviewer Notes', String(req.body?.notes || '').trim().slice(0, 500));
+    row.assign({
+      Status: decision === 'present' ? 'Present' : 'Absent',
+      'Reviewed By': String(actor.name || actor.email || 'TPO').trim(),
+      'Reviewed At': formatIndiaTimestamp(),
+      'Reviewer Notes': String(req.body?.notes || '').trim().slice(0, 500)
+    });
     await row.save();
     onlineTalentinoAttendanceRowsCachedAt = 0;
     onlineTalentinoAttendanceRowsCache = null;
@@ -7115,6 +7117,16 @@ const ensureEventHeaders = async (sheet, titles) => {
   return [...(sheet.headerValues || [])];
 };
 
+const TALENTINO_MEETING_LINK_MARKER = '[[TALENTINO_MEETING_LINK]]';
+const extractTalentinoMeetingLink = value => {
+  const text = String(value || '');
+  const match = text.match(/\[\[TALENTINO_MEETING_LINK\]\]\s*(https?:\/\/[^\s<>"']+)/i)
+    || text.match(/https?:\/\/[^\s<>"']+/i);
+  return match ? match[1].replace(/[),.;]+$/, '') : '';
+};
+const cleanTalentinoDescription = value => String(value || '')
+  .replace(/\s*\[\[TALENTINO_MEETING_LINK\]\]\s*https?:\/\/[^\s<>"']+\s*/i, '\n')
+  .trim();
 const TALENTINO_SCHEDULE_FIELDS = [
   { key: 'date', header: 'Date of Talentino', aliases: ['dateoftalentino', 'date', 'sessiondate', 'dateoftheevent', 'timestamp'] },
   { key: 'tpo', header: 'Conducted By', aliases: ['conductedby', 'tpo', 'placementofficer', 'createdby'] },
@@ -7124,6 +7136,7 @@ const TALENTINO_SCHEDULE_FIELDS = [
   { key: 'title', header: 'Session Title', aliases: ['sessiontitle', 'title', 'topic'] },
   { key: 'time', header: 'Session Time', aliases: ['sessiontime', 'time', 'timeoftheevent', 'starttime'] },
   { key: 'location', header: 'Session Location', aliases: ['sessionlocation', 'location', 'venue', 'eventhappeningin'] },
+  { key: 'meetingLink', header: 'Meeting Link', aliases: ['meetinglink', 'sessionlink', 'joinlink'] },
   { key: 'description', header: 'Session Description', aliases: ['sessiondescription', 'description', 'descripation', 'notes'] },
   { key: 'attendanceMode', header: 'Attendance Mode', aliases: ['attendancemode', 'sessionmode', 'deliverymode', 'mode'] },
   { key: 'status', header: 'Session Status', aliases: ['sessionstatus', 'status'] }
@@ -7257,14 +7270,17 @@ const talentinoScheduleRowData = (event, sheet) => {
     eventId: event.eventId || event.eventKey || '',
     title: event.title || '',
     time: event.time || '',
-    location: event.location || '',
-    description: event.description || '',
+    location: event.attendanceMode === 'Online' ? (event.meetingLink || event.location || '') : (event.location || ''),
+    meetingLink: event.meetingLink || '',
+    description: [cleanTalentinoDescription(event.description), event.meetingLink ? `${TALENTINO_MEETING_LINK_MARKER} ${event.meetingLink}` : ''].filter(Boolean).join('\n'),
     attendanceMode: event.attendanceMode || 'Offline',
     status: event.status || 'Scheduled'
   };
   const rowData = {};
   TALENTINO_SCHEDULE_FIELDS.forEach(field => {
-    const header = findEventHeader(headers, field.aliases) || field.header;
+    const existingHeader = findEventHeader(headers, field.aliases);
+    if (field.key === 'meetingLink' && !existingHeader && usesSheetTables()) return;
+    const header = existingHeader || field.header;
     rowData[header] = values[field.key];
   });
   return rowData;
@@ -7403,7 +7419,10 @@ const ensureTalentinoScheduleBackfill = async () => {
 };
 
 const serializeEvent = row => {
-  if (row?.fields && row?.eventId) return {
+  if (row?.fields && row?.eventId) {
+    const description = row.description || '';
+    const meetingLink = row.meetingLink || extractTalentinoMeetingLink(description);
+    return {
     eventKey: row.eventKey || row.eventId,
     eventId: row.eventId,
     rowNumber: row.rowNumber || null,
@@ -7414,9 +7433,10 @@ const serializeEvent = row => {
     course: row.course,
     type: row.type,
     title: row.title,
-    description: row.description,
+    description: cleanTalentinoDescription(row.description || description),
     time: row.time,
     location: row.location,
+    meetingLink,
     attendanceMode: row.attendanceMode || row.attendanceModeLabel || 'Offline',
     poster: row.poster || row.posterLink || '',
     status: row.status || 'Scheduled',
@@ -7426,6 +7446,9 @@ const serializeEvent = row => {
     statusUpdatedBy: row.statusUpdatedBy || '',
     statusReason: row.statusReason || '',
   };
+  }
+  const description = getValByHeader(row, ['descripation', 'description']);
+  const meetingLink = getValByHeader(row, ['meeting link', 'meetinglink', 'session link', 'join link']) || extractTalentinoMeetingLink(description);
   return ({
   eventKey: getValByHeader(row, ['eventid']) || `row-${row?.rowNumber || ''}`,
   eventId: getValByHeader(row, ['eventid']),
@@ -7437,9 +7460,10 @@ const serializeEvent = row => {
   course: getValByHeader(row, ['course', 'eligiblecourse']),
   type: getExactEventValue(row, ['event', 'eventtype', 'type']) || getValByHeader(row, ['eventtype', 'event', 'type']),
   title: getValByHeader(row, ['title']),
-  description: getValByHeader(row, ['descripation', 'description']),
+  description: cleanTalentinoDescription(description),
   time: formatIndiaTime(getValByHeader(row, ['timeoftheevent', 'time'])),
   location: getValByHeader(row, ['eventhappeningin', 'location']),
+  meetingLink,
   attendanceMode: getValByHeader(row, ['attendancemode', 'sessionmode', 'deliverymode']) || 'Offline',
   poster: getValByHeader(row, ['posterlink', 'poster']),
   status: getExactEventValue(row, ['status']) || 'Scheduled',
@@ -7623,7 +7647,7 @@ exports.getEvents = async (req, res) => {
 // 🚨 RULES 1 & 2: TALENTINO & PLACEMENT DRIVE EVENTS (NEW ARCHITECTURE)
 // =========================================================
 exports.addEvent = async (req, res) => {
-  const { date: rawDate, tpo, branch: rawBranch, type, title, description, time: rawTime, location, userName } = req.body;
+  const { date: rawDate, tpo, branch: rawBranch, type, title, description, time: rawTime, location, meetingLink: rawMeetingLink, userName } = req.body;
   const authenticatedUser = req.portalUser || {};
   const eventTpo = isPlacementTrackerTpo(authenticatedUser) ? authenticatedUser.name || tpo : tpo;
   const eventCreator = authenticatedUser.name || authenticatedUser.email || userName || tpo;
@@ -7640,6 +7664,14 @@ exports.addEvent = async (req, res) => {
   const time = formatIndiaTime(rawTime);
   const attendanceMode = String(req.body?.attendanceMode || 'Offline').trim().toLowerCase() === 'online' ? 'Online' : 'Offline';
   const evType = (type || '').toLowerCase();
+  const meetingLink = String(rawMeetingLink || '').trim();
+  if (evType.includes('talentino') && attendanceMode === 'Online') {
+    let parsedMeetingLink;
+    try { parsedMeetingLink = new URL(meetingLink); } catch {}
+    if (!parsedMeetingLink || !['http:', 'https:'].includes(parsedMeetingLink.protocol)) {
+      return res.status(400).json({ success: false, message: 'Enter a valid online meeting link beginning with https:// or http://.' });
+    }
+  }
   const mysqlEventMode = useMysqlTpoEvents() && !evType.includes('talentino');
   let talentinoBranchManagerEmail = '';
   if (evType.includes('talentino') && attendanceMode === 'Online' && (!branch || /^all(?:\s+branches)?$/i.test(branch))) {
@@ -7692,9 +7724,10 @@ exports.addEvent = async (req, res) => {
       'Course': course,
       'Event': type, 
       'Title': title, 
-      'Descripation': description || '', 
+      'Descripation': [description || '', meetingLink ? `${TALENTINO_MEETING_LINK_MARKER} ${meetingLink}` : ''].filter(Boolean).join('\n'),
       'Time of the Event': time,
       'Event Happening in': location || '', 
+      'Meeting Link': meetingLink,
       'Attendance Mode': evType.includes('talentino') ? attendanceMode : '',
       'Poster Link': posterLink,
       'Event_ID': eventId,
@@ -7855,7 +7888,8 @@ exports.addEvent = async (req, res) => {
                 <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
                   <tr><td style="padding: 6px 0; color: #64748b; width: 35%;">Date:</td><td style="padding: 6px 0; color: #0f1523; font-weight: bold;">${date}</td></tr>
                   <tr><td style="padding: 6px 0; color: #64748b;">Time:</td><td style="padding: 6px 0; color: #0f1523; font-weight: bold;">${time || 'TBD'}</td></tr>
-                  <tr><td style="padding: 6px 0; color: #64748b;">${isOnlineTalentino ? 'Meeting link / platform:' : 'Location / Mode:'}</td><td style="padding: 6px 0; color: #0284c7; font-weight: bold;">${escapeEventHtml(location || (isOnlineTalentino ? 'Link to be shared by the TPO' : branch || 'Branch Venue'))}</td></tr>
+                  <tr><td style="padding: 6px 0; color: #64748b;">${isOnlineTalentino ? 'Platform:' : 'Location / Mode:'}</td><td style="padding: 6px 0; color: #0284c7; font-weight: bold;">${escapeEventHtml(location || (isOnlineTalentino ? 'Online session' : branch || 'Branch Venue'))}</td></tr>
+                  ${isOnlineTalentino ? `<tr><td style="padding: 6px 0; color: #64748b;">Meeting link:</td><td style="padding: 6px 0;"><a href="${escapeEventHtml(meetingLink)}" style="color: #0284c7; font-weight: bold;">Join online session</a></td></tr>` : ''}
                   <tr><td style="padding: 6px 0; color: #64748b;">Conducted By:</td><td style="padding: 6px 0; color: #0f1523;">${tpo}</td></tr>
                   <tr><td style="padding: 6px 0; color: #64748b; vertical-align: top;">Description:</td><td style="padding: 6px 0; color: #334155; white-space: pre-line;">${formattedDesc}</td></tr>
                 </table>
@@ -7967,7 +8001,7 @@ exports.addEvent = async (req, res) => {
     return res.json({
       success: true,
       message: mailOptions
-        ? `Event saved. Email notification is being attempted in the background.${scheduleSyncError ? ` Talentino schedule sync needs attention: ${scheduleSyncError}` : ''}`
+        ? `Event saved. The email provider response is pending; a provider acceptance does not confirm inbox delivery.${scheduleSyncError ? ` Talentino schedule sync needs attention: ${scheduleSyncError}` : ''}`
         : `Event saved.${scheduleSyncError ? ` Talentino schedule sync needs attention: ${scheduleSyncError}` : ''}`,
       mailStatus: mailOptions ? 'PENDING' : 'NOT_REQUIRED',
       eventId,
@@ -8055,7 +8089,7 @@ const updateEventStatus = async (req, res, nextStatus) => {
         success: true, emailSent, emailQueued, event: { ...updated.event, mailStatus, mailError: emailError },
         scheduleSynced: false, scheduleSyncError: '',
         message: emailSent
-          ? `Event ${nextStatus.toLowerCase()} and notification email sent.`
+          ? `Event ${nextStatus.toLowerCase()}; the email provider accepted the notification, but inbox delivery is not confirmed.`
           : emailQueued
             ? `Event ${nextStatus.toLowerCase()}; notification email queued for retry.`
             : emailReview
@@ -8177,7 +8211,7 @@ const updateEventStatus = async (req, res, nextStatus) => {
       scheduleSynced: String(event.type || '').toLowerCase().includes('talentino') && !scheduleSyncError,
       scheduleSyncError,
       message: `${emailSent
-        ? `Event ${nextStatus.toLowerCase()} and notification email sent.`
+        ? `Event ${nextStatus.toLowerCase()}; the email provider accepted the notification, but inbox delivery is not confirmed.`
         : emailQueued
           ? `Event ${nextStatus.toLowerCase()}; notification email queued for retry.`
           : emailReview

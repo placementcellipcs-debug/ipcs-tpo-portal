@@ -50,6 +50,11 @@ function toUtcDateTime(dateValue, timeValue) {
 function eventFromRow(row) {
   const metadata = parseJson(row.metadata);
   const fields = metadata.fields || {};
+  const rawDescription = field(fields, 'Descripation', 'Description');
+  const linkMatch = rawDescription.match(/\[\[TALENTINO_MEETING_LINK\]\]\s*(https?:\/\/[^\s<>"']+)/i)
+    || rawDescription.match(/https?:\/\/[^\s<>"']+/i);
+  const markerLink = (linkMatch?.[1] || linkMatch?.[0] || '').replace(/[),.;]+$/, '');
+  const meetingLink = field(fields, 'Meeting Link', 'Session Link', 'Join Link') || markerLink;
   return {
     id: text(row.id),
     eventKey: field(fields, 'Event_ID', 'Event ID', 'Drive ID') || text(metadata.externalEventId) || text(row.id),
@@ -61,9 +66,10 @@ function eventFromRow(row) {
     course: field(fields, 'Course', 'Eligible Course'),
     type: field(fields, 'Event', 'Event Type', 'Type') || 'GENERAL',
     title: text(row.title) || field(fields, 'Title', 'Event Title') || 'Event',
-    description: field(fields, 'Descripation', 'Description'),
+    description: rawDescription.replace(/\s*\[\[TALENTINO_MEETING_LINK\]\]\s*https?:\/\/[^\s<>"']+\s*/i, '\n').trim(),
     time: field(fields, 'Time of the Event', 'Time', 'Event Time'),
     location: text(row.location) || field(fields, 'Event Happening in', 'Location', 'Venue'),
+    meetingLink,
     poster: field(fields, 'Poster Link', 'Poster'),
     status: field(fields, 'Status') || 'Scheduled',
     mailStatus: field(fields, 'Mail_Status', 'Mail Status') || 'PENDING',
