@@ -7490,8 +7490,9 @@ const eventNotificationRecipients = event => {
   // Match the original event-creation audience: placement drives go to the
   // placement leads, TPOs, and branch managers; Talentino goes to its branch BM.
   if (eventType.includes('talentino')) {
-    const branchContact = getBranchManagerEmail(event.branch) || getAssignedTpoEmail(event.branch);
-    to = [branchContact];
+    const isAllBranches = /^(?:all|all branches|global)$/i.test(String(event.branch || '').trim());
+    const branchContact = isAllBranches ? '' : getBranchManagerEmail(event.branch) || getAssignedTpoEmail(event.branch);
+    to = isAllBranches ? getAllBranchManagerEmails() : [branchContact];
     cc = [giftyEmail, getTpoEmailByName(event.tpo)];
   } else {
     to = [giftyEmail || senderEmail];
@@ -7509,13 +7510,14 @@ const eventNotificationRecipients = event => {
 };
 
 const eventNotificationRecipientsMysql = async event => {
-  const contacts = await mysqlEvents.eventRecipients({ branch: event.branch, tpoName: event.tpo });
+  const isAllBranches = /^(?:all|all branches|global)$/i.test(String(event.branch || '').trim());
+  const contacts = await mysqlEvents.eventRecipients({ branch: event.branch, tpoName: event.tpo, includeAll: isAllBranches });
   const eventType = String(event.type || '').toLowerCase();
   const giftyEmail = 'gifty@ipcsglobal.com';
   const valid = values => [...new Set(values.map(value => String(value || '').trim()).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)))];
   let to; let cc; let bcc;
   if (eventType.includes('talentino')) {
-    to = [contacts.branchManager || contacts.assignedTpo[0]];
+    to = isAllBranches ? contacts.branchManagers : [contacts.branchManager || contacts.assignedTpo[0]];
     cc = [giftyEmail, contacts.namedTpoEmail];
     bcc = [];
   } else {
@@ -7528,6 +7530,17 @@ const eventNotificationRecipientsMysql = async event => {
   const ccList = valid(cc).filter(value => !toKeys.has(value.toLowerCase()));
   const ccKeys = new Set([...toKeys, ...ccList.map(value => value.toLowerCase())]);
   return { to: toList.join(','), cc: ccList.join(','), bcc: valid(bcc).filter(value => !ccKeys.has(value.toLowerCase())).join(',') };
+};
+
+const resolveEventNotificationRecipients = async event => {
+  if (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() === 'true') {
+    try {
+      return await eventNotificationRecipientsMysql(event);
+    } catch (error) {
+      console.warn('[EVENT] MySQL notification recipient lookup failed; trying the cached directory:', error.message);
+    }
+  }
+  return eventNotificationRecipients(event);
 };
 
 const escapeEventHtml = value => String(value || '').replace(/[&<>"']/g, character => ({
@@ -7665,6 +7678,7 @@ exports.addEvent = async (req, res) => {
   }
   const mysqlEventMode = useMysqlTpoEvents() && !evType.includes('talentino');
   let talentinoBranchManagerEmail = '';
+  let talentinoScheduledTpoEmail = '';
   if (evType.includes('talentino') && attendanceMode === 'Online' && (!branch || /^all(?:\s+branches)?$/i.test(branch))) {
     return res.status(400).json({ success: false, message: 'Choose one specific branch for an online Talentino session.' });
   }
@@ -7684,13 +7698,19 @@ exports.addEvent = async (req, res) => {
     if (evType.includes('talentino')) {
       if (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() === 'true') {
         try {
-          const recipients = await mysqlEvents.eventRecipients({ branch });
-          talentinoBranchManagerEmail = recipients.branchManager || '';
+          const isAllBranches = /^(?:all|all branches|global)$/i.test(branch);
+          const recipients = await mysqlEvents.eventRecipients({ branch, includeAll: isAllBranches });
+          talentinoBranchManagerEmail = isAllBranches
+            ? (recipients.branchManagers || []).join(',')
+            : recipients.branchManager || '';
+          talentinoScheduledTpoEmail = recipients.namedTpoEmail || '';
         } catch (lookupError) {
           console.warn(`[TALENTINO] MySQL branch-manager lookup failed for ${branch}:`, lookupError.message);
         }
       }
-      talentinoBranchManagerEmail ||= getBranchManagerEmail(branch);
+      talentinoBranchManagerEmail ||= /^(?:all|all branches|global)$/i.test(branch)
+        ? getAllBranchManagerEmails().join(',')
+        : getBranchManagerEmail(branch);
       if (!talentinoBranchManagerEmail) {
         return res.status(400).json({ 
           success: false, 
@@ -7841,7 +7861,7 @@ exports.addEvent = async (req, res) => {
       };
 
     } else if (evType.includes('talentino')) {
-      const scheduledTpoEmail = getTpoEmailByName(tpo);
+      const scheduledTpoEmail = talentinoScheduledTpoEmail || getTpoEmailByName(tpo);
       const bmMail = talentinoBranchManagerEmail || getBranchManagerEmail(branch);
       const isOnlineTalentino = attendanceMode === 'Online';
       
@@ -8113,7 +8133,7 @@ const updateEventStatus = async (req, res, nextStatus) => {
     if (currentStatus === 'cancelled') {
       return res.status(409).json({ success: false, message: 'This event is already cancelled and cannot be changed.' });
     }
-    const recipients = eventNotificationRecipients(event);
+    const recipients = await resolveEventNotificationRecipients(event);
     if (!recipients.to) {
       return res.status(400).json({ success: false, message: `No valid email recipient is configured for this ${event.type || 'event'} and branch. The event was not changed.` });
     }

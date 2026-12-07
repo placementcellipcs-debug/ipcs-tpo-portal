@@ -252,6 +252,7 @@ async function eventRecipients({ branch = '', tpoName = '', includeAll = false, 
     const branchMatches = row => {
       const branchKey = normalize(branch);
       if (!branchKey) return includeAll;
+      if (includeAll && ['all', 'allbranches', 'global'].includes(branchKey.replace(/\s+/g, ''))) return true;
       const assignments = branchAssignmentsOf(row);
       return assignments.includes(branchKey) || assignments.some(value => ['all', 'all branches'].includes(value));
     };
