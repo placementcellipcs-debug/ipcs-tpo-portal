@@ -224,18 +224,40 @@ async function setMailStatus({ eventKey, status, error = '', sentAt = '', connec
 async function eventRecipients({ branch = '', tpoName = '', includeAll = false, connection = null } = {}) {
   return withConnection(connection, async conn => {
     const [rows] = await conn.execute(
-      `SELECT DISTINCT u.email, u.normalized_email, u.full_name, REPLACE(LOWER(u.role), '_', ' ') AS role, b.normalized_name AS sitting_branch
+      `SELECT DISTINCT u.email, u.normalized_email, u.full_name, u.role, u.position_title, u.metadata,
+              b.normalized_name AS sitting_branch
        FROM users u LEFT JOIN branches b ON b.id = u.sitting_branch_id
        WHERE u.status = 'active' AND u.email IS NOT NULL
-         AND (REPLACE(LOWER(u.role), '_', ' ') LIKE '%tpo%'
-           OR REPLACE(LOWER(u.role), '_', ' ') LIKE '%placement officer%'
-           OR REPLACE(LOWER(u.role), '_', ' ') LIKE '%branch manager%')
+         AND (LOWER(CONCAT_WS(' ', u.role, u.position_title,
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Role')),
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Position')),
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Designation')))) LIKE '%tpo%'
+           OR LOWER(CONCAT_WS(' ', u.role, u.position_title,
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Role')),
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Position')),
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Designation')))) LIKE '%placement officer%'
+           OR LOWER(CONCAT_WS(' ', u.role, u.position_title,
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Role')),
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Position')),
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Designation')))) LIKE '%branch manager%'
+           OR LOWER(CONCAT_WS(' ', u.role, u.position_title,
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Role')),
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Position')),
+                JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.fields.Designation')))) = 'bm')
        ORDER BY u.full_name`,
     );
     const emailOf = row => text(row.email || row.normalized_email);
+    const roleOf = row => {
+      const fields = parseJson(row.metadata).fields || {};
+      return normalize([
+        row.role, row.position_title,
+        field(fields, 'Role', 'Portal Role'),
+        field(fields, 'Position', 'Designation'),
+      ].filter(Boolean).join(' '));
+    };
     const valid = values => [...new Set(values.map(emailOf).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)))];
-    const tpos = rows.filter(row => /tpo|placement officer/.test(row.role));
-    const managers = rows.filter(row => /branch manager/.test(row.role));
+    const tpos = rows.filter(row => /\btpo\b|placement officer/.test(roleOf(row)));
+    const managers = rows.filter(row => /branch manager/.test(roleOf(row)) || /\bbm\b/.test(roleOf(row)));
     const assigned = async candidateRows => {
       const branchKey = normalize(branch);
       if (!branchKey) return [];

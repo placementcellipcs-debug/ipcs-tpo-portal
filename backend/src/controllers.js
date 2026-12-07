@@ -522,12 +522,15 @@ const getBranchManagerEmail = (branch) => {
   if (!searchBranch) return '';
 
   for (let row of cache.users) {
-    const rawRole = getValByHeader(row, ['role']).toLowerCase().replace(/\s/g, '');
+    const roleText = [getValByHeader(row, ['role']), getValByHeader(row, ['position', 'designation'])]
+      .filter(Boolean).join(' ');
+    const rawRole = normalizePlacementText(roleText);
     const branchKeys = branchScopeKeys([
       getValByHeader(row, ['sittingbranch']),
       getValByHeader(row, ['assignedbranches'])
     ]);
-    if (rawRole.includes('branchmanager') && (branchKeys.includes(normalizePlacementText(searchBranch)) || searchBranch === 'all')) {
+    const isBranchManager = rawRole.includes('branchmanager') || /(^|[^a-z0-9])bm([^a-z0-9]|$)/i.test(roleText);
+    if (isBranchManager && (branchKeys.includes(normalizePlacementText(searchBranch)) || searchBranch === 'all')) {
       const email = String(getValByHeader(row, ['mailid', 'email']) || '').trim();
       if (email) return email;
     }
@@ -7638,6 +7641,7 @@ exports.addEvent = async (req, res) => {
   const attendanceMode = String(req.body?.attendanceMode || 'Offline').trim().toLowerCase() === 'online' ? 'Online' : 'Offline';
   const evType = (type || '').toLowerCase();
   const mysqlEventMode = useMysqlTpoEvents() && !evType.includes('talentino');
+  let talentinoBranchManagerEmail = '';
   if (evType.includes('talentino') && attendanceMode === 'Online' && (!branch || /^all(?:\s+branches)?$/i.test(branch))) {
     return res.status(400).json({ success: false, message: 'Choose one specific branch for an online Talentino session.' });
   }
@@ -7655,8 +7659,12 @@ exports.addEvent = async (req, res) => {
 
     // 🚨 Check Branch Manager for Talentino BEFORE saving the event
     if (evType.includes('talentino')) {
-      const bmCheck = getBranchManagerEmail(branch);
-      if (!bmCheck) {
+      if (useMysqlTpoUserManagement() || useMysqlTpoAuth()) {
+        const recipients = await mysqlEvents.eventRecipients({ branch });
+        talentinoBranchManagerEmail = recipients.branchManager || '';
+      }
+      talentinoBranchManagerEmail ||= getBranchManagerEmail(branch);
+      if (!talentinoBranchManagerEmail) {
         return res.status(400).json({ 
           success: false, 
           message: `Mail cannot be sent: No Branch Manager is available for the ${branch} branch.` 
@@ -7806,7 +7814,7 @@ exports.addEvent = async (req, res) => {
 
     } else if (evType.includes('talentino')) {
       const scheduledTpoEmail = getTpoEmailByName(tpo);
-      const bmMail = getBranchManagerEmail(branch);
+      const bmMail = talentinoBranchManagerEmail || getBranchManagerEmail(branch);
       const isOnlineTalentino = attendanceMode === 'Online';
       
       let toEmail = bmMail;
@@ -13055,7 +13063,7 @@ exports.sendMonthlyTpoReport = async (req, res) => {
   const placementRows = sourceTpoLogs.filter(row => {
     if (isTpoActionLog(row, getValByHeader)) return false;
     if (normalizePlacementText(getValByHeader(row, ['status'])) !== 'placed') return false;
-    if (!isMonthDate(getFirstNonEmptyValByHeader(row, ['timestamp', 'date', 'dateplaced']))) return false;
+    if (!isMonthDate(getFirstNonEmptyValByHeader(row, ['dateplaced', 'timestamp', 'date']))) return false;
     if (isAdmin) return true;
     const owner = getPlacementTpoOwner(row);
     return placementOwnerMatchesUser(owner, user);
@@ -13640,7 +13648,7 @@ exports.sendMonthlyBranchReport = async (req, res) => {
   const placementRows = (cache.tpoLogs || []).filter(row =>
     !isTpoActionLog(row, getValByHeader)
     && normalizePlacementText(getValByHeader(row, ['status'])) === 'placed'
-    && isMonthDate(getFirstNonEmptyValByHeader(row, ['timestamp', 'date', 'dateplaced']))
+    && isMonthDate(getFirstNonEmptyValByHeader(row, ['dateplaced', 'timestamp', 'date']))
   );
   const students = Array.isArray(cache.students) ? cache.students : [];
   const allPlacedRollsByBranch = new Set();
