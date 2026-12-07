@@ -4,15 +4,14 @@
 
 | Purpose | Portal sender key | Account |
 | --- | --- | --- |
-| Drive notices and reminders | `placement` | `placementcell.ipcs@gmail.com` |
+| Placement notices, reports, student messages, Talentino, and other portal mail | `placement` | `placementcell.ipcs@gmail.com` |
 | Company and MOU messages | `company` | `corporate.ipcs@gmail.com` |
 | Interviews and registration confirmations | `recruitment` | `interview.ipcs@gmail.com` |
-| Welcome, Talentino, and account messages | `portal` | `portal.ipcs@gmail.com` |
 | Shared fallback for any category | `fallback` | `giftyipcsglobal@gmail.com` |
 
-The address written as `interview\.ipcs@gmail.com` in the request is configured as `interview.ipcs@gmail.com`.
+Legacy `portal` sender requests are routed to the placement account for compatibility; no separate portal sender is configured.
 
-## 1. Prepare all five Google accounts
+## 1. Prepare the four configured Google accounts
 
 The account owner (or an administrator with access to each account) must authorize its own sender. The portal cannot create App Passwords or grant Google authorization on your behalf.
 
@@ -22,11 +21,11 @@ Do not put passwords or script secrets in source files, screenshots, or chat. St
 
 ## 2. Create one Apps Script deployment per account
 
-There is no email Apps Script project in the repository today. Use [apps-script/Code.gs](<apps-script/Code.gs>) as the source for separate email projects. Keep the existing Apps Script project and deployment untouched for now: the code you pasted includes Drive upload and password-reset behavior, and `config.js` still uses the existing deployment for file uploads. One email project cannot send as five unrelated Gmail accounts: each email deployment must run as the account that owns it.
+There is no email Apps Script project in the repository today. Use [apps-script/Code.gs](<apps-script/Code.gs>) as the source for separate email projects. Keep the existing Apps Script project and deployment untouched for now: the code you pasted includes Drive upload and password-reset behavior, and `config.js` still uses the existing deployment for file uploads. One email project cannot send as four unrelated Gmail accounts: each email deployment must run as the account that owns it.
 
 The pasted source contains several functions named `doPost`. If these are all in one Apps Script project (even if split across multiple `.gs` files), they conflict: a web app has one `doPost` entry point, so the code should be combined behind one dispatcher before replacing anything. Do not append the new `Code.gs` to that project. The safe setup is to create separate email projects from the supplied template and leave the current Drive/reset project in place. If you later choose to reuse the current placement deployment, first consolidate its Drive upload and password-reset routes with the new email action in a single `doPost` dispatcher and test all three operations.
 
-For each of the five accounts, do the following:
+For each of the four configured accounts, do the following:
 
 1. Sign in to that Gmail account and open [script.google.com](https://script.google.com/).
 2. Create a new standalone project. Replace its `Code.gs` contents with the repository file.
@@ -34,13 +33,15 @@ For each of the five accounts, do the following:
 4. In **Deploy → New deployment**, choose **Web app**. Set **Execute as** to **Me** (the account currently signed in). Set access to **Anyone** so the backend can call it; the endpoint rejects requests without the secret. If your Google account policy does not allow this access setting, ask the account/domain administrator to allow a server-to-server web app deployment.
 5. Authorize the requested mail and external-fetch permissions. `UrlFetchApp` is used only when an email attachment is a URL.
 6. Deploy and copy the URL ending in `/exec`. Do not use the `/dev` test URL in the backend.
-7. Repeat for placement, corporate, interview, portal, and Gifty fallback accounts. Use different secrets for all five deployments.
+7. Repeat for placement, corporate, interview, and Gifty fallback accounts. Use different secrets for all four deployments.
 
 The script has two actions. `quota` reports the executing account's current `MailApp.getRemainingDailyQuota()` value; `send` checks that value under a lock, then sends the message. `MailApp` sends from the account that owns the deployment.
 
 ## 3. Configure backend secrets
 
 Copy the relevant entries from [`.env.example`](<.env.example>) into `backend/.env` (local) or the production host's environment settings. Put each Apps Script `/exec` URL in the matching URL variable and the same secret you entered in that project's Script Properties in the matching `*_APPS_SCRIPT_SECRET` variable.
+
+In production, remove the obsolete `PORTAL_EMAIL`, `PORTAL_APP_PASSWORD`, `PORTAL_APPS_SCRIPT_URL`, and `PORTAL_APPS_SCRIPT_SECRET` settings. Talentino and other portal-category mail now use the `PLACEMENT_*` settings.
 
 Required variable pairs:
 
@@ -49,7 +50,6 @@ Required variable pairs:
 | Placement | `PLACEMENT_APP_PASSWORD` | `PLACEMENT_APPS_SCRIPT_URL` | `PLACEMENT_APPS_SCRIPT_SECRET` |
 | Corporate | `COMPANY_APP_PASSWORD` | `COMPANY_APPS_SCRIPT_URL` | `COMPANY_APPS_SCRIPT_SECRET` |
 | Interview | `INTERVIEW_APP_PASSWORD` | `INTERVIEW_APPS_SCRIPT_URL` | `INTERVIEW_APPS_SCRIPT_SECRET` |
-| Portal | `PORTAL_APP_PASSWORD` | `PORTAL_APPS_SCRIPT_URL` | `PORTAL_APPS_SCRIPT_SECRET` |
 | Gifty fallback | `FALLBACK_APP_PASSWORD` | `FALLBACK_APPS_SCRIPT_URL` | `FALLBACK_APPS_SCRIPT_SECRET` |
 
 NodeMailer requires the matching `*_APP_PASSWORD` to be present. Render Free web services block outbound SMTP on ports 25, 465, and 587, so SMTP cannot work on that plan even with valid credentials; see [Render's free service limits](https://render.com/docs/free). The current transport uses port 465.

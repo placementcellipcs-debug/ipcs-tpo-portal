@@ -1147,7 +1147,7 @@ exports.sendMonthlyReferralEmails = async ({ now = new Date(), period: requested
       const delivery = await sendMailAndLog({
         from: { name: 'IPCS Global · Student Relations' }, to: recipient, cc, subject, text: emailText,
         html: emailHtml
-      }, { name: `${branch} referral report`, email: recipient, type: 'Monthly student referral report', category: 'portal' }, {
+      }, { name: `${branch} referral report`, email: recipient, type: 'Monthly student referral report', category: 'placement' }, {
         idempotencyKey, relatedEntityType: 'monthly_referral_report', relatedEntityId: `${preview.period}:${branchKey}`
       });
       const status = delivery?.queued ? 'QUEUED' : 'SENT';
@@ -1180,7 +1180,7 @@ const sendMysqlInquiryMail = async (mailOptions, { category, name, email, type, 
 const sendEventMail = async (mailOptions, logDetails) => {
   // Talentino remains Sheet-backed until its schedule and attendance tables
   // are migrated, even when placement-drive events have moved to MySQL.
-  if (!useMysqlTpoEvents() || String(logDetails?.category || '').toLowerCase() === 'portal') return sendMailAndLog(mailOptions, logDetails);
+  if (!useMysqlTpoEvents() || /talentino/i.test(String(logDetails?.type || ''))) return sendMailAndLog(mailOptions, logDetails);
   if (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() !== 'true'
     || String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() !== 'true') {
     throw new Error('MySQL event notifications require MYSQL_ENABLED=true and MYSQL_EMAIL_ENABLED=true; no Sheets mail fallback was attempted.');
@@ -2456,7 +2456,7 @@ exports.updateStudent = async (req, res) => {
                 </div>
               </div>
             `;
-            sendMailAndLog({ from: `"IPCS Placement Cell" <${process.env.EMAIL_USER}>`, to: sEmail, subject: `Welcome to IPCS Placements! Your Profile is Active [Ref: ${refId}]`, html: html }, { name: sName, email: sEmail, type: 'Course Completion Welcome', category: 'portal' })
+            sendMailAndLog({ from: `"IPCS Placement Cell" <${process.env.EMAIL_USER}>`, to: sEmail, subject: `Welcome to IPCS Placements! Your Profile is Active [Ref: ${refId}]`, html: html }, { name: sName, email: sEmail, type: 'Course Completion Welcome', category: 'placement' })
               .catch(error => console.error('Student welcome email failed:', error.message));
          }
       }
@@ -7055,7 +7055,7 @@ exports.sendPreviousDayTalentinoReports = async ({ reportDate } = {}) => {
         subject,
         text: `Talentino training report for ${digest.branch} on ${formatDateLabel(digest.reportDate)}: ${digest.sessions.length} session(s), ${allAttendanceRows.length} attendance check-in(s).`,
         html
-      }, { name: `${digest.branch} Branch Manager`, email: recipient, type: 'Talentino next-day branch report', category: 'portal' });
+      }, { name: `${digest.branch} Branch Manager`, email: recipient, type: 'Talentino next-day branch report', category: 'placement' });
       const finalStatus = delivery?.queued ? 'Queued' : 'Sent';
       ledgerRow.assign({ Status: finalStatus, 'Generated At': formatIndiaTimestamp(), 'Last Error': '' });
       try { await ledgerRow.save(); } catch (saveError) { console.error(`[TALENTINO DAILY REPORT] Email accepted for ${digest.branch}, but its ledger status could not be saved:`, saveError.message); }
@@ -7966,8 +7966,8 @@ exports.addEvent = async (req, res) => {
           mailResult = await sendEventMail(mailOptions, {
             name: branch,
             email: mailOptions.to,
-            type: 'Event Notification',
-            category: evType.includes('talentino') ? 'portal' : 'placement',
+            type: evType.includes('talentino') ? 'Talentino Event Notification' : 'Event Notification',
+            category: 'placement',
             queueContext: { eventId, statusPrefix: '' }
           });
           if (mailResult?.queued) deliveryError = null;

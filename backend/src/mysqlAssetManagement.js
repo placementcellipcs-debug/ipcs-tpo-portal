@@ -1231,7 +1231,7 @@ controllers.sendAssetSummaryEmail = asyncHandler(async (req, res) => {
   let mail = { queued: false, provider: 'demo-mode', queueId: '' };
   if (!demoMode) {
     mail = await sendIPCSMail({ to: recipient, subject, text: textBody, html }, {
-      category: 'portal', logDetails: { name: req.portalUser?.name || '', email: recipient, type: 'asset-summary' },
+      category: 'placement', logDetails: { name: req.portalUser?.name || '', email: recipient, type: 'asset-summary' },
       context: { source: 'asset-management', branch: branchLabel },
     });
   }

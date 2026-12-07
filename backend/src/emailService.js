@@ -25,12 +25,6 @@ const SENDER_CONFIG = {
     emailCategory: 'interviewSchedule',
     appPassword: 'INTERVIEW_APP_PASSWORD'
   },
-  portal: {
-    prefix: 'PORTAL',
-    email: 'portal.ipcs@gmail.com',
-    emailCategory: 'welcomeEmail',
-    appPassword: 'PORTAL_APP_PASSWORD'
-  },
   fallback: {
     prefix: 'FALLBACK',
     email: 'giftyipcsglobal@gmail.com',
@@ -55,6 +49,18 @@ const ATTEMPT_HEADERS = [
   'Subject', 'Error', 'MessageID'
 ];
 const MAX_CELL_CHARS = 45000;
+// Legacy portal workflows now use the placement-cell sender. Keep these
+// aliases so existing callers and queued messages also move to that account.
+const SENDER_KEY_ALIASES = Object.freeze({
+  portal: 'placement',
+  welcomeemail: 'placement'
+});
+const EMAIL_CATEGORY_ALIASES = Object.fromEntries(Object.entries(SENDER_CONFIG)
+  .map(([key, sender]) => [sender.emailCategory.toLowerCase(), key]));
+const normalizeSenderCategory = category => {
+  const normalized = String(category || '').trim().toLowerCase();
+  return SENDER_KEY_ALIASES[normalized] || EMAIL_CATEGORY_ALIASES[normalized] || normalized;
+};
 
 const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndiaTimestamp, sheetsApi, getSpreadsheetIdForSheetName, logPortalAuditEvent = () => {} }) => {
   const transports = new Map();
@@ -73,7 +79,6 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
   const baseDelaySeconds = Math.max(10, Number(process.env.MAIL_RETRY_BASE_SECONDS) || 60);
   const quotaDelaySeconds = Math.max(baseDelaySeconds, Number(process.env.MAIL_QUOTA_RETRY_SECONDS) || 3600);
   const workerIntervalMs = Math.max(60_000, Number(process.env.MAIL_WORKER_INTERVAL_MS) || 60_000);
-  const categoryAliases = Object.fromEntries(Object.entries(SENDER_CONFIG).map(([key, sender]) => [sender.emailCategory.toLowerCase(), key]));
   const senderQueues = new Map();
   const usageSnapshots = new Map();
   const appsScriptQuotaSnapshots = new Map();
@@ -141,8 +146,7 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
   };
 
   const getSender = category => {
-    const normalizedCategory = String(category || '').trim().toLowerCase();
-    const senderKey = categoryAliases[normalizedCategory] || normalizedCategory;
+    const senderKey = normalizeSenderCategory(category);
     const config = SENDER_CONFIG[senderKey];
     if (!config) throw new Error(`Unknown email sender category: ${category || '(empty)'}`);
 
@@ -236,7 +240,7 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
       .filter(Boolean).join(' ').toLowerCase();
     return error?.code === 'QUOTA_EXCEEDED' || /quota|too many (?:times|messages)|daily.{0,30}(?:limit|email)|sending limit|5\.4\.5/.test(value);
   };
-  const isPasswordResetMail = (category, subject) => category === 'portal'
+  const isPasswordResetMail = (category, subject) => ['portal', 'placement'].includes(normalizeSenderCategory(category))
     && /password.{0,20}reset|reset.{0,20}password/i.test(String(subject || ''));
 
   const isRetryable = error => {
@@ -936,7 +940,7 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
 
   const sendMysqlMail = async (mailOptions, sendDetails = {}) => {
     const requestedCategory = String(sendDetails.category || 'placement').trim().toLowerCase();
-    const category = categoryAliases[requestedCategory] || requestedCategory;
+    const category = normalizeSenderCategory(requestedCategory);
     const sender = getSender(category);
     const mail = {
       ...mailOptions,
@@ -1153,7 +1157,7 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
   const sendMail = async (mailOptions, sendDetails = {}) => {
     if (useMysqlEmailPersistence()) return sendMysqlMail(mailOptions, sendDetails);
     const requestedCategory = String(sendDetails.category || 'placement').trim().toLowerCase();
-    const category = categoryAliases[requestedCategory] || requestedCategory;
+    const category = normalizeSenderCategory(requestedCategory);
     const sender = getSender(category);
     const mail = {
       ...mailOptions,
@@ -1374,4 +1378,4 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
   };
 };
 
-module.exports = { createEmailService, SENDER_CONFIG };
+module.exports = { createEmailService, SENDER_CONFIG, normalizeSenderCategory };
