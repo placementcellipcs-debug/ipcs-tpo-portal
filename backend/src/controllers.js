@@ -42,6 +42,7 @@ const { buildTpoTargetAssignmentMail } = require('./tpoTargetAssignmentMail');
 const { PLACEMENT_AUDIT_SHEET, PLACEMENT_AUDIT_HEADERS, createPlacementAuditEvent } = require('./placementAudit');
 const { createTalentinoSessionResolver } = require('./talentinoSessionMatch');
 const { formatIndiaTimestamp, formatIndiaDate, formatIndiaTime } = require('./utils/dateTime');
+const { TALENTINO_MEETING_LINK_MARKER, extractTalentinoMeetingLink, cleanTalentinoDescription } = require('./talentinoMeetingLink');
 const mysqlPlacementTracker = require('./mysqlPlacementTracker');
 const mysqlVacancyManagement = require('./mysqlVacancyManagement');
 const mysqlTpoAuth = require('./mysqlTpoAuthService');
@@ -7117,16 +7118,6 @@ const ensureEventHeaders = async (sheet, titles) => {
   return [...(sheet.headerValues || [])];
 };
 
-const TALENTINO_MEETING_LINK_MARKER = '[[TALENTINO_MEETING_LINK]]';
-const extractTalentinoMeetingLink = value => {
-  const text = String(value || '');
-  const match = text.match(/\[\[TALENTINO_MEETING_LINK\]\]\s*(https?:\/\/[^\s<>"']+)/i)
-    || text.match(/https?:\/\/[^\s<>"']+/i);
-  return match ? match[1].replace(/[),.;]+$/, '') : '';
-};
-const cleanTalentinoDescription = value => String(value || '')
-  .replace(/\s*\[\[TALENTINO_MEETING_LINK\]\]\s*https?:\/\/[^\s<>"']+\s*/i, '\n')
-  .trim();
 const TALENTINO_SCHEDULE_FIELDS = [
   { key: 'date', header: 'Date of Talentino', aliases: ['dateoftalentino', 'date', 'sessiondate', 'dateoftheevent', 'timestamp'] },
   { key: 'tpo', header: 'Conducted By', aliases: ['conductedby', 'tpo', 'placementofficer', 'createdby'] },

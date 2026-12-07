@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const mysqlPool = require('./mysqlPool');
+const { extractTalentinoMeetingLink, cleanTalentinoDescription } = require('./talentinoMeetingLink');
 
 const text = value => String(value ?? '').normalize('NFKC').trim();
 const normalize = value => text(value).toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
@@ -51,10 +52,7 @@ function eventFromRow(row) {
   const metadata = parseJson(row.metadata);
   const fields = metadata.fields || {};
   const rawDescription = field(fields, 'Descripation', 'Description');
-  const linkMatch = rawDescription.match(/\[\[TALENTINO_MEETING_LINK\]\]\s*(https?:\/\/[^\s<>"']+)/i)
-    || rawDescription.match(/https?:\/\/[^\s<>"']+/i);
-  const markerLink = (linkMatch?.[1] || linkMatch?.[0] || '').replace(/[),.;]+$/, '');
-  const meetingLink = field(fields, 'Meeting Link', 'Session Link', 'Join Link') || markerLink;
+  const meetingLink = field(fields, 'Meeting Link', 'Session Link', 'Join Link') || extractTalentinoMeetingLink(rawDescription);
   return {
     id: text(row.id),
     eventKey: field(fields, 'Event_ID', 'Event ID', 'Drive ID') || text(metadata.externalEventId) || text(row.id),
@@ -66,7 +64,7 @@ function eventFromRow(row) {
     course: field(fields, 'Course', 'Eligible Course'),
     type: field(fields, 'Event', 'Event Type', 'Type') || 'GENERAL',
     title: text(row.title) || field(fields, 'Title', 'Event Title') || 'Event',
-    description: rawDescription.replace(/\s*\[\[TALENTINO_MEETING_LINK\]\]\s*https?:\/\/[^\s<>"']+\s*/i, '\n').trim(),
+    description: cleanTalentinoDescription(rawDescription),
     time: field(fields, 'Time of the Event', 'Time', 'Event Time'),
     location: text(row.location) || field(fields, 'Event Happening in', 'Location', 'Venue'),
     meetingLink,
