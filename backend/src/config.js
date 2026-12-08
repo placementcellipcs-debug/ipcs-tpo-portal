@@ -1038,7 +1038,10 @@ async function performCacheRefresh() {
       let currentMain = "General";
       const headers = courseSheet.headerValues;
       if (headers[0] && headers[0].trim() !== '' && headers[0].trim() !== '__headers_later__') { currentMain = headers[0].replace(/^\d+\.\s*/, '').trim(); coursesDict[currentMain] = []; }
-      if (headers[1] && headers[1].trim() !== '' && headers[1].trim() !== '__headers_later__') coursesDict[currentMain].push(headers[1].trim());
+      if (headers[1] && headers[1].trim() !== '' && headers[1].trim() !== '__headers_later__') {
+        if (!Array.isArray(coursesDict[currentMain])) coursesDict[currentMain] = [];
+        coursesDict[currentMain].push(headers[1].trim());
+      }
 
       cRows.forEach(r => {
          const valA = String(r._rawData[0] || '').trim(); const valB = String(r._rawData[1] || '').trim();
