@@ -52,7 +52,8 @@ export default function Events() {
   
   const [newEvent, setNewEvent] = useState({ 
     date: '', time: '', branch: 'All Branches',
-    type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline'
+    type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline',
+    includeTalentinoContent: false
   });
   const [posterFile, setPosterFile] = useState(null);
 
@@ -163,7 +164,7 @@ export default function Events() {
           type: res.data.mailStatus === 'FAILED' ? 'warning' : 'success',
           message: res.data.message || 'Event saved.'
         });
-        setNewEvent({ date: '', time: '', branch: 'All Branches', type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline' });
+        setNewEvent({ date: '', time: '', branch: 'All Branches', type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline', includeTalentinoContent: false });
         setPosterFile(null);
         fetchEvents(); 
         if (res.data.mailStatus === 'PENDING') void monitorEventNotification(res.data.eventId);
@@ -574,6 +575,21 @@ export default function Events() {
                 ))}
               </select>
             </div>
+
+            {newEvent.type === 'Talentino' && (
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', marginBottom: '15px', padding: '13px 14px', borderRadius: '10px', border: '1px solid rgba(168, 85, 247, .35)', background: 'rgba(168, 85, 247, .08)', color: '#e2e8f0', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(newEvent.includeTalentinoContent)}
+                  onChange={e => setNewEvent(current => ({ ...current, includeTalentinoContent: e.target.checked }))}
+                  style={{ marginTop: '3px', accentColor: '#a855f7' }}
+                />
+                <span>
+                  <strong style={{ display: 'block', fontSize: '.88rem' }}>Include Talentino content in the email</strong>
+                  <small style={{ display: 'block', marginTop: '4px', color: '#aab7ca', lineHeight: 1.45 }}>Adds the program outline shown in the content image to the notification. Available for online and offline sessions.</small>
+                </span>
+              </label>
+            )}
 
             <div className="form-group" style={{ marginBottom: '20px' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', color: '#94a3b8', marginBottom: '5px', fontWeight: 'bold' }}>Description</label>

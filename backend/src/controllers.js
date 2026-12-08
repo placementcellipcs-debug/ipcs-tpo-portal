@@ -7084,6 +7084,23 @@ const MAIN_PLACEMENT_COURSES = [
   'Digital Marketing'
 ];
 
+const TALENTINO_CONTENT_SECTIONS = [
+  { title: 'Orientation, Goal Setting & Career Awareness', items: ['Understanding the Placement Process', 'Placement Readiness: Qualification vs. Employability', 'Industry Overview', 'Personal Goal Setting: The SMART Way'] },
+  { title: 'Basics of Communication & Confidence Building', items: ['The Power of Communication in the Workplace', 'The 7 C’s of Professional Communication', 'Verbal vs. Non-Verbal Communication', 'Overcoming Stage Fear & Barriers'] },
+  { title: 'Grammar, Vocabulary & Professional English', items: ['The Importance of Professional English', 'Tenses in a Professional Context', 'Power Words for Resumes & Interviews', 'Email Writing Structure'] },
+  { title: 'Public Speaking & Presentation Skills', items: ['The Importance of Public Speaking', 'The Speech Structure Pyramid', 'Handling Nervousness & Audience Engagement', 'Mastering the Q&A Session'] },
+  { title: 'Resume Writing & Profile Building', items: ['The Purpose of a Resume', 'Resume Layout Comparison: Modern vs. Traditional', 'Anatomy of a Winning Resume: The Sections', 'Beating the ATS (Applicant Tracking System)', 'LinkedIn Profile Basics'] },
+  { title: 'Self-Introduction & Personal Branding', items: ['The Art of the Self-Introduction', 'Self-Introduction Formats: Tailor Your Pitch', 'Framing Strengths & Weaknesses', 'Personal Branding: Who Are You Professionally?'] },
+  { title: 'Interview Fundamentals & HR Questions', items: ['Understanding the Interview Process', 'The STAR Method Breakdown', 'Common HR Questions & Framing Answers', 'Researching the Company: Pro Tips'] },
+  { title: 'Technical Interview Readiness', items: ['Technical Interview Expectations', 'The Project Explanation Structure', 'Basics Revision Strategy', 'Handling “I Don’t Know” Questions'] },
+  { title: 'Aptitude – Quantitative & Logical Reasoning', items: ['The Importance of Aptitude', 'Fast-Track Formula & Shortcut Trick Sheet', 'Common Pattern Chart for Logical Reasoning', 'Time Management for Online Tests'] },
+  { title: 'Mock Interviews & Group Discussions', items: ['Real Interview Simulation', 'Group Discussion (GD) Dynamics', 'Common GD Topics', '25 General Mock Interview Questions & Sample Answers', 'Group Discussion Topics'] },
+  { title: 'Workplace Etiquette, Grooming & Ethics', items: ['Professional Behavior & Office Etiquette', 'Email & Meeting Etiquette', 'Grooming Standards: The Visual Resume', 'Work Ethics & Integrity'] },
+  { title: 'Final Assessments & Placement Readiness', items: ['The Final Placement Checklist', 'Interview Follow-Up Etiquette', 'Handling Rejection & The Career Mindset', 'Final Self-Evaluation Worksheet'] }
+];
+
+const buildTalentinoContentHtml = () => `<div style="margin:24px 0;padding:20px;background:#faf5ff;border:1px solid #e9d5ff;border-left:5px solid #a855f7;border-radius:8px;color:#334155"><h3 style="margin:0 0 14px;color:#581c87;font-size:16px">Talentino Program Content</h3>${TALENTINO_CONTENT_SECTIONS.map((section, sectionIndex) => `<div style="margin:0 0 12px"><strong>${sectionIndex + 1}. ${escapeEventHtml(section.title)}</strong><ul style="margin:5px 0 0;padding:0;list-style:none">${section.items.map((item, itemIndex) => `<li style="margin:2px 0">${sectionIndex + 1}.${itemIndex + 1} ${escapeEventHtml(item)}</li>`).join('')}</ul></div>`).join('')}<p style="margin:12px 0 0"><strong>The Job Search Tracker</strong><br/><strong>Aptitude Test</strong></p></div>`;
+
 const normalizeEventHeader = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 const findEventHeader = (headers, aliases) => {
@@ -7496,7 +7513,7 @@ const eventNotificationRecipients = event => {
     const branchContact = isAllBranches ? '' : getBranchManagerEmail(event.branch) || getAssignedTpoEmail(event.branch);
     to = isAllBranches ? getAllBranchManagerEmails() : [branchContact];
     const assignedTpos = isAllBranches ? getAllTpoEmails() : getAssignedTpoEmails(event.branch);
-    cc = [giftyEmail, getTpoEmailByName(event.tpo), ...assignedTpos];
+    cc = [giftyEmail, rakeshEmail, getTpoEmailByName(event.tpo), ...assignedTpos];
   } else {
     to = [giftyEmail || senderEmail];
     cc = [ajithEmail, rakeshEmail];
@@ -7517,11 +7534,12 @@ const eventNotificationRecipientsMysql = async event => {
   const contacts = await mysqlEvents.eventRecipients({ branch: event.branch, tpoName: event.tpo, includeAll: isAllBranches });
   const eventType = String(event.type || '').toLowerCase();
   const giftyEmail = 'gifty@ipcsglobal.com';
+  const rakeshEmail = 'rakesh@ipcsglobal.com';
   const valid = values => [...new Set(values.map(value => String(value || '').trim()).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)))];
   let to; let cc; let bcc;
   if (eventType.includes('talentino')) {
     to = isAllBranches ? contacts.branchManagers : [contacts.branchManager || contacts.assignedTpo[0]];
-    cc = [giftyEmail, contacts.namedTpoEmail, ...contacts.assignedTpo];
+    cc = [giftyEmail, rakeshEmail, contacts.namedTpoEmail, ...contacts.assignedTpo];
     bcc = [];
   } else {
     to = [giftyEmail];
@@ -7671,6 +7689,8 @@ exports.addEvent = async (req, res) => {
   const time = formatIndiaTime(rawTime);
   const attendanceMode = String(req.body?.attendanceMode || 'Offline').trim().toLowerCase() === 'online' ? 'Online' : 'Offline';
   const evType = (type || '').toLowerCase();
+  const includeTalentinoContent = evType.includes('talentino')
+    && /^(?:true|1|yes|on)$/i.test(String(req.body?.includeTalentinoContent || '').trim());
   const meetingLink = String(rawMeetingLink || '').trim();
   if (evType.includes('talentino') && attendanceMode === 'Online') {
     let parsedMeetingLink;
@@ -7867,12 +7887,14 @@ exports.addEvent = async (req, res) => {
       const scheduledTpoEmail = talentinoScheduledTpoEmail || getTpoEmailByName(tpo);
       const bmMail = talentinoBranchManagerEmail || getBranchManagerEmail(branch);
       const isOnlineTalentino = attendanceMode === 'Online';
+      const talentinoContentHtml = includeTalentinoContent ? buildTalentinoContentHtml() : '';
       
       let toEmail = bmMail;
 
-      const ccArray = [giftyEmail, scheduledTpoEmail];
+      const ccArray = [giftyEmail, rakeshEmail, scheduledTpoEmail];
+      const toAddresses = new Set(String(toEmail || '').split(/[;,]+/).map(email => email.trim().toLowerCase()).filter(Boolean));
       const ccList = [...new Set(ccArray)]
-        .filter(email => email && email.toLowerCase() !== toEmail.toLowerCase())
+        .filter(email => email && !toAddresses.has(email.toLowerCase()))
         .join(',');
 
       const html = `
@@ -7908,6 +7930,8 @@ exports.addEvent = async (req, res) => {
                   <tr><td style="padding: 6px 0; color: #64748b; vertical-align: top;">Description:</td><td style="padding: 6px 0; color: #334155; white-space: pre-line;">${formattedDesc}</td></tr>
                 </table>
               </div>
+
+              ${talentinoContentHtml}
 
               <!-- ACTION REQUIRED SECTION -->
               <h3 style="color: #ef4444; margin: 20px 0 10px 0; font-size: 16px;">&#9888;&#65039; Action Required</h3>
