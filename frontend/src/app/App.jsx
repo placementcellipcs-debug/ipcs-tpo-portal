@@ -57,6 +57,7 @@ const DeleteApprovals = lazyRoute(() => import('../features/placements/DeleteApp
 const StudentEditApprovals = lazyRoute(() => import('../features/placements/StudentEditApprovals'));
 const CorporateTrainingInquiries = lazyRoute(() => import('../features/admin/CorporateTrainingInquiries'));
 const HiringInquiries = lazyRoute(() => import('../features/admin/HiringInquiries'));
+const CorporateMailbox = lazyRoute(() => import('../features/admin/CorporateMailbox'));
 const PublicSitePage = lazyRoute(() => import('../features/public/PublicSitePage'));
 
 // Standalone Asset Management workspace
@@ -287,6 +288,7 @@ function RoutedContent() {
         <Route path="/student-edit-approvals" element={<StudentEditApprovalsRoute />} />
         <Route path="/admin/corporate-training" element={<CorporateTrainingInquiries />} />
         <Route path="/hiring-inquiries" element={<HiringInquiries />} />
+        <Route path="/corporate-mailbox" element={<CorporateMailbox />} />
         
         {/* Standalone asset workspace: its own navigation, page shell, and role gate. */}
         <Route path="/assets" element={<AssetManagementAccessRoute />}>

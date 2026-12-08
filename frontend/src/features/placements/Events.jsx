@@ -34,6 +34,10 @@ const TALENTINO_CONTENT_SECTIONS = [
   { title: 'Workplace Etiquette, Grooming & Ethics', items: ['Professional Behavior & Office Etiquette', 'Email & Meeting Etiquette', 'Grooming Standards: The Visual Resume', 'Work Ethics & Integrity'] },
   { title: 'Final Assessments & Placement Readiness', items: ['The Final Placement Checklist', 'Interview Follow-Up Etiquette', 'Handling Rejection & The Career Mindset', 'Final Self-Evaluation Worksheet'] }
 ];
+const TALENTINO_CONTENT_IDS = [
+  ...TALENTINO_CONTENT_SECTIONS.flatMap((section, sectionIndex) => section.items.map((_, itemIndex) => `${sectionIndex}-${itemIndex}`)),
+  'job-search-tracker', 'aptitude-test'
+];
 
 const parseDate = dateStr => parsePortalDateTime(dateStr);
 const getFirstAssignedBranch = branches => {
@@ -599,11 +603,9 @@ export default function Events() {
                 <label style={{ display: 'flex', alignItems: 'center', gap: '11px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(168, 85, 247, .17)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
-                    checked={newEvent.selectedTalentinoContent.length === TALENTINO_CONTENT_SECTIONS.length + 2}
+                    checked={newEvent.selectedTalentinoContent.length === TALENTINO_CONTENT_IDS.length}
                     onChange={e => setNewEvent(current => {
-                      const selectedTalentinoContent = e.target.checked
-                        ? [...TALENTINO_CONTENT_SECTIONS.map((_, index) => String(index)), 'job-search-tracker', 'aptitude-test']
-                        : [];
+                      const selectedTalentinoContent = e.target.checked ? TALENTINO_CONTENT_IDS : [];
                       return { ...current, selectedTalentinoContent, includeTalentinoContent: selectedTalentinoContent.length > 0 };
                     })}
                     style={{ width: '19px', height: '19px', flex: '0 0 19px', accentColor: '#a855f7', cursor: 'pointer' }}
@@ -615,19 +617,21 @@ export default function Events() {
                 </label>
                 <div aria-label="Select Talentino program content" style={{ marginTop: '12px', padding: '12px', maxHeight: '340px', overflowY: 'auto', borderRadius: '8px', background: 'rgba(2, 6, 23, .48)', border: '1px solid rgba(168, 85, 247, .2)' }}>
                   {TALENTINO_CONTENT_SECTIONS.map((section, index) => <div key={section.title} style={{ marginBottom: '12px' }}>
-                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '9px', padding: '7px 5px', cursor: 'pointer' }}>
-                      <input type="checkbox" checked={newEvent.selectedTalentinoContent.includes(String(index))} onChange={e => setNewEvent(current => {
-                        const selected = new Set(current.selectedTalentinoContent);
-                        if (e.target.checked) selected.add(String(index)); else selected.delete(String(index));
-                        const selectedTalentinoContent = [...selected];
-                        return { ...current, selectedTalentinoContent, includeTalentinoContent: selectedTalentinoContent.length > 0 };
-                      })} style={{ width: '17px', height: '17px', flex: '0 0 17px', marginTop: '1px', accentColor: '#a855f7', cursor: 'pointer' }} />
-                      <span style={{ flex: 1 }}>
-                        <strong style={{ display: 'block', color: '#f3e8ff', fontSize: '.82rem' }}>{index + 1}. {section.title}</strong>
-                        <ol style={{ margin: '5px 0 0', paddingLeft: '22px', color: '#cbd5e1', fontSize: '.78rem', lineHeight: 1.5 }}>{section.items.map((item, itemIndex) => <li key={item}>{index + 1}.{itemIndex + 1} {item}</li>)}</ol>
-                      </span>
-                    </label>
+                    <strong style={{ display: 'block', padding: '7px 5px 4px', color: '#f3e8ff', fontSize: '.82rem' }}>{index + 1}. {section.title}</strong>
+                    <div style={{ paddingLeft: '10px' }}>{section.items.map((item, itemIndex) => {
+                      const contentId = `${index}-${itemIndex}`;
+                      return <label key={contentId} style={{ display: 'flex', alignItems: 'flex-start', gap: '9px', padding: '4px 5px', color: '#cbd5e1', fontSize: '.78rem', lineHeight: 1.45, cursor: 'pointer' }}>
+                        <input type="checkbox" checked={newEvent.selectedTalentinoContent.includes(contentId)} onChange={e => setNewEvent(current => {
+                          const selected = new Set(current.selectedTalentinoContent);
+                          if (e.target.checked) selected.add(contentId); else selected.delete(contentId);
+                          const selectedTalentinoContent = [...selected];
+                          return { ...current, selectedTalentinoContent, includeTalentinoContent: selectedTalentinoContent.length > 0 };
+                        })} style={{ width: '16px', height: '16px', flex: '0 0 16px', marginTop: '1px', accentColor: '#a855f7', cursor: 'pointer' }} />
+                        <span>{index + 1}.{itemIndex + 1} {item}</span>
+                      </label>;
+                    })}</div>
                   </div>)}
+                  <strong style={{ display: 'block', padding: '7px 5px 4px', color: '#f3e8ff', fontSize: '.82rem' }}>Additional Resources</strong>
                   {[['job-search-tracker', 'The Job Search Tracker'], ['aptitude-test', 'Aptitude Test']].map(([id, title]) => <label key={id} style={{ display: 'flex', alignItems: 'center', gap: '9px', padding: '7px 5px', color: '#f3e8ff', fontSize: '.82rem', fontWeight: 800, cursor: 'pointer' }}><input type="checkbox" checked={newEvent.selectedTalentinoContent.includes(id)} onChange={e => setNewEvent(current => {
                     const selected = new Set(current.selectedTalentinoContent);
                     if (e.target.checked) selected.add(id); else selected.delete(id);

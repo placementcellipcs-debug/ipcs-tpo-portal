@@ -39,6 +39,7 @@ const { isPlacementEligiblePending, placementOutcome } = require('./placementMet
 const { createPlacementLocationResolver, normalizeInternationalPlacementFlag } = require('./internationalPlacements');
 const { buildPlacementReconciliation } = require('./placementReconciliation');
 const { buildTpoTargetAssignmentMail } = require('./tpoTargetAssignmentMail');
+const corporateMailboxService = require('./corporateMailboxService');
 const { PLACEMENT_AUDIT_SHEET, PLACEMENT_AUDIT_HEADERS, createPlacementAuditEvent } = require('./placementAudit');
 const { createTalentinoSessionResolver } = require('./talentinoSessionMatch');
 const { formatIndiaTimestamp, formatIndiaDate, formatIndiaTime } = require('./utils/dateTime');
@@ -7125,13 +7126,14 @@ const TALENTINO_CONTENT_SECTIONS = [
 const buildTalentinoContentHtml = selectedContent => {
   const selected = selectedContent instanceof Set ? selectedContent : new Set();
   const sections = TALENTINO_CONTENT_SECTIONS.map((section, index) => ({ ...section, index }))
-    .filter(section => selected.has(String(section.index)));
+    .map(section => ({ ...section, selectedItems: section.items.flatMap((item, itemIndex) => selected.has(`${section.index}-${itemIndex}`) ? [{ item, itemIndex }] : []) }))
+    .filter(section => section.selectedItems.length > 0);
   const extraContent = [
     ['job-search-tracker', 'The Job Search Tracker'],
     ['aptitude-test', 'Aptitude Test']
   ].filter(([id]) => selected.has(id));
   if (!sections.length && !extraContent.length) return '';
-  return `<div style="margin:24px 0;padding:20px;background:#faf5ff;border:1px solid #e9d5ff;border-left:5px solid #a855f7;border-radius:8px;color:#334155"><h3 style="margin:0 0 14px;color:#581c87;font-size:16px">Talentino Program Content</h3>${sections.map(section => `<div style="margin:0 0 12px"><strong>${section.index + 1}. ${escapeEventHtml(section.title)}</strong><ul style="margin:5px 0 0;padding:0;list-style:none">${section.items.map((item, itemIndex) => `<li style="margin:2px 0">${section.index + 1}.${itemIndex + 1} ${escapeEventHtml(item)}</li>`).join('')}</ul></div>`).join('')}${extraContent.map(([, title]) => `<p style="margin:8px 0 0"><strong>${escapeEventHtml(title)}</strong></p>`).join('')}</div>`;
+  return `<div style="margin:24px 0;padding:20px;background:#faf5ff;border:1px solid #e9d5ff;border-left:5px solid #a855f7;border-radius:8px;color:#334155"><h3 style="margin:0 0 14px;color:#581c87;font-size:16px">Talentino Program Content</h3>${sections.map(section => `<div style="margin:0 0 12px"><strong>${section.index + 1}. ${escapeEventHtml(section.title)}</strong><ul style="margin:5px 0 0;padding-left:22px;list-style:disc">${section.selectedItems.map(({ item, itemIndex }) => `<li style="margin:2px 0">${section.index + 1}.${itemIndex + 1} ${escapeEventHtml(item)}</li>`).join('')}</ul></div>`).join('')}${extraContent.length ? `<div style="margin:12px 0 0"><strong>Additional Resources</strong><ul style="margin:5px 0 0;padding-left:22px;list-style:disc">${extraContent.map(([, title]) => `<li style="margin:2px 0">${escapeEventHtml(title)}</li>`).join('')}</ul></div>` : ''}</div>`;
 };
 
 const normalizeEventHeader = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -7727,12 +7729,16 @@ exports.addEvent = async (req, res) => {
     try { requestedTalentinoContent = JSON.parse(requestedTalentinoContent); } catch { requestedTalentinoContent = []; }
   }
   const allTalentinoContentIds = [
-    ...TALENTINO_CONTENT_SECTIONS.map((_, index) => String(index)),
+    ...TALENTINO_CONTENT_SECTIONS.flatMap((section, sectionIndex) => section.items.map((_, itemIndex) => `${sectionIndex}-${itemIndex}`)),
     'job-search-tracker', 'aptitude-test'
   ];
+  const validTalentinoContentIds = new Set(allTalentinoContentIds);
+  const legacySectionIds = new Set(TALENTINO_CONTENT_SECTIONS.map((_, index) => String(index)));
   const selectedTalentinoContent = new Set((Array.isArray(requestedTalentinoContent) ? requestedTalentinoContent : [])
     .map(value => String(value))
-    .filter(value => allTalentinoContentIds.includes(value)));
+    .flatMap(value => legacySectionIds.has(value)
+      ? TALENTINO_CONTENT_SECTIONS[Number(value)].items.map((_, itemIndex) => `${value}-${itemIndex}`)
+      : validTalentinoContentIds.has(value) ? [value] : []));
   const legacyIncludeAllTalentinoContent = /^(?:true|1|yes|on)$/i.test(String(req.body?.includeTalentinoContent || '').trim());
   if (legacyIncludeAllTalentinoContent && selectedTalentinoContent.size === 0) {
     allTalentinoContentIds.forEach(id => selectedTalentinoContent.add(id));
@@ -8761,6 +8767,55 @@ exports.triggerDailyCron = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const isCorporateMailboxOwner = user => String(user?.email || '').trim().toLowerCase() === 'gifty@ipcsglobal.com';
+
+exports.getCorporateMailboxMessages = async (req, res) => {
+  if (!isCorporateMailboxOwner(req.portalUser)) {
+    return res.status(403).json({ success: false, message: 'Only Gifty can monitor the corporate mailbox.' });
+  }
+  try {
+    const result = await corporateMailboxService.listMessages({
+      folder: req.query.folder,
+      query: req.query.q,
+      pageToken: req.query.pageToken,
+    });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    const status = Number(error.statusCode) || 502;
+    if (status >= 500) console.error('[CORPORATE MAILBOX] Could not list messages:', error.message);
+    return res.status(status).json({ success: false, message: error.message || 'Corporate mailbox could not be loaded.' });
+  }
+};
+
+exports.getCorporateMailboxMessage = async (req, res) => {
+  if (!isCorporateMailboxOwner(req.portalUser)) {
+    return res.status(403).json({ success: false, message: 'Only Gifty can monitor the corporate mailbox.' });
+  }
+  try {
+    const message = await corporateMailboxService.getMessage(req.params.messageId);
+    return res.json({ success: true, message });
+  } catch (error) {
+    const status = Number(error.statusCode) || 502;
+    if (status >= 500) console.error('[CORPORATE MAILBOX] Could not read a message:', error.message);
+    return res.status(status).json({ success: false, message: error.message || 'The message could not be opened.' });
+  }
+};
+
+exports.getCorporateMailboxAttachment = async (req, res) => {
+  if (!isCorporateMailboxOwner(req.portalUser)) {
+    return res.status(403).json({ success: false, message: 'Corporate mailbox access is restricted to Gifty.' });
+  }
+  try {
+    const content = await corporateMailboxService.getAttachment(req.params.messageId, req.params.attachmentId);
+    res.set('Content-Type', 'application/octet-stream');
+    res.set('Content-Disposition', 'attachment');
+    res.set('Cache-Control', 'private, no-store');
+    return res.send(content);
+  } catch (error) {
+    return res.status(error.statusCode || 502).json({ success: false, message: error.message || 'The attachment could not be loaded.' });
   }
 };
 

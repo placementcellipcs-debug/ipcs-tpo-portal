@@ -6,7 +6,7 @@ import {
   UserCheck, Gear, Users, Briefcase, Files, CalendarStar, ChartBar, Handshake,
   Book, FileText, Bookmarks, IdentificationCard, CaretLeft, MapPin, ClipboardText,
   WarningCircle, Package, CheckCircle, XCircle, PencilSimple,
-  Headset, SignOut,
+  Headset, SignOut, EnvelopeSimple,
   PaintBrush, CaretDown, Brain, Newspaper, GraduationCap
 } from '@phosphor-icons/react';
 import { API_BASE } from '../services/apiConfig';
@@ -384,6 +384,7 @@ export default function Layout({ children }) {
                 <div className={`pd-nav-item ${isActive('/placed') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/placed')}><Trophy size={22} weight={isActive('/placed') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Placed Students</span></div>
                 {showStudentApps && <div className={`pd-nav-item ${isActive('/applications') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/applications')}><ListChecks size={22} weight={isActive('/applications') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Student Apps</span></div>}
                 {isHiringInboxOwner && <div className={`pd-nav-item ${isActive('/hiring-inquiries') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/hiring-inquiries')}><Briefcase size={22} weight={isActive('/hiring-inquiries') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Hire from us requests</span></div>}
+                {isHiringInboxOwner && <div className={`pd-nav-item ${isActive('/corporate-mailbox') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/corporate-mailbox')}><EnvelopeSimple size={22} weight={isActive('/corporate-mailbox') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Corporate Mail</span></div>}
                 {isHiringInboxOwner && <div className={`pd-nav-item ${isActive('/delete-approvals') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/delete-approvals')}><ShieldCheck size={22} weight={isActive('/delete-approvals') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Delete record approvals</span></div>}
                 {isHiringInboxOwner && <div className={`pd-nav-item ${isActive('/student-edit-approvals') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/student-edit-approvals')}><PencilSimple size={22} weight={isActive('/student-edit-approvals') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Student detail approvals</span></div>}
                 <div className={`pd-nav-item ${isActive('/vacancies') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/vacancies')}><Briefcase size={22} weight={isActive('/vacancies') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Vacancies</span></div>

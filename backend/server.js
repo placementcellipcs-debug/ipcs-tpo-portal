@@ -647,6 +647,9 @@ app.post('/api/tpo/clients/add', upload.single('logoFile'), controllers.addClien
 app.post('/api/tpo/profile/update-photo', requireSession('portal'), upload.single('photo'), controllers.updatePhoto);
 app.get('/api/tpo/drives', requireSession('placement-drive'), controllers.getDrives);
 app.post('/api/tpo/drives/update', requireSession('placement-drive'), controllers.updateDriveStatus);
+app.get('/api/tpo/corporate-mailbox', requireSession('portal'), controllers.getCorporateMailboxMessages);
+app.get('/api/tpo/corporate-mailbox/:messageId', requireSession('portal'), controllers.getCorporateMailboxMessage);
+app.get('/api/tpo/corporate-mailbox/:messageId/attachments/:attachmentId', requireSession('portal'), controllers.getCorporateMailboxAttachment);
 app.get('/api/tpo/trigger-resumes', requireSession('portal-admin'), controllers.triggerDailyCron);
 
 // 🚨 INSTANT TEST ROUTE: Trigger both daily tasks manually anytime

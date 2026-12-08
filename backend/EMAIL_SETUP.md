@@ -9,6 +9,20 @@
 | Interviews and registration confirmations | `recruitment` | `interview.ipcs@gmail.com` |
 | Shared fallback for any category | `fallback` | `giftyipcsglobal@gmail.com` |
 
+## Corporate mailbox monitoring in Gifty's portal
+
+The **Corporate Mail** page uses Gmail API read-only access for `corporate.ipcs@gmail.com`. It shows received mail (including archived messages) and sent mail, and is restricted by the backend to the portal account `gifty@ipcsglobal.com`. The existing `COMPANY_APP_PASSWORD` is used for sending mail only; it does not grant Gmail API read access.
+
+Create a Google OAuth client for the backend, enable the Gmail API, and authorize the corporate mailbox with the single scope `https://www.googleapis.com/auth/gmail.readonly`. Add the resulting values to the backend environment:
+
+| Environment variable | Value |
+| --- | --- |
+| `CORPORATE_GMAIL_CLIENT_ID` | OAuth client ID |
+| `CORPORATE_GMAIL_CLIENT_SECRET` | OAuth client secret |
+| `CORPORATE_GMAIL_REFRESH_TOKEN` | Refresh token authorized for `corporate.ipcs@gmail.com` with Gmail read-only scope |
+
+The backend verifies the connected mailbox address before returning any message. If OAuth credentials are missing or the refresh token is not authorized for this exact mailbox, the portal displays a connection error and does not expose another account's mail.
+
 Legacy `portal` sender requests are routed to the placement account for compatibility; no separate portal sender is configured.
 
 ## 1. Prepare the four configured Google accounts
