@@ -24,6 +24,7 @@ export default function Talentino() {
   const [searchQuery, setSearchQuery] = useState('');
   const [reviewingRequestId, setReviewingRequestId] = useState('');
   const [reviewError, setReviewError] = useState('');
+  const [attendanceDivision, setAttendanceDivision] = useState('Offline');
 
   useEffect(() => {
     let cancelled = false;
@@ -137,10 +138,13 @@ export default function Talentino() {
 
   const filteredRecords = activeRecords.filter(r => {
     const matchDate = dateFilter === 'All Dates' || (r.date || '').includes(dateFilter);
-    const matchSearch = (r.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
-                        (r.notes || '').toLowerCase().includes(searchQuery.toLowerCase());
+    const search = searchQuery.trim().toLowerCase();
+    const matchSearch = [r.name, r.course, r.phone, r.email, r.notes].some(value => String(value || '').toLowerCase().includes(search));
     return matchDate && matchSearch;
   });
+  const onlineRecords = filteredRecords.filter(record => String(record.attendanceMode || 'Offline').toLowerCase() === 'online');
+  const offlineRecords = filteredRecords.filter(record => String(record.attendanceMode || 'Offline').toLowerCase() !== 'online');
+  const displayedRecords = attendanceDivision === 'Online' ? onlineRecords : offlineRecords;
   const filteredSessions = activeSessions.filter(session => {
     const matchDate = dateFilter === 'All Dates' || String(session.date || '').includes(dateFilter);
     const haystack = [session.tpo, session.branch, session.date].join(' ').toLowerCase();
@@ -169,8 +173,8 @@ export default function Talentino() {
       {reviewError && <div role="alert" style={{ marginBottom: '12px', color: '#fecaca', background: 'rgba(127,29,29,.22)', border: '1px solid rgba(248,113,113,.35)', borderRadius: '9px', padding: '10px 12px' }}>{reviewError}</div>}
       <div style={{ display: 'grid', gap: '10px' }}>
         {visibleOnlineRequests.map(request => <article key={request.requestId} style={{ display: 'grid', gridTemplateColumns: 'minmax(190px,1.3fr) minmax(150px,1fr) minmax(130px,.8fr) auto', alignItems: 'center', gap: '12px', padding: '13px', border: '1px solid var(--card-border)', borderRadius: '12px', background: 'color-mix(in srgb, var(--bg-dark) 60%, transparent)' }}>
-          <div><strong style={{ display: 'block', color: 'var(--text-main)' }}>{request.name || 'Student'}</strong><span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.78rem', marginTop: '3px' }}>{request.email || request.roll || 'Student account'}</span></div>
-          <div style={{ color: 'var(--text-muted)', fontSize: '.82rem' }}><strong style={{ color: 'var(--text-main)' }}>{request.branch}</strong><br />{request.course || 'Course not recorded'}</div>
+          <div><strong style={{ display: 'block', color: 'var(--text-main)' }}>{request.name || 'Student'}</strong><span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.78rem', marginTop: '3px' }}>{request.course || 'Course not recorded'}</span><span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.78rem', marginTop: '3px' }}>Phone: {request.phone || 'Not recorded'}</span><span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.78rem', overflowWrap: 'anywhere' }}>Email: {request.email || 'Not recorded'}</span></div>
+          <div style={{ color: 'var(--text-muted)', fontSize: '.82rem' }}><strong style={{ color: 'var(--text-main)' }}>{request.branch || 'Branch not recorded'}</strong><br />{request.roll || 'Roll number not recorded'}</div>
           <div style={{ color: 'var(--text-muted)', fontSize: '.8rem' }}>{request.sessionTitle || 'Talentino Online'}<br />{request.sessionDate || 'Date not recorded'}</div>
           <div style={{ display: 'flex', gap: '7px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
             <button type="button" disabled={Boolean(reviewingRequestId)} onClick={() => reviewOnlineAttendance(request.requestId, 'Present')} style={{ padding: '8px 11px', border: 0, borderRadius: '8px', background: '#0c957c', color: '#fff', fontWeight: 800, cursor: 'pointer', opacity: reviewingRequestId ? .65 : 1 }}>{reviewingRequestId === request.requestId ? 'Saving…' : 'Present'}</button>
@@ -281,7 +285,7 @@ export default function Talentino() {
           </div>
 
           <div style={{ marginLeft: 'auto', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-            {filteredRecords.length} records found
+          {displayedRecords.length} {attendanceDivision.toLowerCase()} records found
           </div>
         </div>
 
@@ -302,9 +306,19 @@ export default function Talentino() {
           </div> : <p style={{ margin: 0, padding: '12px 4px', color: 'var(--text-muted)', textAlign: 'center', fontSize: '.86rem' }}>No scheduled Talentino sessions match this branch, month, and search.</p>}
         </section>
 
+        <section aria-label="Talentino online and offline attendance" style={{ marginBottom: '12px' }}>
+          <div role="tablist" aria-label="Attendance type" style={{ display: 'flex', gap: '10px', margin: '0 0 14px', flexWrap: 'wrap' }}>
+            {['Online', 'Offline'].map(mode => {
+              const count = mode === 'Online' ? onlineRecords.length : offlineRecords.length;
+              const selected = attendanceDivision === mode;
+              return <button key={mode} type="button" role="tab" aria-selected={selected} onClick={() => setAttendanceDivision(mode)} style={{ border: `1px solid ${selected ? 'var(--accent-primary)' : 'var(--card-border)'}`, background: selected ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--card-bg))' : 'var(--card-bg)', color: selected ? 'var(--text-main)' : 'var(--text-muted)', borderRadius: '10px', padding: '10px 16px', fontWeight: 800, cursor: 'pointer' }}>{mode} attendance <span style={{ opacity: .8 }}>· {count}</span></button>;
+            })}
+          </div>
+        </section>
+
         <div style={{ width: '100%', overflowX: 'auto' }}>
           
-          <div style={{ display: 'grid', gridTemplateColumns: '1.4fr .8fr .9fr .65fr .7fr 1.6fr', padding: '10px 20px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px,1.5fr) .8fr .9fr .65fr .7fr minmax(150px,1.2fr)', padding: '10px 20px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px', minWidth: '900px' }}>
             <div>STUDENT</div>
             <div>BRANCH</div>
             <div>DATE</div>
@@ -313,7 +327,7 @@ export default function Talentino() {
             <div>NOTES</div>
           </div>
 
-          {filteredRecords.length > 0 ? filteredRecords.map((r, idx) => {
+          {displayedRecords.length > 0 ? displayedRecords.map((r, idx) => {
             let rawRating = '-';
             if (r.rating) {
               const match = r.rating.toString().match(/[\d.]+/);
@@ -324,13 +338,16 @@ export default function Talentino() {
               <div 
                 key={idx} 
                 style={{ 
-                  display: 'grid', gridTemplateColumns: '1.4fr .8fr .9fr .65fr .7fr 1.6fr', alignItems: 'center', 
+                  display: 'grid', gridTemplateColumns: 'minmax(220px,1.5fr) .8fr .9fr .65fr .7fr minmax(150px,1.2fr)', alignItems: 'center', minWidth: '900px',
                   background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: '12px', 
                   padding: '16px 20px', marginBottom: '10px', transition: 'background 0.2s'
                 }}
               >
-                <div style={{ fontWeight: 'bold', color: '#fff', fontSize: '1rem', textTransform: 'uppercase' }}>
-                  {r.name || 'Unknown'}
+                <div style={{ color: '#fff', minWidth: 0 }}>
+                  <strong style={{ display: 'block', fontSize: '1rem', textTransform: 'uppercase' }}>{r.name || 'Unknown'}</strong>
+                  <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.8rem', marginTop: '4px' }}>{r.course || 'Course not recorded'}</span>
+                  <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.78rem', marginTop: '3px' }}>☎ {r.phone || 'Phone not recorded'}</span>
+                  <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '.78rem', overflowWrap: 'anywhere' }}>{r.email || 'Email not recorded'}</span>
                 </div>
                 <div style={{ color: '#cbd5e1', fontSize: '0.9rem' }}>
                   {r.branch}
@@ -356,9 +373,9 @@ export default function Talentino() {
           }) : (
             <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)', background: 'var(--card-bg)', borderRadius: '12px', border: '1px solid var(--card-border)' }}>
               <Star size={32} style={{ opacity: 0.5, marginBottom: '10px' }} /><br/>
-              {activeRecords.length === 0 && activeSessions.length > 0
+              {displayedRecords.length === 0 && attendanceDivision === 'Offline' && activeRecords.length === 0 && activeSessions.length > 0
                 ? 'The scheduled sessions are listed above. Student records appear here after attendance is entered in Talentino_Attendance for this branch.'
-                : 'No records match your search or date filter. Clear the filters to see all attendance records.'}
+                : `No ${attendanceDivision.toLowerCase()} attendance records match your search or date filter.`}
             </div>
           )}
         </div>

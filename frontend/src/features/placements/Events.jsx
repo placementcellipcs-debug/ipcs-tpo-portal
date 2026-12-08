@@ -20,6 +20,21 @@ const MAIN_PLACEMENT_COURSES = [
   'Digital Marketing'
 ];
 
+const TALENTINO_CONTENT_SECTIONS = [
+  { title: 'Orientation, Goal Setting & Career Awareness', items: ['Understanding the Placement Process', 'Placement Readiness: Qualification vs. Employability', 'Industry Overview', 'Personal Goal Setting: The SMART Way'] },
+  { title: 'Basics of Communication & Confidence Building', items: ['The Power of Communication in the Workplace', 'The 7 C’s of Professional Communication', 'Verbal vs. Non-Verbal Communication', 'Overcoming Stage Fear & Barriers'] },
+  { title: 'Grammar, Vocabulary & Professional English', items: ['The Importance of Professional English', 'Tenses in a Professional Context', 'Power Words for Resumes & Interviews', 'Email Writing Structure'] },
+  { title: 'Public Speaking & Presentation Skills', items: ['The Importance of Public Speaking', 'The Speech Structure Pyramid', 'Handling Nervousness & Audience Engagement', 'Mastering the Q&A Session'] },
+  { title: 'Resume Writing & Profile Building', items: ['The Purpose of a Resume', 'Resume Layout Comparison: Modern vs. Traditional', 'Anatomy of a Winning Resume: The Sections', 'Beating the ATS (Applicant Tracking System)', 'LinkedIn Profile Basics'] },
+  { title: 'Self-Introduction & Personal Branding', items: ['The Art of the Self-Introduction', 'Self-Introduction Formats: Tailor Your Pitch', 'Framing Strengths & Weaknesses', 'Personal Branding: Who Are You Professionally?'] },
+  { title: 'Interview Fundamentals & HR Questions', items: ['Understanding the Interview Process', 'The STAR Method Breakdown', 'Common HR Questions & Framing Answers', 'Researching the Company: Pro Tips'] },
+  { title: 'Technical Interview Readiness', items: ['Technical Interview Expectations', 'The Project Explanation Structure', 'Basics Revision Strategy', 'Handling “I Don’t Know” Questions'] },
+  { title: 'Aptitude – Quantitative & Logical Reasoning', items: ['The Importance of Aptitude', 'Fast-Track Formula & Shortcut Trick Sheet', 'Common Pattern Chart for Logical Reasoning', 'Time Management for Online Tests'] },
+  { title: 'Mock Interviews & Group Discussions', items: ['Real Interview Simulation', 'Group Discussion (GD) Dynamics', 'Common GD Topics', '25 General Mock Interview Questions & Sample Answers', 'Group Discussion Topics'] },
+  { title: 'Workplace Etiquette, Grooming & Ethics', items: ['Professional Behavior & Office Etiquette', 'Email & Meeting Etiquette', 'Grooming Standards: The Visual Resume', 'Work Ethics & Integrity'] },
+  { title: 'Final Assessments & Placement Readiness', items: ['The Final Placement Checklist', 'Interview Follow-Up Etiquette', 'Handling Rejection & The Career Mindset', 'Final Self-Evaluation Worksheet'] }
+];
+
 const parseDate = dateStr => parsePortalDateTime(dateStr);
 const getFirstAssignedBranch = branches => {
   const values = Array.isArray(branches) ? branches : String(branches || '').split(/[\n,;|]+/);
@@ -577,18 +592,28 @@ export default function Events() {
             </div>
 
             {newEvent.type === 'Talentino' && (
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', marginBottom: '15px', padding: '13px 14px', borderRadius: '10px', border: '1px solid rgba(168, 85, 247, .35)', background: 'rgba(168, 85, 247, .08)', color: '#e2e8f0', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(newEvent.includeTalentinoContent)}
-                  onChange={e => setNewEvent(current => ({ ...current, includeTalentinoContent: e.target.checked }))}
-                  style={{ marginTop: '3px', accentColor: '#a855f7' }}
-                />
-                <span>
-                  <strong style={{ display: 'block', fontSize: '.88rem' }}>Include Talentino content in the email</strong>
-                  <small style={{ display: 'block', marginTop: '4px', color: '#aab7ca', lineHeight: 1.45 }}>Adds the program outline shown in the content image to the notification. Available for online and offline sessions.</small>
-                </span>
-              </label>
+              <div style={{ marginBottom: '15px', padding: '13px 14px', borderRadius: '10px', border: '1px solid rgba(168, 85, 247, .35)', background: 'rgba(168, 85, 247, .08)', color: '#e2e8f0' }}>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(newEvent.includeTalentinoContent)}
+                    onChange={e => setNewEvent(current => ({ ...current, includeTalentinoContent: e.target.checked }))}
+                    style={{ marginTop: '3px', accentColor: '#a855f7' }}
+                  />
+                  <span>
+                    <strong style={{ display: 'block', fontSize: '.88rem' }}>Include Talentino content in the email</strong>
+                    <small style={{ display: 'block', marginTop: '4px', color: '#aab7ca', lineHeight: 1.45 }}>The complete program outline is shown below. Select this option to include it in the notification email.</small>
+                  </span>
+                </label>
+                <div aria-label="Full Talentino program content preview" style={{ marginTop: '12px', padding: '12px', maxHeight: '280px', overflowY: 'auto', borderRadius: '8px', background: 'rgba(2, 6, 23, .48)', border: '1px solid rgba(168, 85, 247, .2)' }}>
+                  {TALENTINO_CONTENT_SECTIONS.map((section, index) => <div key={section.title} style={{ marginBottom: '12px' }}>
+                    <strong style={{ display: 'block', color: '#f3e8ff', fontSize: '.82rem' }}>{index + 1}. {section.title}</strong>
+                    <ol style={{ margin: '5px 0 0', paddingLeft: '24px', color: '#cbd5e1', fontSize: '.78rem', lineHeight: 1.5 }}>{section.items.map((item, itemIndex) => <li key={item}>{index + 1}.{itemIndex + 1} {item}</li>)}</ol>
+                  </div>)}
+                  <strong style={{ display: 'block', color: '#f3e8ff', fontSize: '.82rem' }}>The Job Search Tracker</strong>
+                  <strong style={{ display: 'block', color: '#f3e8ff', fontSize: '.82rem', marginTop: '4px' }}>Aptitude Test</strong>
+                </div>
+              </div>
             )}
 
             <div className="form-group" style={{ marginBottom: '20px' }}>

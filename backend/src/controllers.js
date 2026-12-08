@@ -6658,7 +6658,7 @@ exports.getTalentino = async (req, res) => {
   } catch (error) {
     console.error('[TALENTINO] Online attendance review list is temporarily unavailable:', error.message);
   }
-  const onlineRequests = onlineRequestRows.map(readOnlineTalentinoRequest).filter(request => {
+  let onlineRequests = onlineRequestRows.map(readOnlineTalentinoRequest).filter(request => {
     if (!request.requestId) return false;
     if (isPlacementTrackerAdmin(actor)) return true;
     const schedule = scheduleRows.find(row => normalizePlacementText(getValByHeader(row, ['sessionid', 'eventid', 'event reference', 'sessionkey']))
@@ -6673,13 +6673,26 @@ exports.getTalentino = async (req, res) => {
   const getTalentinoValue = createTalentinoAttendanceValueReader(attendanceRows);
   const studentsByRoll = new Map();
   const studentsByName = new Map();
+  const studentsByEmail = new Map();
   const normalizeKey = value => normalizePlacementText(value);
 
   studentRows.forEach(student => {
     const roll = normalizeKey(getValByHeader(student, ['roll', 'rollno', 'rollnumber', 'ipcsrollnumber']));
     const name = normalizeKey(getValByHeader(student, ['name', 'studentname']));
+    const email = normalizeKey(getValByHeader(student, ['email', 'emailid', 'mailid', 'mail']));
     if (roll && !studentsByRoll.has(roll)) studentsByRoll.set(roll, student);
     if (name && !studentsByName.has(name)) studentsByName.set(name, student);
+    if (email && !studentsByEmail.has(email)) studentsByEmail.set(email, student);
+  });
+  onlineRequests = onlineRequests.map(request => {
+    const student = (request.roll && studentsByRoll.get(normalizeKey(request.roll)))
+      || (request.email && studentsByEmail.get(normalizeKey(request.email)))
+      || studentsByName.get(normalizeKey(request.name));
+    return {
+      ...request,
+      course: request.course || getValByHeader(student, ['course', 'program', 'assignedcourse', 'maincourse']),
+      phone: getValByHeader(student, ['contact', 'contactnumber', 'phone', 'phonenumber', 'mobilenumber', 'mobile']) || ''
+    };
   });
 
   const resolveSession = createTalentinoSessionResolver(scheduleRows, getTalentinoValue, safeParseDate);
@@ -6704,8 +6717,8 @@ exports.getTalentino = async (req, res) => {
     const allowed = isPlacementTrackerAdmin(actor) || isPlacementTrackerTpo(actor)
       ? hasPlacementBranchAccess(rowBranch, actor)
       : hasAccess(rowBranch, sCourse, role, assignedBranchesArray, assignedCourse, actor.department);
-    return allowed ? { row, match, schedule, branch: rowBranch } : null;
-  }).filter(Boolean).map(({ row, match, schedule, branch }) => {
+    return allowed ? { row, match, schedule, branch: rowBranch, studentData, studentName, course: sCourse } : null;
+  }).filter(Boolean).map(({ row, match, schedule, branch, studentData, studentName, course }) => {
     const date = getTalentinoValue(row, ['timestamp', 'date', 'time', 'present check-ins date']);
     const remarks = getTalentinoValue(row, ['remarks', 'notes', 'remark', 'comments']);
     const ratingInRemarks = remarks.match(/\brating\s*:\s*(\d+(?:\.\d+)?)\s*(?:\/\s*5)?/i);
@@ -6713,11 +6726,21 @@ exports.getTalentino = async (req, res) => {
       .replace(/\brating\s*:\s*\d+(?:\.\d+)?\s*(?:\/\s*5)?\s*[·,;]?/i, '')
       .replace(/student portal gps check-in\s*[·,;]?/i, '')
       .trim();
-    return { name: getTalentinoValue(row, ['name', 'student']), branch, date, rating: getTalentinoValue(row, ['rating']) || (ratingInRemarks ? `${ratingInRemarks[1]} / 5 Stars` : ''), notes, attendanceStatus: 'Present', attendanceMode: 'Offline', tpo: getTalentinoValue(row, ['tpo', 'placementofficer', 'conductedby', 'createdby']) || getTalentinoValue(schedule, ['tpo', 'placementofficer', 'conductedby', 'createdby']), sessionId: getTalentinoValue(row, ['sessionid', 'eventid', 'event id']) || getTalentinoValue(schedule, ['sessionid', 'eventid', 'event id']), sessionMatchType: match.matchType };
+    return {
+      name: studentName || getTalentinoValue(row, ['name', 'student']),
+      phone: getTalentinoValue(row, ['contact', 'contactnumber', 'phone', 'phonenumber', 'mobilenumber', 'mobile']) || getValByHeader(studentData, ['contact', 'contactnumber', 'phone', 'phonenumber', 'mobilenumber', 'mobile']) || '',
+      email: getTalentinoValue(row, ['email', 'emailid', 'mailid', 'studentemail', 'mail']) || getValByHeader(studentData, ['email', 'emailid', 'mailid', 'studentemail', 'mail']) || '',
+      course, branch, date,
+      rating: getTalentinoValue(row, ['rating']) || (ratingInRemarks ? `${ratingInRemarks[1]} / 5 Stars` : ''),
+      notes, attendanceStatus: 'Present', attendanceMode: 'Offline',
+      tpo: getTalentinoValue(row, ['tpo', 'placementofficer', 'conductedby', 'createdby']) || getTalentinoValue(schedule, ['tpo', 'placementofficer', 'conductedby', 'createdby']),
+      sessionId: getTalentinoValue(row, ['sessionid', 'eventid', 'event id']) || getTalentinoValue(schedule, ['sessionid', 'eventid', 'event id']),
+      sessionMatchType: match.matchType
+    };
   });
   onlineRequests.filter(request => ['present', 'absent'].includes(request.status.toLowerCase())).forEach(request => {
     records.push({
-      name: request.name, email: request.email, roll: request.roll, branch: request.branch,
+      name: request.name, email: request.email, phone: request.phone, roll: request.roll, branch: request.branch,
       course: request.course, date: request.markedAt || request.sessionDate, rating: '',
       notes: request.reviewerNotes || (request.status.toLowerCase() === 'present' ? 'Online attendance reviewed by TPO.' : 'Marked absent by TPO.'),
       attendanceStatus: request.status, attendanceMode: 'Online', tpo: request.reviewedBy,
