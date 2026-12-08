@@ -7548,7 +7548,7 @@ const eventNotificationRecipients = event => {
     const branchContact = isAllBranches ? '' : getBranchManagerEmail(event.branch) || getAssignedTpoEmail(event.branch);
     to = isAllBranches ? getAllBranchManagerEmails() : [branchContact];
     const assignedTpos = isAllBranches ? getAllTpoEmails() : getAssignedTpoEmails(event.branch);
-    cc = [giftyEmail, rakeshEmail, getTpoEmailByName(event.tpo), ...assignedTpos];
+    cc = [giftyEmail, rakeshEmail, getTpoEmailByName(event.tpo), event.schedulerEmail, ...assignedTpos];
   } else {
     to = [giftyEmail || senderEmail];
     cc = [ajithEmail, rakeshEmail];
@@ -7574,7 +7574,7 @@ const eventNotificationRecipientsMysql = async event => {
   let to; let cc; let bcc;
   if (eventType.includes('talentino')) {
     to = isAllBranches ? contacts.branchManagers : [contacts.branchManager || contacts.assignedTpo[0]];
-    cc = [giftyEmail, rakeshEmail, contacts.namedTpoEmail, ...contacts.assignedTpo];
+    cc = [giftyEmail, rakeshEmail, contacts.namedTpoEmail, event.schedulerEmail, ...contacts.assignedTpo];
     bcc = [];
   } else {
     to = [giftyEmail];
@@ -7755,6 +7755,7 @@ exports.addEvent = async (req, res) => {
   const mysqlEventMode = useMysqlTpoEvents() && !evType.includes('talentino');
   let talentinoBranchManagerEmail = '';
   let talentinoScheduledTpoEmail = '';
+  let talentinoAssignedTpoEmails = [];
   if (evType.includes('talentino') && attendanceMode === 'Online' && (!branch || /^all(?:\s+branches)?$/i.test(branch))) {
     return res.status(400).json({ success: false, message: 'Choose one specific branch for an online Talentino session.' });
   }
@@ -7775,11 +7776,12 @@ exports.addEvent = async (req, res) => {
       if (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() === 'true') {
         try {
           const isAllBranches = /^(?:all|all branches|global)$/i.test(branch);
-          const recipients = await mysqlEvents.eventRecipients({ branch, includeAll: isAllBranches });
+          const recipients = await mysqlEvents.eventRecipients({ branch, tpoName: eventTpo, includeAll: isAllBranches });
           talentinoBranchManagerEmail = isAllBranches
             ? (recipients.branchManagers || []).join(',')
             : recipients.branchManager || '';
           talentinoScheduledTpoEmail = recipients.namedTpoEmail || '';
+          talentinoAssignedTpoEmails = recipients.assignedTpo || [];
         } catch (lookupError) {
           console.warn(`[TALENTINO] MySQL branch-manager lookup failed for ${branch}:`, lookupError.message);
         }
@@ -7787,6 +7789,10 @@ exports.addEvent = async (req, res) => {
       talentinoBranchManagerEmail ||= /^(?:all|all branches|global)$/i.test(branch)
         ? getAllBranchManagerEmails().join(',')
         : getBranchManagerEmail(branch);
+      if (!talentinoAssignedTpoEmails.length) {
+        const isAllBranches = /^(?:all|all branches|global)$/i.test(branch);
+        talentinoAssignedTpoEmails = isAllBranches ? getAllTpoEmails() : getAssignedTpoEmails(branch);
+      }
       if (!talentinoBranchManagerEmail) {
         return res.status(400).json({ 
           success: false, 
@@ -7937,14 +7943,15 @@ exports.addEvent = async (req, res) => {
       };
 
     } else if (evType.includes('talentino')) {
-      const scheduledTpoEmail = talentinoScheduledTpoEmail || getTpoEmailByName(tpo);
+      const loggedInTpoEmail = isPlacementTrackerTpo(authenticatedUser) ? authenticatedUser.email || '' : '';
+      const scheduledTpoEmail = talentinoScheduledTpoEmail || getTpoEmailByName(eventTpo) || loggedInTpoEmail;
       const bmMail = talentinoBranchManagerEmail || getBranchManagerEmail(branch);
       const isOnlineTalentino = attendanceMode === 'Online';
       const talentinoContentHtml = includeTalentinoContent ? buildTalentinoContentHtml(selectedTalentinoContent) : '';
       
       let toEmail = bmMail;
 
-      const ccArray = [giftyEmail, rakeshEmail, scheduledTpoEmail];
+      const ccArray = [giftyEmail, rakeshEmail, scheduledTpoEmail, loggedInTpoEmail, ...talentinoAssignedTpoEmails];
       const toAddresses = new Set(String(toEmail || '').split(/[;,]+/).map(email => email.trim().toLowerCase()).filter(Boolean));
       const ccList = [...new Set(ccArray)]
         .filter(email => email && !toAddresses.has(email.toLowerCase()))
