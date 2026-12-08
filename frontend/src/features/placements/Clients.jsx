@@ -111,18 +111,21 @@ const downloadUnsignedMou = async (client, printWindow) => {
     <base href="${window.location.origin}/">
     <title>${escapedTitle}</title>
     <style>
-      @page { size: A4; margin: 10mm; }
+      @page { size: A4 portrait; margin: 0; }
       html, body { margin: 0; padding: 0; background: #fff; color: #000; }
       body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      #mou-print-root { width: 718px !important; max-width: none !important; margin: 0 auto !important; display: block !important; overflow: visible !important; }
-      #mou-print-root > div { width: 718px !important; max-width: none !important; display: block !important; overflow: visible !important; gap: 0 !important; }
-      .mou-print-frame { position: relative; width: 718px; height: 1015px; margin: 0; padding: 0; overflow: visible; break-after: page; page-break-after: always; }
+      #mou-print-root { width: 210mm !important; max-width: none !important; margin: 0 !important; display: block !important; overflow: visible !important; }
+      #mou-print-root > div { width: 210mm !important; max-width: none !important; display: block !important; overflow: visible !important; gap: 0 !important; }
+      .mou-print-frame { position: relative; width: 210mm; height: 297mm; margin: 0; padding: 0; overflow: hidden; break-after: page; page-break-after: always; }
       .mou-print-frame:last-child { break-after: auto; page-break-after: auto; }
-      .mou-print-frame [data-mou-pdf-page] { position: absolute !important; top: 0 !important; left: 50% !important; width: 794px !important; height: 1123px !important; min-height: 1123px !important; margin: 0 !important; transform: translateX(-50%) scale(.904) !important; transform-origin: top center !important; box-shadow: none !important; }
-      @media screen { body { background: #e2e8f0; padding: 20px 0; } .mou-print-frame { margin: 0 auto 20px; background: #fff; } }
+      .mou-print-frame [data-mou-pdf-page] { position: relative !important; top: auto !important; left: auto !important; width: 210mm !important; height: 297mm !important; min-height: 297mm !important; margin: 0 !important; padding: 15mm 16mm 18mm !important; transform: none !important; box-shadow: none !important; }
+      .mou-print-frame [data-mou-pdf-page] > div:last-child { left: 16mm !important; right: 16mm !important; bottom: 7mm !important; }
+      #mou-print-action { display: none; }
+      @media screen { body { background: #e2e8f0; padding: 20px 0; } .mou-print-frame { margin: 0 auto 20px; background: #fff; box-shadow: 0 2px 12px #64748b55; } #mou-print-action { display: block; position: fixed; z-index: 10; top: 12px; right: 12px; padding: 10px 16px; border: 0; border-radius: 6px; background: #6d4aff; color: white; font: 600 14px Arial, sans-serif; cursor: pointer; } }
+      @media print { #mou-print-action { display: none !important; } }
     </style>
   </head>
-  <body><main id="mou-print-root">${markup}</main></body>
+  <body><button id="mou-print-action" type="button">Print / Save as PDF</button><main id="mou-print-root">${markup}</main></body>
 </html>`);
   printDocument.close();
 
@@ -137,6 +140,7 @@ const downloadUnsignedMou = async (client, printWindow) => {
   await Promise.all([...printDocument.querySelectorAll('img')].map(waitForImage));
   await printDocument.fonts?.ready;
   printWindow.document.title = filename;
+  printDocument.getElementById('mou-print-action').addEventListener('click', () => printWindow.print());
   printWindow.onafterprint = () => printWindow.close();
   printWindow.focus();
   printWindow.print();
@@ -334,7 +338,7 @@ export default function Clients() {
     printWindow.document.write('<!doctype html><title>Preparing MOU</title><p style="font:16px Arial;padding:24px">Preparing the agreement for printing…</p>');
     try {
       await downloadUnsignedMou(client, printWindow);
-      showToast('Choose “Save as PDF” in the print window, then select where to save the MOU.');
+      showToast('In Chrome’s print window, choose “Save as PDF” and click Save. The PDF is A4 size.');
     } catch (error) {
       printWindow.close();
       console.error('Could not prepare the partner MOU:', error);
