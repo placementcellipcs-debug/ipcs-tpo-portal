@@ -12,7 +12,7 @@ import Layout from '../../layouts/Layout';
 import { API_BASE } from '../../services/apiConfig';
 import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 import { formatPortalDate } from '../../utils/dateFormat';
-import MouAgreementDocument from '../admin/MouAgreementDocument';
+import MouAgreementDocument, { ipcsLogo, ipcsSignature, IPCS_WATERMARK_URL } from '../admin/MouAgreementDocument';
 
 const ClientLogo = ({ client, size = 70, noMargin = false }) => {
   const [imgErr, setImgErr] = useState(false);
@@ -38,8 +38,57 @@ const ClientLogo = ({ client, size = 70, noMargin = false }) => {
   );
 };
 
+const fetchImageDataUrl = async (source, timeoutMs = 8000) => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(source, { mode: 'cors', cache: 'force-cache', signal: controller.signal });
+    if (!response.ok) throw new Error(`Could not load an agreement image (${response.status}).`);
+    const imageBlob = await response.blob();
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not prepare an agreement image.'));
+      reader.readAsDataURL(imageBlob);
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const waitForImage = image => new Promise((resolve, reject) => {
+  if (image.complete) {
+    if (image.naturalWidth > 0) resolve();
+    else reject(new Error('An agreement logo or watermark could not be loaded.'));
+    return;
+  }
+  const timeout = setTimeout(() => reject(new Error('An agreement logo or watermark took too long to load.')), 5000);
+  const finish = () => {
+    clearTimeout(timeout);
+    if (image.naturalWidth > 0) resolve();
+    else reject(new Error('An agreement logo or watermark could not be loaded.'));
+  };
+  image.addEventListener('load', finish, { once: true });
+  image.addEventListener('error', finish, { once: true });
+});
+
 const downloadUnsignedMou = async client => {
-  const [html2canvasModule, jspdfModule] = await Promise.all([import('html2canvas'), import('jspdf')]);
+  const filename = `${String(client.companyName || 'Hiring_Partner').replace(/[\\/:*?"<>|]+/g, '_').trim()}_Hiring_Partnership_MOU.pdf`;
+  let saveHandle = null;
+  if (window.isSecureContext && typeof window.showSaveFilePicker === 'function') {
+    saveHandle = await window.showSaveFilePicker({
+      suggestedName: filename,
+      types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }]
+    });
+  }
+
+  const [html2canvasModule, jspdfModule, logoData, signatureData, watermarkResult] = await Promise.all([
+    import('html2canvas'),
+    import('jspdf'),
+    fetchImageDataUrl(ipcsLogo),
+    fetchImageDataUrl(ipcsSignature),
+    fetchImageDataUrl(IPCS_WATERMARK_URL, 2500).then(data => ({ data })).catch(() => ({ data: null }))
+  ]);
   const html2canvas = html2canvasModule.default || html2canvasModule;
   const JsPDF = jspdfModule.jsPDF;
   const container = document.createElement('div');
@@ -50,19 +99,16 @@ const downloadUnsignedMou = async client => {
       currentDate={formatPortalDate(new Date())}
       isPreparing
       downloadMode
+      ipcsLogoSrc={logoData}
+      ipcsSignatureSrc={signatureData}
+      watermarkSrc={watermarkResult.data || logoData}
     />
   );
   document.body.appendChild(container);
   try {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     await document.fonts?.ready;
-    await Promise.all([...container.querySelectorAll('img')].map(image => new Promise(resolve => {
-      if (image.complete) return resolve();
-      const timeout = setTimeout(resolve, 3000);
-      const finish = () => { clearTimeout(timeout); resolve(); };
-      image.addEventListener('load', finish, { once: true });
-      image.addEventListener('error', finish, { once: true });
-    })));
+    await Promise.all([...container.querySelectorAll('img')].map(waitForImage));
 
     const pageElements = [...container.querySelectorAll('[data-mou-pdf-page]')];
     if (pageElements.length !== 3) throw new Error('The original agreement pages could not be prepared. Please try again.');
@@ -70,15 +116,18 @@ const downloadUnsignedMou = async client => {
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
     const margin = 10;
-    const canvases = await Promise.all(pageElements.map(pageElement => html2canvas(pageElement, {
-        scale: 1.35,
+    const canvases = [];
+    for (const pageElement of pageElements) {
+      canvases.push(await html2canvas(pageElement, {
+        scale: 1,
         useCORS: true,
         backgroundColor: '#ffffff',
         allowTaint: false,
         logging: false
-      })));
+      }));
+    }
     for (const [index, canvas] of canvases.entries()) {
-      const imageData = canvas.toDataURL('image/jpeg', 0.9);
+      const imageData = canvas.toDataURL('image/jpeg', 0.92);
       if (index > 0) pdf.addPage('a4', 'portrait');
       const maxWidth = pageWidth - margin * 2;
       const maxHeight = pageHeight - margin * 2;
@@ -87,8 +136,19 @@ const downloadUnsignedMou = async client => {
       const height = canvas.height * scale;
       pdf.addImage(imageData, 'JPEG', (pageWidth - width) / 2, margin, width, height, undefined, 'FAST');
     }
-    const filename = `${String(client.companyName || 'Hiring_Partner').replace(/[\\/:*?"<>|]+/g, '_').trim()}_Hiring_Partnership_MOU.pdf`;
-    pdf.save(filename);
+    const fileBlob = pdf.output('blob');
+    if (saveHandle) {
+      const writable = await saveHandle.createWritable();
+      await writable.write(fileBlob);
+      await writable.close();
+    } else {
+      const objectUrl = URL.createObjectURL(fileBlob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    }
   } finally {
     container.remove();
   }
@@ -282,8 +342,10 @@ export default function Clients() {
       await downloadUnsignedMou(client);
       showToast(`Unsigned MOU downloaded for ${client.companyName}.`);
     } catch (error) {
-      console.error('Could not generate the partner MOU:', error);
-      showToast(`Could not download the MOU: ${error.message || 'Please try again.'}`, 'error');
+      if (error?.name !== 'AbortError') {
+        console.error('Could not generate the partner MOU:', error);
+        showToast(`Could not download the MOU: ${error.message || 'Please try again.'}`, 'error');
+      }
     } finally {
       setDownloadingMou(null);
     }

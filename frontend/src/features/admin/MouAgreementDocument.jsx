@@ -1,7 +1,10 @@
 import ipcsLogo from '../../assets/brand/ipcs-logo.png';
 import ipcsSignature from '../../assets/brand/ipcs-signature.png';
 
-export function MouPdfPage({ pageNumber, isPreparing, children }) {
+export { ipcsLogo, ipcsSignature };
+export const IPCS_WATERMARK_URL = 'https://lh3.googleusercontent.com/d/1dr27VR3Xu8EwDf4dCAO1ucq441VjpfwB';
+
+export function MouPdfPage({ pageNumber, isPreparing, watermarkSrc = IPCS_WATERMARK_URL, children }) {
   return (
     <section
       data-mou-pdf-page
@@ -22,8 +25,8 @@ export function MouPdfPage({ pageNumber, isPreparing, children }) {
       }}
     >
       <img
-        src="https://lh3.googleusercontent.com/d/1dr27VR3Xu8EwDf4dCAO1ucq441VjpfwB"
-        crossOrigin="anonymous"
+        src={watermarkSrc}
+        crossOrigin={String(watermarkSrc).startsWith('data:') ? undefined : 'anonymous'}
         alt=""
         aria-hidden="true"
         style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '70%', opacity: 0.06, zIndex: 0, pointerEvents: 'none' }}
@@ -53,25 +56,28 @@ export default function MouAgreementDocument({
   handleImageUpload,
   setSigPreview,
   setLogoPreview,
-  setLogoFile
+  setLogoFile,
+  ipcsLogoSrc = ipcsLogo,
+  ipcsSignatureSrc = ipcsSignature,
+  watermarkSrc = IPCS_WATERMARK_URL
 }) {
   return (
     <div style={{ width: '100%', maxWidth: '794px', overflowX: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 24 }}>
-      <MouPdfPage pageNumber={1} isPreparing={isPreparing}>
+      <MouPdfPage pageNumber={1} isPreparing={isPreparing} watermarkSrc={watermarkSrc}>
         <div style={{ marginBottom: 24 }}>
           <p style={{ margin: '0 0 12px' }}><strong>Date:</strong> {currentDate}</p>
           <p style={{ margin: '0 0 5px' }}><strong>To,</strong></p>
           <p style={{ margin: '0 0 5px', fontWeight: 'bold', fontSize: 18 }}>{client.companyName}</p>
           {downloadMode ? (
-            <div style={{ width: 350, marginBottom: 8, whiteSpace: 'pre-wrap', lineHeight: 1.5, padding: '2px 0', minHeight: 62 }}>[Enter Company Address]</div>
+            <div style={{ width: 350, marginBottom: 8, whiteSpace: 'pre-wrap', lineHeight: 1.5, padding: '2px 0', minHeight: 62 }} />
           ) : isPreparing ? (
             <div style={{ width: 350, marginBottom: 8, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', lineHeight: 1.5, padding: '2px 0', color: '#000' }}>{companyAddress}</div>
           ) : (
             <textarea placeholder="[Enter Company Address]" value={companyAddress} onChange={event => setCompanyAddress(event.target.value)} style={{ ...inputStyle, width: 350, display: 'block', marginBottom: 8, resize: 'vertical', minHeight: 65 }} />
           )}
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>GSTIN:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }}>[Enter GSTIN]</span> : <input type="text" placeholder={isPreparing ? '' : '[Enter GSTIN]'} value={gstin} onChange={event => setGstin(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>Kind Attn:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }}>[Authorized Person]</span> : <input type="text" placeholder={isPreparing ? '' : '[Authorized Person]'} value={employerName} onChange={event => setEmployerName(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>Designation:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }}>[Enter Designation]</span> : <input type="text" placeholder={isPreparing ? '' : '[Enter Designation]'} value={employerDesig} onChange={event => setEmployerDesig(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
+          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>GSTIN:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Enter GSTIN]'} value={gstin} onChange={event => setGstin(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
+          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>Kind Attn:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Authorized Person]'} value={employerName} onChange={event => setEmployerName(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
+          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>Designation:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Enter Designation]'} value={employerDesig} onChange={event => setEmployerDesig(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
         </div>
 
         <h3 style={{ textAlign: 'center', margin: '22px 0', fontSize: 19, fontWeight: 'bold', color: '#000', letterSpacing: '0.5px' }}>Hiring Partnership Confirmation - IPCS Global</h3>
@@ -89,7 +95,7 @@ export default function MouAgreementDocument({
         </ol>
       </MouPdfPage>
 
-      <MouPdfPage pageNumber={2} isPreparing={isPreparing}>
+      <MouPdfPage pageNumber={2} isPreparing={isPreparing} watermarkSrc={watermarkSrc}>
         <h4 style={{ fontSize: 16, margin: '0 0 16px', textDecoration: 'underline', fontWeight: 'bold' }}>Conditions of Hiring Partnership</h4>
         <ol style={{ paddingLeft: 25, margin: 0 }}>
           <li style={{ marginBottom: 10 }}><strong>Direct Communication:</strong> The employer agrees to maintain proper communication with the designated IPCS Global Placement/Corporate Relations representative regarding recruitment requirements and interview schedules.</li>
@@ -107,7 +113,7 @@ export default function MouAgreementDocument({
         </ol>
       </MouPdfPage>
 
-      <MouPdfPage pageNumber={3} isPreparing={isPreparing}>
+      <MouPdfPage pageNumber={3} isPreparing={isPreparing} watermarkSrc={watermarkSrc}>
         <h4 style={{ fontSize: 16, margin: '0 0 10px', textDecoration: 'underline', fontWeight: 'bold' }}>Acknowledgement</h4>
         <p style={{ margin: '0 0 36px' }}>We, <strong>{client.companyName}</strong>, hereby acknowledge the above Hiring Partnership terms and express our willingness to collaborate with IPCS Global for our current and future recruitment requirements.</p>
 
@@ -126,7 +132,7 @@ export default function MouAgreementDocument({
             <p style={{ margin: '0 0 12px' }}>Designation: {employerDesig || '__________________'}</p>
             <p style={{ margin: '0 0 12px' }}>Email: {client.email}</p>
             <div style={{ height: 78, display: 'flex', alignItems: 'flex-start' }}>
-              {logoPreview ? <img src={logoPreview} style={{ maxHeight: 78, maxWidth: 240, objectFit: 'contain' }} crossOrigin="anonymous" alt="Company logo" /> : downloadMode ? <div style={{ width: 180, height: 65, border: '1px dashed #cbd5e1', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Arial, sans-serif', fontSize: 11 }}>Company Logo / Stamp</div> : (
+              {logoPreview ? <img src={logoPreview} style={{ maxHeight: 78, maxWidth: 240, objectFit: 'contain' }} crossOrigin="anonymous" alt="Company logo" /> : downloadMode ? <div style={{ width: 180, height: 65, border: '1px dashed #cbd5e1' }} /> : (
                 <label style={{ background: '#f8fafc', color: '#334155', padding: '6px 12px', borderRadius: 4, cursor: 'pointer', fontSize: 12, border: '1px dashed #cbd5e1', display: isPreparing ? 'none' : 'inline-block' }}>
                   Upload Company Logo<input type="file" accept="image/*" onChange={event => handleImageUpload(event, setLogoPreview, setLogoFile)} style={{ display: 'none' }} />
                 </label>
@@ -136,12 +142,12 @@ export default function MouAgreementDocument({
 
           <div style={{ width: '48%' }}>
             <p style={{ fontWeight: 'bold', margin: '0 0 12px', fontSize: 16 }}>IPCS Global</p>
-            <div style={{ height: 84, marginBottom: 8, display: 'flex', alignItems: 'flex-start' }}><img src={ipcsSignature} alt="IPCS Signature" style={{ maxHeight: 80, maxWidth: 240, objectFit: 'contain' }} /></div>
+            <div style={{ height: 84, marginBottom: 8, display: 'flex', alignItems: 'flex-start' }}><img src={ipcsSignatureSrc} alt="IPCS Signature" style={{ maxHeight: 80, maxWidth: 240, objectFit: 'contain' }} /></div>
             <p style={{ margin: '0 0 5px' }}><strong>Authorized Signatory:</strong></p>
             <p style={{ margin: '0 0 5px' }}>Name: Gifty KP</p>
             <p style={{ margin: '0 0 12px' }}>Designation: Zonal Manager - Placements</p>
             <p style={{ margin: '0 0 12px' }}>Email: gifty@ipcsglobal.com</p>
-            <div style={{ height: 78, display: 'flex', alignItems: 'flex-start' }}><img src={ipcsLogo} alt="IPCS Logo" style={{ maxHeight: 78, maxWidth: 240, objectFit: 'contain' }} /></div>
+            <div style={{ height: 78, display: 'flex', alignItems: 'flex-start' }}><img src={ipcsLogoSrc} alt="IPCS Logo" style={{ maxHeight: 78, maxWidth: 240, objectFit: 'contain' }} /></div>
           </div>
         </div>
       </MouPdfPage>
