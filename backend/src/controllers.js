@@ -7122,7 +7122,17 @@ const TALENTINO_CONTENT_SECTIONS = [
   { title: 'Final Assessments & Placement Readiness', items: ['The Final Placement Checklist', 'Interview Follow-Up Etiquette', 'Handling Rejection & The Career Mindset', 'Final Self-Evaluation Worksheet'] }
 ];
 
-const buildTalentinoContentHtml = () => `<div style="margin:24px 0;padding:20px;background:#faf5ff;border:1px solid #e9d5ff;border-left:5px solid #a855f7;border-radius:8px;color:#334155"><h3 style="margin:0 0 14px;color:#581c87;font-size:16px">Talentino Program Content</h3>${TALENTINO_CONTENT_SECTIONS.map((section, sectionIndex) => `<div style="margin:0 0 12px"><strong>${sectionIndex + 1}. ${escapeEventHtml(section.title)}</strong><ul style="margin:5px 0 0;padding:0;list-style:none">${section.items.map((item, itemIndex) => `<li style="margin:2px 0">${sectionIndex + 1}.${itemIndex + 1} ${escapeEventHtml(item)}</li>`).join('')}</ul></div>`).join('')}<p style="margin:12px 0 0"><strong>The Job Search Tracker</strong><br/><strong>Aptitude Test</strong></p></div>`;
+const buildTalentinoContentHtml = selectedContent => {
+  const selected = selectedContent instanceof Set ? selectedContent : new Set();
+  const sections = TALENTINO_CONTENT_SECTIONS.map((section, index) => ({ ...section, index }))
+    .filter(section => selected.has(String(section.index)));
+  const extraContent = [
+    ['job-search-tracker', 'The Job Search Tracker'],
+    ['aptitude-test', 'Aptitude Test']
+  ].filter(([id]) => selected.has(id));
+  if (!sections.length && !extraContent.length) return '';
+  return `<div style="margin:24px 0;padding:20px;background:#faf5ff;border:1px solid #e9d5ff;border-left:5px solid #a855f7;border-radius:8px;color:#334155"><h3 style="margin:0 0 14px;color:#581c87;font-size:16px">Talentino Program Content</h3>${sections.map(section => `<div style="margin:0 0 12px"><strong>${section.index + 1}. ${escapeEventHtml(section.title)}</strong><ul style="margin:5px 0 0;padding:0;list-style:none">${section.items.map((item, itemIndex) => `<li style="margin:2px 0">${section.index + 1}.${itemIndex + 1} ${escapeEventHtml(item)}</li>`).join('')}</ul></div>`).join('')}${extraContent.map(([, title]) => `<p style="margin:8px 0 0"><strong>${escapeEventHtml(title)}</strong></p>`).join('')}</div>`;
+};
 
 const normalizeEventHeader = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -7712,8 +7722,22 @@ exports.addEvent = async (req, res) => {
   const time = formatIndiaTime(rawTime);
   const attendanceMode = String(req.body?.attendanceMode || 'Offline').trim().toLowerCase() === 'online' ? 'Online' : 'Offline';
   const evType = (type || '').toLowerCase();
-  const includeTalentinoContent = evType.includes('talentino')
-    && /^(?:true|1|yes|on)$/i.test(String(req.body?.includeTalentinoContent || '').trim());
+  let requestedTalentinoContent = req.body?.selectedTalentinoContent || [];
+  if (typeof requestedTalentinoContent === 'string') {
+    try { requestedTalentinoContent = JSON.parse(requestedTalentinoContent); } catch { requestedTalentinoContent = []; }
+  }
+  const allTalentinoContentIds = [
+    ...TALENTINO_CONTENT_SECTIONS.map((_, index) => String(index)),
+    'job-search-tracker', 'aptitude-test'
+  ];
+  const selectedTalentinoContent = new Set((Array.isArray(requestedTalentinoContent) ? requestedTalentinoContent : [])
+    .map(value => String(value))
+    .filter(value => allTalentinoContentIds.includes(value)));
+  const legacyIncludeAllTalentinoContent = /^(?:true|1|yes|on)$/i.test(String(req.body?.includeTalentinoContent || '').trim());
+  if (legacyIncludeAllTalentinoContent && selectedTalentinoContent.size === 0) {
+    allTalentinoContentIds.forEach(id => selectedTalentinoContent.add(id));
+  }
+  const includeTalentinoContent = evType.includes('talentino') && selectedTalentinoContent.size > 0;
   const meetingLink = String(rawMeetingLink || '').trim();
   if (evType.includes('talentino') && attendanceMode === 'Online') {
     let parsedMeetingLink;
@@ -7910,7 +7934,7 @@ exports.addEvent = async (req, res) => {
       const scheduledTpoEmail = talentinoScheduledTpoEmail || getTpoEmailByName(tpo);
       const bmMail = talentinoBranchManagerEmail || getBranchManagerEmail(branch);
       const isOnlineTalentino = attendanceMode === 'Online';
-      const talentinoContentHtml = includeTalentinoContent ? buildTalentinoContentHtml() : '';
+      const talentinoContentHtml = includeTalentinoContent ? buildTalentinoContentHtml(selectedTalentinoContent) : '';
       
       let toEmail = bmMail;
 

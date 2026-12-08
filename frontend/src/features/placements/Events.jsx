@@ -68,7 +68,7 @@ export default function Events() {
   const [newEvent, setNewEvent] = useState({ 
     date: '', time: '', branch: 'All Branches',
     type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline',
-    includeTalentinoContent: false
+    includeTalentinoContent: false, selectedTalentinoContent: []
   });
   const [posterFile, setPosterFile] = useState(null);
 
@@ -165,7 +165,10 @@ export default function Events() {
       formData.append('tpo', tpoData?.name || 'Unknown');
       const eventData = { ...newEvent };
       if (/^all(?:\s+branches)?$/i.test(String(eventData.branch || '').trim())) eventData.branch = 'All Branches';
-      Object.keys(eventData).forEach(key => formData.append(key, eventData[key]));
+      Object.keys(eventData).forEach(key => {
+        const value = eventData[key];
+        formData.append(key, Array.isArray(value) ? JSON.stringify(value) : value);
+      });
       if (posterFile) formData.append('posterFile', posterFile);
 
       const res = await axios.post(`${API_BASE}/api/tpo/events/add`, formData, {
@@ -179,7 +182,7 @@ export default function Events() {
           type: res.data.mailStatus === 'FAILED' ? 'warning' : 'success',
           message: res.data.message || 'Event saved.'
         });
-        setNewEvent({ date: '', time: '', branch: 'All Branches', type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline', includeTalentinoContent: false });
+        setNewEvent({ date: '', time: '', branch: 'All Branches', type: 'Placement Drive', title: '', description: '', location: '', meetingLink: '', course: '', attendanceMode: 'Offline', includeTalentinoContent: false, selectedTalentinoContent: [] });
         setPosterFile(null);
         fetchEvents(); 
         if (res.data.mailStatus === 'PENDING') void monitorEventNotification(res.data.eventId);
@@ -593,25 +596,44 @@ export default function Events() {
 
             {newEvent.type === 'Talentino' && (
               <div style={{ marginBottom: '15px', padding: '13px 14px', borderRadius: '10px', border: '1px solid rgba(168, 85, 247, .35)', background: 'rgba(168, 85, 247, .08)', color: '#e2e8f0' }}>
-                <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '11px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(168, 85, 247, .17)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
-                    checked={Boolean(newEvent.includeTalentinoContent)}
-                    onChange={e => setNewEvent(current => ({ ...current, includeTalentinoContent: e.target.checked }))}
-                    style={{ marginTop: '3px', accentColor: '#a855f7' }}
+                    checked={newEvent.selectedTalentinoContent.length === TALENTINO_CONTENT_SECTIONS.length + 2}
+                    onChange={e => setNewEvent(current => {
+                      const selectedTalentinoContent = e.target.checked
+                        ? [...TALENTINO_CONTENT_SECTIONS.map((_, index) => String(index)), 'job-search-tracker', 'aptitude-test']
+                        : [];
+                      return { ...current, selectedTalentinoContent, includeTalentinoContent: selectedTalentinoContent.length > 0 };
+                    })}
+                    style={{ width: '19px', height: '19px', flex: '0 0 19px', accentColor: '#a855f7', cursor: 'pointer' }}
                   />
                   <span>
-                    <strong style={{ display: 'block', fontSize: '.88rem' }}>Include Talentino content in the email</strong>
-                    <small style={{ display: 'block', marginTop: '4px', color: '#aab7ca', lineHeight: 1.45 }}>The complete program outline is shown below. Select this option to include it in the notification email.</small>
+                    <strong style={{ display: 'block', fontSize: '.92rem' }}>Select all content for the email</strong>
+                    <small style={{ display: 'block', marginTop: '3px', color: '#d8c8ef', lineHeight: 1.4 }}>Tick this to include every topic, or select only the sections being covered below.</small>
                   </span>
                 </label>
-                <div aria-label="Full Talentino program content preview" style={{ marginTop: '12px', padding: '12px', maxHeight: '280px', overflowY: 'auto', borderRadius: '8px', background: 'rgba(2, 6, 23, .48)', border: '1px solid rgba(168, 85, 247, .2)' }}>
+                <div aria-label="Select Talentino program content" style={{ marginTop: '12px', padding: '12px', maxHeight: '340px', overflowY: 'auto', borderRadius: '8px', background: 'rgba(2, 6, 23, .48)', border: '1px solid rgba(168, 85, 247, .2)' }}>
                   {TALENTINO_CONTENT_SECTIONS.map((section, index) => <div key={section.title} style={{ marginBottom: '12px' }}>
-                    <strong style={{ display: 'block', color: '#f3e8ff', fontSize: '.82rem' }}>{index + 1}. {section.title}</strong>
-                    <ol style={{ margin: '5px 0 0', paddingLeft: '24px', color: '#cbd5e1', fontSize: '.78rem', lineHeight: 1.5 }}>{section.items.map((item, itemIndex) => <li key={item}>{index + 1}.{itemIndex + 1} {item}</li>)}</ol>
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '9px', padding: '7px 5px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={newEvent.selectedTalentinoContent.includes(String(index))} onChange={e => setNewEvent(current => {
+                        const selected = new Set(current.selectedTalentinoContent);
+                        if (e.target.checked) selected.add(String(index)); else selected.delete(String(index));
+                        const selectedTalentinoContent = [...selected];
+                        return { ...current, selectedTalentinoContent, includeTalentinoContent: selectedTalentinoContent.length > 0 };
+                      })} style={{ width: '17px', height: '17px', flex: '0 0 17px', marginTop: '1px', accentColor: '#a855f7', cursor: 'pointer' }} />
+                      <span style={{ flex: 1 }}>
+                        <strong style={{ display: 'block', color: '#f3e8ff', fontSize: '.82rem' }}>{index + 1}. {section.title}</strong>
+                        <ol style={{ margin: '5px 0 0', paddingLeft: '22px', color: '#cbd5e1', fontSize: '.78rem', lineHeight: 1.5 }}>{section.items.map((item, itemIndex) => <li key={item}>{index + 1}.{itemIndex + 1} {item}</li>)}</ol>
+                      </span>
+                    </label>
                   </div>)}
-                  <strong style={{ display: 'block', color: '#f3e8ff', fontSize: '.82rem' }}>The Job Search Tracker</strong>
-                  <strong style={{ display: 'block', color: '#f3e8ff', fontSize: '.82rem', marginTop: '4px' }}>Aptitude Test</strong>
+                  {[['job-search-tracker', 'The Job Search Tracker'], ['aptitude-test', 'Aptitude Test']].map(([id, title]) => <label key={id} style={{ display: 'flex', alignItems: 'center', gap: '9px', padding: '7px 5px', color: '#f3e8ff', fontSize: '.82rem', fontWeight: 800, cursor: 'pointer' }}><input type="checkbox" checked={newEvent.selectedTalentinoContent.includes(id)} onChange={e => setNewEvent(current => {
+                    const selected = new Set(current.selectedTalentinoContent);
+                    if (e.target.checked) selected.add(id); else selected.delete(id);
+                    const selectedTalentinoContent = [...selected];
+                    return { ...current, selectedTalentinoContent, includeTalentinoContent: selectedTalentinoContent.length > 0 };
+                  })} style={{ width: '17px', height: '17px', accentColor: '#a855f7', cursor: 'pointer' }} />{title}</label>)}
                 </div>
               </div>
             )}
