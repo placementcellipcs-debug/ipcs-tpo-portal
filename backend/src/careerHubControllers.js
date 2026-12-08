@@ -67,6 +67,11 @@ exports.getCareerFeed = async (req, res) => {
         return parseFeed(response.data, feed).slice(0, 8);
       }));
 
+      const failedFeeds = results.flatMap((result, index) => result.status === 'rejected'
+        ? [`${FEEDS[index].key}: ${String(result.reason?.code || result.reason?.message || 'request failed').slice(0, 160)}`]
+        : []);
+      if (failedFeeds.length) console.warn(`[CAREER HUB] ${failedFeeds.length}/${FEEDS.length} news feeds failed: ${failedFeeds.join(' | ')}`);
+
       const items = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
       const unique = [...new Map(items.map(item => [item.link, item])).values()]
         .sort((a, b) => Date.parse(b.publishedAt || 0) - Date.parse(a.publishedAt || 0));

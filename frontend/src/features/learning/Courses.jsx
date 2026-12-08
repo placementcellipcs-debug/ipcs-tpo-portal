@@ -114,8 +114,8 @@ export default function Courses() {
     );
   }
 
-  const MAIN_COURSES = Object.keys(coursesDict);
-  const activeSubCourses = (coursesDict[selectedMainCourse] || []).filter(c => 
+  const MAIN_COURSES = Object.keys(coursesDict).filter(course => course.trim() !== '__headers_later__');
+  const activeSubCourses = (coursesDict[selectedMainCourse] || []).filter(c => String(c || '').trim() !== '__headers_later__').filter(c => 
     c.toLowerCase().includes(searchQuery.toLowerCase())
   );
 

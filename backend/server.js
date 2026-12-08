@@ -15,6 +15,7 @@ const controllers = require('./src/controllers');
 const assetControllers = require('./src/assetControllers');
 const mysqlAssetManagement = require('./src/mysqlAssetManagement');
 const careerHubControllers = require('./src/careerHubControllers');
+const teamGamePal = require('./src/teamGamePal');
 
 // 🚨 IMPORT CACHES EXACTLY ONCE
 const {
@@ -248,6 +249,15 @@ const mouUpload = multer({ storage: memoryStorage, limits: {
   fieldSize: 16 * 1024,
   fieldNestingDepth: 3
 } }).fields([{ name: 'certificatePdf', maxCount: 1 }, { name: 'logoFile', maxCount: 1 }]);
+const signedClientMouUpload = multer({ storage: memoryStorage, limits: {
+  fileSize: 10 * 1024 * 1024,
+  files: 1,
+  fields: 2,
+  parts: 3,
+  fieldNameSize: 80,
+  fieldSize: 256,
+  fieldNestingDepth: 2
+} }).single('signedMou');
 const parseVacancyLogo = (req, res, next) => vacancyLogoUpload(req, res, error => {
   if (error) {
     const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
@@ -259,6 +269,13 @@ const parseMouUploads = (req, res, next) => mouUpload(req, res, error => {
   if (error) {
     const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
     return res.status(status).json({ success: false, message: status === 413 ? 'Each MOU file must be 10 MB or smaller.' : 'The MOU upload has an invalid file or field count.' });
+  }
+  next();
+});
+const parseSignedClientMou = (req, res, next) => signedClientMouUpload(req, res, error => {
+  if (error) {
+    const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    return res.status(status).json({ success: false, message: status === 413 ? 'The signed MOU must be 10 MB or smaller.' : 'Choose one signed MOU PDF file.' });
   }
   next();
 });
@@ -554,6 +571,12 @@ app.use('/api', async (req, res, next) => {
 });
 
 app.get('/api/career-hub', requireSession('portal'), careerHubControllers.getCareerFeed);
+app.post('/api/game-pal/team/rooms', requireSession('portal'), teamGamePal.createRoom);
+app.get('/api/game-pal/team/rooms/:code', requireSession('portal'), teamGamePal.getRoom);
+app.post('/api/game-pal/team/rooms/:code/join', requireSession('portal'), teamGamePal.joinRoom);
+app.post('/api/game-pal/team/rooms/:code/start', requireSession('portal'), teamGamePal.startRoom);
+app.post('/api/game-pal/team/rooms/:code/answer', requireSession('portal'), teamGamePal.submitAnswer);
+app.post('/api/game-pal/team/rooms/:code/advance', requireSession('portal'), teamGamePal.advanceRoom);
 app.get('/api/courses', requireSession('portal'), controllers.getCourses);
 app.use('/api/v1/assets', (req, res, next) => {
   if (isMysqlAssetManagementEnabled()
@@ -641,6 +664,7 @@ app.get('/api/public/team-photos/:fileId', controllers.streamPublicTeamPhoto);
 app.get('/api/public/magazines', controllers.getPublicMagazines);
 app.get('/api/tpo/clients/:id', controllers.getClientById);
 app.post('/api/tpo/clients/update', upload.single('logoFile'), controllers.updateClient);
+app.post('/api/tpo/clients/upload-signed-mou', parseSignedClientMou, controllers.uploadSignedClientMou);
 app.post('/api/tpo/clients/request-mou', controllers.requestMou);
 app.post('/api/tpo/clients/submit-mou', mouSubmitRateLimit, parseMouUploads, controllers.submitMou);
 app.post('/api/tpo/clients/add', upload.single('logoFile'), controllers.addClient);

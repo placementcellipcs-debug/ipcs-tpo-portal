@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { CircleNotch, CaretLeft, MagnifyingGlass, Star, GraduationCap } from '@phosphor-icons/react';
 import Layout from '../../layouts/Layout';
@@ -9,6 +9,19 @@ import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import { formatPortalDate } from '../../utils/dateFormat';
 
 const TILE_COLORS = ['var(--accent-primary)', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#0ea5e9', '#f43f5e'];
+const portalDateKey = value => {
+  const text = String(value || '').trim();
+  const iso = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) return `${iso[1]}-${String(iso[2]).padStart(2, '0')}-${String(iso[3]).padStart(2, '0')}`;
+  const local = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (local) return `${local[3]}-${String(local[2]).padStart(2, '0')}-${String(local[1]).padStart(2, '0')}`;
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? '' : `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+};
+const portalDateLabel = key => {
+  const match = String(key || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : String(key || '');
+};
 
 export default function Talentino() {
   const [data, setData] = useState({ dates: [], records: [], sessions: [], onlineAttendanceRequests: [] });
@@ -16,6 +29,7 @@ export default function Talentino() {
   const [loadError, setLoadError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [dataMeta, setDataMeta] = useState(null);
+  const hasLoadedOnce = useRef(false);
   
   const [selectedBranch, setSelectedBranch] = useState(null);
 
@@ -29,7 +43,7 @@ export default function Talentino() {
   useEffect(() => {
     let cancelled = false;
     const fetchTalentino = async () => {
-      setLoading(true);
+      if (!hasLoadedOnce.current) setLoading(true);
       setLoadError('');
       try {
         const localTpoStr = localStorage.getItem('tpoData');
@@ -49,10 +63,13 @@ export default function Talentino() {
         }, { timeout: 30000 }), { shouldRetry: () => !cancelled });
         if (!response.data?.success) throw new Error(response.data?.message || 'Talentino data could not be loaded.');
         if (!cancelled) setDataMeta(response.data.dataMeta || null);
-        if (!cancelled) setData({ dates: response.data.dates || [], records: response.data.records || [], sessions: response.data.sessions || [], onlineAttendanceRequests: response.data.onlineAttendanceRequests || [] });
+        if (!cancelled) {
+          hasLoadedOnce.current = true;
+          setData({ dates: response.data.dates || [], records: response.data.records || [], sessions: response.data.sessions || [], onlineAttendanceRequests: response.data.onlineAttendanceRequests || [] });
+        }
       } catch (error) { 
         console.error("Failed to fetch talentino records", error); 
-        if (!cancelled) setLoadError(error.response?.data?.message || error.message || 'Could not load Talentino records. Please try again.');
+        if (!cancelled && !hasLoadedOnce.current) setLoadError(error.response?.data?.message || error.message || 'Could not load Talentino records. Please try again.');
       } finally { 
         if (!cancelled) setLoading(false);
       }
@@ -60,6 +77,18 @@ export default function Talentino() {
     void fetchTalentino();
     return () => { cancelled = true; };
   }, [reloadKey]);
+
+  useEffect(() => {
+    const refreshVisibleTracker = () => {
+      if (document.visibilityState === 'visible') setReloadKey(value => value + 1);
+    };
+    const interval = window.setInterval(refreshVisibleTracker, 60_000);
+    document.addEventListener('visibilitychange', refreshVisibleTracker);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshVisibleTracker);
+    };
+  }, []);
 
   const getMonthKey = value => {
     const text = String(value || '').trim();
@@ -134,10 +163,10 @@ export default function Talentino() {
   const activeRecords = selectedBranch ? monthRecords.filter(r => branchMatches(r.branch)) : [];
   const activeSessions = selectedBranch ? monthSessions.filter(session => branchMatches(session.branch)) : [];
   
-  const uniqueDates = ['All Dates', ...[...new Set([...monthRecords, ...monthSessions].map(record => (record.date || '').split(' ')[0].trim()).filter(Boolean))].sort().reverse()];
+  const uniqueDates = [...new Set(activeSessions.map(session => portalDateKey(session.date)).filter(Boolean))].sort().reverse();
 
   const filteredRecords = activeRecords.filter(r => {
-    const matchDate = dateFilter === 'All Dates' || (r.date || '').includes(dateFilter);
+    const matchDate = dateFilter === 'All Dates' || portalDateKey(r.date) === dateFilter;
     const search = searchQuery.trim().toLowerCase();
     const matchSearch = [r.name, r.course, r.phone, r.email, r.notes].some(value => String(value || '').toLowerCase().includes(search));
     return matchDate && matchSearch;
@@ -146,7 +175,7 @@ export default function Talentino() {
   const offlineRecords = filteredRecords.filter(record => String(record.attendanceMode || 'Offline').toLowerCase() !== 'online');
   const displayedRecords = attendanceDivision === 'Online' ? onlineRecords : offlineRecords;
   const filteredSessions = activeSessions.filter(session => {
-    const matchDate = dateFilter === 'All Dates' || String(session.date || '').includes(dateFilter);
+    const matchDate = dateFilter === 'All Dates' || portalDateKey(session.date) === dateFilter;
     const haystack = [session.tpo, session.branch, session.date].join(' ').toLowerCase();
     return matchDate && haystack.includes(searchQuery.trim().toLowerCase());
   });
@@ -276,7 +305,8 @@ export default function Talentino() {
 
         <div style={{ display: 'flex', gap: '15px', marginBottom: '20px', flexWrap: 'wrap', alignItems: 'center' }}>
           <select className="sleek-input" style={{ width: '200px', background: 'var(--card-bg)', border: '1px solid var(--card-border)' }} value={dateFilter} onChange={(e) => setDateFilter(e.target.value)}>
-            {uniqueDates.map((d, i) => <option key={i} value={d}>{d}</option>)}
+            <option value="All Dates">All Dates</option>
+            {uniqueDates.map(date => <option key={date} value={date}>{portalDateLabel(date)}</option>)}
           </select>
 
           <div style={{ position: 'relative', flex: 1, minWidth: '250px', maxWidth: '350px' }}>
@@ -295,14 +325,14 @@ export default function Talentino() {
             <strong style={{ color: 'var(--accent-primary)', fontSize: '.85rem' }}>{filteredSessions.length} session{filteredSessions.length === 1 ? '' : 's'}</strong>
           </div>
           {filteredSessions.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '12px' }}>
-            {filteredSessions.map((session, index) => <article key={session.sessionId || `${session.branch}-${session.date}-${session.tpo}-${index}`} style={{ padding: '15px', border: '1px solid var(--card-border)', borderLeft: '3px solid var(--accent-primary)', borderRadius: '12px', background: 'color-mix(in srgb, var(--bg-dark) 65%, transparent)' }}>
+            {filteredSessions.map((session, index) => <button key={session.sessionId || `${session.branch}-${session.date}-${session.tpo}-${index}`} type="button" aria-pressed={dateFilter === portalDateKey(session.date)} title="Show attendance for this session date" onClick={() => { const key = portalDateKey(session.date); if (key) setDateFilter(key); }} style={{ width: '100%', padding: '15px', border: `1px solid ${dateFilter === portalDateKey(session.date) ? 'var(--accent-primary)' : 'var(--card-border)'}`, borderLeft: '3px solid var(--accent-primary)', borderRadius: '12px', background: 'color-mix(in srgb, var(--bg-dark) 65%, transparent)', textAlign: 'left', cursor: 'pointer', color: 'inherit' }}>
               <strong style={{ color: 'var(--text-main)', lineHeight: 1.4 }}>{session.date ? formatPortalDate(session.date, session.date) : 'Date not set'}</strong>
               <div style={{ display: 'grid', gap: '7px', marginTop: '11px', color: 'var(--text-muted)', fontSize: '.8rem' }}>
                 <span><b>Conducted by:</b> {session.tpo || 'Not recorded'}</span>
                 <span><b>Conducted in:</b> {session.branch || 'Not recorded'}</span>
                 <span><b>Mode:</b> {session.attendanceMode || 'Offline'}</span>
               </div>
-            </article>)}
+            </button>)}
           </div> : <p style={{ margin: 0, padding: '12px 4px', color: 'var(--text-muted)', textAlign: 'center', fontSize: '.86rem' }}>No scheduled Talentino sessions match this branch, month, and search.</p>}
         </section>
 

@@ -93,9 +93,10 @@ export default function PlacementDrives() {
   const groupedDrives = {};
   drives.forEach(d => {
     if (!d.driveId) return;
-    if (!groupedDrives[d.driveId]) {
-      groupedDrives[d.driveId] = { 
-        driveId: d.driveId, 
+    const normalizedDriveId = String(d.driveId || '').trim().replace(/\s+/g, '').replace(/-+/g, '-').toUpperCase();
+    if (!groupedDrives[normalizedDriveId]) {
+      groupedDrives[normalizedDriveId] = { 
+        driveId: String(d.driveId).trim().replace(/\s*([-_/])\s*/g, '$1'), 
         driveTpo: d.driveTpo, 
         driveDate: d.driveDate,
         driveLocation: d.driveLocation,
@@ -103,7 +104,7 @@ export default function PlacementDrives() {
       };
     }
     if (d.name !== 'NO_APPLICANTS') {
-      groupedDrives[d.driveId].applicants.push(d);
+      groupedDrives[normalizedDriveId].applicants.push(d);
     }
   });
   
@@ -202,14 +203,14 @@ export default function PlacementDrives() {
                 No {activeMasterTab} drive records found.
               </div>
             ) : (
-              <div className="grid-3-col">
+              <div className="grid-3-col pd-drive-grid">
                 {displayDrives.map((drive, idx) => {
                   const placedCount = drive.applicants.filter(a => String(a.studentStatus || '').toLowerCase().includes('placed') || String(a.studentStatus || '').toLowerCase().includes('offer')).length;
                   const progressPct = drive.applicants.length > 0 ? (placedCount / drive.applicants.length) * 100 : 0;
                   const isOrphaned = !drive.driveTpo;
 
                   return (
-                    <div key={idx} onClick={() => { setSelectedDrive(drive); setActiveInterestTab('interested'); }} className="dash-card hover-lift" style={{ cursor: 'pointer', padding: '25px', position: 'relative', overflow: 'hidden', border: isOrphaned ? '1px solid rgba(245, 158, 11, 0.4)' : '1px solid #1e293b' }}>
+                    <div key={idx} onClick={() => { setSelectedDrive(drive); setActiveInterestTab('interested'); }} className={`dash-card hover-lift pd-drive-card ${isOrphaned ? 'is-orphaned' : ''}`} style={{ cursor: 'pointer', padding: '25px', position: 'relative', overflow: 'hidden', border: isOrphaned ? '1px solid rgba(245, 158, 11, 0.4)' : '1px solid #1e293b' }}>
                       <div style={{ position: 'absolute', top: 0, left: 0, width: '4px', height: '100%', background: isOrphaned ? '#f59e0b' : (activeMasterTab === 'upcoming' ? 'var(--accent-primary)' : '#ef4444') }}></div>
                       
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px' }}>
@@ -499,6 +500,19 @@ export default function PlacementDrives() {
         .grid-3-col { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 20px; }
         .dashboard-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; }
         .dash-title { font-size: 2rem; margin: 0; color: #fff; }
+        .pd-wrapper > .top-hero-section { position: relative; isolation: isolate; min-height: 156px; margin: 0 0 24px; padding: 30px 34px; overflow: hidden; border: 1px solid rgba(104, 155, 255, .22); border-radius: 22px; background: radial-gradient(circle at 88% 18%, rgba(110, 74, 255, .25), transparent 29%), linear-gradient(118deg, #10253a 0%, #111a2e 57%, #211c42 100%); box-shadow: 0 18px 52px rgba(4, 9, 22, .28); }
+        .pd-wrapper > .top-hero-section::after { content: ''; position: absolute; z-index: -1; width: 225px; height: 225px; right: 7%; top: -154px; border: 1px solid rgba(148, 168, 255, .2); border-radius: 50%; box-shadow: 0 0 0 24px rgba(148, 168, 255, .035), 0 0 0 48px rgba(148, 168, 255, .025); }
+        .pd-wrapper .hero-text h1 { font-size: clamp(1.8rem, 3vw, 2.35rem); letter-spacing: -.045em; }
+        .pd-wrapper .hero-text p { max-width: 660px; line-height: 1.65; }
+        .pd-drive-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 18px; }
+        .pd-drive-card { min-height: 315px; border-radius: 18px !important; background: linear-gradient(155deg, rgba(19, 30, 48, .98), rgba(12, 19, 33, .98)) !important; box-shadow: 0 12px 28px rgba(0, 0, 0, .2); }
+        .pd-drive-card > div:nth-child(2) { margin-bottom: 18px !important; }
+        .pd-drive-card h3 { letter-spacing: -.035em; font-size: 1.55rem !important; }
+        .pd-drive-card > div:nth-child(3) { gap: 12px !important; line-height: 1.5; }
+        .pd-drive-card > div:nth-child(4) { margin-top: auto; border: 1px solid rgba(148, 163, 184, .1); background: rgba(3, 8, 19, .42) !important; }
+        .pd-drive-card:hover { border-color: rgba(91, 169, 255, .55) !important; box-shadow: 0 22px 45px rgba(0, 0, 0, .34), 0 0 24px rgba(80, 130, 255, .1); }
+        .pd-drive-card.is-orphaned:hover { border-color: rgba(245, 158, 11, .6) !important; }
+        @media (max-width: 640px) { .pd-wrapper > .top-hero-section { padding: 24px 20px; border-radius: 17px; } .pd-drive-grid { grid-template-columns: 1fr; } .pd-drive-card { min-height: 0; } }
       `}</style>
     </Layout>
   );

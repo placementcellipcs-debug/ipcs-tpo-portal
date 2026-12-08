@@ -1037,13 +1037,13 @@ async function performCacheRefresh() {
       const cRows = courseRows || [];
       let currentMain = "General";
       const headers = courseSheet.headerValues;
-      if (headers[0] && headers[0].trim() !== '') { currentMain = headers[0].replace(/^\d+\.\s*/, '').trim(); coursesDict[currentMain] = []; }
-      if (headers[1] && headers[1].trim() !== '') coursesDict[currentMain].push(headers[1].trim());
+      if (headers[0] && headers[0].trim() !== '' && headers[0].trim() !== '__headers_later__') { currentMain = headers[0].replace(/^\d+\.\s*/, '').trim(); coursesDict[currentMain] = []; }
+      if (headers[1] && headers[1].trim() !== '' && headers[1].trim() !== '__headers_later__') coursesDict[currentMain].push(headers[1].trim());
 
       cRows.forEach(r => {
-         const valA = r._rawData[0]; const valB = r._rawData[1];
-         if (valA && valA.trim() !== '') { currentMain = valA.replace(/^\d+\.\s*/, '').trim(); if (!coursesDict[currentMain]) coursesDict[currentMain] = []; }
-         if (valB && valB.trim() !== '') { if (!coursesDict[currentMain]) coursesDict[currentMain] = []; coursesDict[currentMain].push(valB.trim()); }
+         const valA = String(r._rawData[0] || '').trim(); const valB = String(r._rawData[1] || '').trim();
+         if (valA && valA !== '__headers_later__') { currentMain = valA.replace(/^\d+\.\s*/, '').trim(); if (!coursesDict[currentMain]) coursesDict[currentMain] = []; }
+         if (valB && valB !== '__headers_later__') { if (!coursesDict[currentMain]) coursesDict[currentMain] = []; coursesDict[currentMain].push(valB); }
       });
     }
 
@@ -1137,9 +1137,9 @@ async function waitForCacheReady() {
 
 if (process.env.SKIP_INITIAL_SHEET_CACHE_REFRESH !== 'true') {
   refreshCache();
-  // Pick up manual Google Sheets edits within five minutes. Writes made through
+  // Pick up external portal and manual Sheets changes within two minutes. Writes made through
   // the portal request an immediate refresh rather than waiting for this poll.
-  setInterval(refreshCache, 300000);
+  setInterval(refreshCache, 120000);
 }
 
 const getStandardCourse = (c) => {

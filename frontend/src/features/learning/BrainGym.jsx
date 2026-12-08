@@ -5,6 +5,7 @@ import Layout from '../../layouts/Layout';
 import AcademicTopNav from './AcademicTopNav';
 import AdditionalMiniGame from './extra-games/AdditionalMiniGames';
 import { EXTRA_GAMES } from './extra-games/AdditionalGameCatalog';
+import TeamGamePal from './TeamGamePal';
 import './extra-games/AdditionalMiniGames.css';
 import './BrainGym.css';
 
@@ -101,6 +102,13 @@ function clamp(value, low, high) { return Math.max(low, Math.min(high, value)); 
 
 export default function BrainGym({ academicMode = false }) {
   const navigate = useNavigate();
+  const portalUser = useMemo(() => {
+    try { return JSON.parse(localStorage.getItem('tpoData') || '{}'); } catch { return {}; }
+  }, []);
+  const staffTeamMode = !academicMode && (
+    String(portalUser.email || '').trim().toLowerCase() === 'gifty@ipcsglobal.com'
+    || /\bTPO\b|PLACEMENT OFFICER|ZONAL PLACEMENT HEAD/i.test(String(portalUser.role || ''))
+  );
   const profileKey = useMemo(() => {
     try {
       const user = JSON.parse(localStorage.getItem('tpoData') || '{}');
@@ -175,6 +183,8 @@ export default function BrainGym({ academicMode = false }) {
     { name: 'Daily rhythm', hint: 'Reach a 3-day streak', earned: profile.bestStreak >= 3 },
     { name: 'XP collector', hint: 'Earn 500 Mind XP', earned: profile.xp >= 500 },
   ];
+
+  if (staffTeamMode) return <TeamGamePal />;
 
   return (
     <Layout>

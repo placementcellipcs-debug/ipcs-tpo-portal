@@ -459,7 +459,12 @@ export default function UserManagement() {
             ) : loadError && users.length === 0 ? (
               <div className="alert alert-error" role="alert" style={{ marginTop: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}><span><WarningCircle size={20} /> {loadError}</span><button type="button" className="btn-secondary" onClick={() => void fetchUsers(targetDisplayMonth)} disabled={loading}>Retry</button></div>
             ) : roleList.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '2rem' }}>No other users exist in the system yet.</div>
+              <div style={{ display: 'grid', justifyItems: 'center', gap: 10, padding: '2rem', border: '1px solid var(--card-border)', borderRadius: 16, background: 'var(--card-bg)', textAlign: 'center' }}>
+                <Users size={30} color="var(--accent-primary)" />
+                <strong>No other staff profiles were returned.</strong>
+                <span style={{ maxWidth: 560, color: 'var(--text-muted)', fontSize: '.82rem', lineHeight: 1.6 }}>Your current admin login is hidden from this directory. Staff shown here come from the portal’s Contact and User directories, so a blank result means those staff records have not reached the directory source used by this page.</span>
+                <button type="button" className="btn-secondary" onClick={() => void fetchUsers(targetDisplayMonth)} disabled={loading}>Refresh directory</button>
+              </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '30px' }}>
                 {roleList.map((role, index) => {

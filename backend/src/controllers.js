@@ -47,6 +47,7 @@ const { TALENTINO_MEETING_LINK_MARKER, extractTalentinoMeetingLink, cleanTalenti
 const mysqlPlacementTracker = require('./mysqlPlacementTracker');
 const mysqlVacancyManagement = require('./mysqlVacancyManagement');
 const mysqlTpoAuth = require('./mysqlTpoAuthService');
+const mysqlPool = require('./mysqlPool');
 const mysqlAdminUsers = require('./mysqlAdminUsersService');
 const mysqlBranches = require('./mysqlBranchService');
 const mysqlSupportIssues = require('./mysqlSupportIssueService');
@@ -1450,7 +1451,11 @@ exports.login = async (req, res) => {
       };
       const accountVersion = getAccountVersion(account.authState);
       const sessionToken = createPortalSessionToken(sessionUser, accountVersion);
-      await mysqlTpoAuth.recordSuccessfulLogin(account, { requestId: req.portalAuditRequestId });
+      await mysqlTpoAuth.recordSuccessfulLogin(account, {
+        requestId: req.portalAuditRequestId,
+        ipAddress: String(req.ip || req.socket?.remoteAddress || '').replace('::ffff:', '').trim(),
+        userAgent: String(req.headers?.['user-agent'] || '').slice(0, 500),
+      });
       void recordSecuritySessionStart(sessionUser, req).catch(error => console.warn('[SECURITY ACTIVITY] Could not record the session start:', error.message));
       req.auditActor = sessionUser;
       req.auditResult = 'Success';
@@ -10420,6 +10425,80 @@ exports.updateClient = async (req, res) => {
   }
 };
 
+exports.uploadSignedClientMou = async (req, res) => {
+  const rowNumber = Number(req.body?.rowNumber);
+  const signedMou = req.file;
+  try {
+    if (!Number.isSafeInteger(rowNumber) || rowNumber < 2) {
+      return res.status(400).json({ success: false, message: 'A valid company record is required.' });
+    }
+    if (!signedMou) return res.status(400).json({ success: false, message: 'Choose the signed MOU PDF to upload.' });
+    if (!signedMou.buffer?.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+      return res.status(415).json({ success: false, message: 'The signed MOU must be a valid PDF file.' });
+    }
+
+    await loadDocInfo();
+    const sheet = doc.sheetsByTitle['Clients'];
+    if (!sheet) return res.status(503).json({ success: false, message: 'Client register is unavailable.' });
+    await sheet.loadHeaderRow();
+    const headers = sheet.headerValues || [];
+    const findHeader = aliases => {
+      const normalizedAliases = aliases.map(normalizePlacementHeader);
+      return headers.find(header => normalizedAliases.includes(normalizePlacementHeader(header))) || null;
+    };
+    const mouHeader = findHeader(['mou', 'moulink']);
+    const statusHeader = findHeader(['documentstatus', 'docstatus']);
+    if (!mouHeader || !statusHeader) {
+      return res.status(500).json({ success: false, message: 'The Clients table is missing its MOU link or document status column. No file was uploaded.' });
+    }
+
+    const [clientRow] = await sheet.getRows({ offset: rowNumber - 2, limit: 1 });
+    if (!clientRow || Number(clientRow.rowNumber) !== rowNumber) {
+      return res.status(404).json({ success: false, message: 'Company record not found. Refresh the partner list and try again.' });
+    }
+    if (!canManageClientRow(req.portalUser, clientRow)) {
+      return res.status(403).json({ success: false, message: 'You cannot upload an MOU for this company.' });
+    }
+
+    const companyName = getValByHeader(clientRow, ['companyname', 'company']) || 'Hiring_Partner';
+    const safeCompanyName = companyName.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim().slice(0, 100) || 'Hiring_Partner';
+    const driveFile = {
+      ...signedMou,
+      originalname: `${safeCompanyName}_Signed_MOU.pdf`,
+      mimetype: 'application/pdf'
+    };
+    const mouLink = await uploadToDrive(driveFile, FOLDER_MOU_CERTIFICATES);
+    let parsedUrl;
+    try { parsedUrl = new URL(mouLink); } catch {
+      return res.status(502).json({ success: false, message: 'The MOU upload returned an invalid file link.' });
+    }
+    if (parsedUrl.protocol !== 'https:' || !['drive.google.com', 'docs.google.com'].includes(parsedUrl.hostname.toLowerCase())) {
+      return res.status(502).json({ success: false, message: 'The MOU upload returned an untrusted file link.' });
+    }
+
+    const updateObj = { [mouHeader]: mouLink, [statusHeader]: 'Completed' };
+    clientRow.assign(updateObj);
+    await clientRow.save();
+    const [persistedRow] = await sheet.getRows({ offset: rowNumber - 2, limit: 1 });
+    const persistedValues = persistedRow && (typeof persistedRow.toObject === 'function' ? persistedRow.toObject() : persistedRow);
+    if (!persistedRow || String(persistedValues?.[mouHeader] || '') !== mouLink || String(persistedValues?.[statusHeader] || '').toLowerCase() !== 'completed') {
+      return res.status(409).json({ success: false, message: 'The signed file was uploaded, but MySQL did not confirm the company record update. Refresh the record before trying again.' });
+    }
+
+    const cachedClient = getCache()?.clients?.find(row => Number(row.rowNumber) === rowNumber);
+    const cachedHeaders = cachedClient?._worksheet?.headerValues || headers;
+    for (const [header, value] of Object.entries(updateObj)) {
+      const columnIndex = cachedHeaders.indexOf(header);
+      if (columnIndex >= 0 && Array.isArray(cachedClient?._rawData)) cachedClient._rawData[columnIndex] = persistedValues?.[header] ?? value;
+    }
+    void refreshCache();
+    return res.json({ success: true, rowNumber, companyName, mouLink, documentStatus: 'Completed' });
+  } catch (error) {
+    console.error('Manual signed MOU upload failed:', error.message);
+    return res.status(500).json({ success: false, message: error.message || 'The signed MOU could not be saved.' });
+  }
+};
+
 exports.requestMou = async (req, res) => {
   const rowNumber = Number(req.body?.rowNumber);
   try {
@@ -12778,8 +12857,43 @@ async function persistSecuritySessionActivity(user, activity = {}) {
   });
 }
 
-exports.getSecurityLogs = (req, res) => {
+exports.getSecurityLogs = async (req, res) => {
   try {
+    if (useMysqlTpoAuth()) {
+      const [rows] = await mysqlPool.query(
+        `SELECT ae.occurred_at, u.email, u.full_name, u.role, u.sitting_branch_id, ae.details
+           FROM audit_events ae
+           JOIN users u ON u.id = ae.actor_user_id
+          WHERE ae.action = 'staff.login'
+            AND JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.source')) IN ('shared_operations:Contact', 'shared_operations:User')
+          ORDER BY ae.occurred_at DESC
+          LIMIT 1000`,
+      );
+      const logs = rows.map(row => {
+        const details = row.details && typeof row.details === 'object'
+          ? row.details
+          : (() => { try { return JSON.parse(row.details || '{}'); } catch { return {}; } })();
+        const ua = parseUserAgent(String(details.userAgent || ''));
+        const timestamp = row.occurred_at ? new Date(row.occurred_at).toISOString() : '';
+        return {
+          timestamp,
+          sessionStartedAt: timestamp,
+          lastSeenAt: timestamp,
+          lastActivityAt: timestamp,
+          userName: row.full_name || '',
+          email: row.email || '',
+          role: String(row.role || '').replace(/_/g, ' '),
+          branch: row.sitting_branch_id || '',
+          ipAddress: details.ipAddress || '',
+          device: ua.device,
+          os: ua.os,
+          browser: ua.browser,
+          status: 'Signed in',
+          activeSeconds: '',
+        };
+      });
+      return res.json({ success: true, logs });
+    }
     const cache = getCache();
     if (!cache || !cache.securityLogs) return res.json({ success: true, logs: [] });
 

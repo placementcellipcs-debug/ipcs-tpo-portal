@@ -246,15 +246,15 @@ async function authenticate(identity, password, { connection: suppliedConnection
   return account;
 }
 
-async function recordSuccessfulLogin(account, { requestId = null, connection: suppliedConnection } = {}) {
+async function recordSuccessfulLogin(account, { requestId = null, ipAddress = '', userAgent = '', connection: suppliedConnection } = {}) {
   const ownsConnection = !suppliedConnection;
   const connection = suppliedConnection || await mysqlPool.getPool().getConnection();
   try {
     await connection.execute('UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = ?', [account.id]);
     await connection.execute(
       `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, request_id, details)
-       VALUES (UUID(), ?, 'staff.login', 'user', ?, UTC_TIMESTAMP(), ?, JSON_OBJECT('source', 'tpo_portal'))`,
-      [account.id, account.id, requestId],
+       VALUES (UUID(), ?, 'staff.login', 'user', ?, UTC_TIMESTAMP(), ?, JSON_OBJECT('source', 'tpo_portal', 'ipAddress', ?, 'userAgent', ?))`,
+      [account.id, account.id, requestId, String(ipAddress || '').slice(0, 100), String(userAgent || '').slice(0, 500)],
     );
   } finally {
     if (ownsConnection) connection.release();

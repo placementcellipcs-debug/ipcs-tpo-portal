@@ -1,0 +1,66 @@
+.team-gamepal { max-width: 1180px; padding: 8px 0 54px; color: #f4f7ff; }
+.team-gamepal-header { position: relative; overflow: hidden; margin-bottom: 22px; padding: clamp(28px, 5vw, 54px); border: 1px solid rgba(111, 129, 255, .26); border-radius: 24px; background: radial-gradient(circle at 88% 22%, rgba(108, 72, 255, .24), transparent 28%), linear-gradient(120deg, #11273b, #11182c 60%, #211a41); }
+.team-gamepal-header::after { content: ''; position: absolute; right: 7%; top: -170px; width: 300px; height: 300px; border: 1px solid rgba(132, 155, 255, .24); border-radius: 50%; box-shadow: 0 0 0 28px rgba(132, 155, 255, .04), 0 0 0 56px rgba(132, 155, 255, .025); }
+.team-gamepal-header > span,.team-gamepal-kicker { display: inline-flex; align-items: center; gap: 7px; color: #a99aff; font-size: .66rem; font-weight: 850; letter-spacing: .13em; }
+.team-gamepal-header h1 { position: relative; z-index: 1; margin: 17px 0 10px; font-size: clamp(2.15rem, 5vw, 3.5rem); line-height: 1.02; letter-spacing: -.06em; }
+.team-gamepal-header h1 em { color: #a89aff; font-style: normal; }
+.team-gamepal-header p { position: relative; z-index: 1; max-width: 640px; margin: 0; color: #aab7cc; font-size: .88rem; line-height: 1.7; }
+.team-gamepal-alert { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; padding: 12px 15px; border: 1px solid; border-radius: 12px; font-size: .76rem; }
+.team-gamepal-alert.error { color: #ffc0c3; border-color: rgba(248, 113, 113, .35); background: rgba(127, 29, 29, .2); }
+.team-gamepal-alert.success { color: #9aefd0; border-color: rgba(16, 185, 129, .35); background: rgba(6, 95, 70, .16); }
+.team-gamepal-start-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.team-gamepal-panel,.team-gamepal-session { border: 1px solid #26364d; border-radius: 19px; background: linear-gradient(145deg, #111a2a, #0d1422); box-shadow: 0 14px 35px rgba(0, 0, 0, .17); }
+.team-gamepal-panel { display: flex; flex-direction: column; align-items: flex-start; min-height: 320px; padding: 25px; }
+.team-gamepal-panel-icon { display: grid; width: 44px; height: 44px; margin-bottom: 18px; place-items: center; border: 1px solid rgba(128, 113, 255, .3); border-radius: 13px; color: #b1a4ff; background: rgba(115, 88, 255, .12); }
+.team-gamepal-panel h2,.team-gamepal-session-head h2 { margin: 8px 0; font-size: 1.35rem; letter-spacing: -.04em; }
+.team-gamepal-panel > p { max-width: 420px; margin: 0 0 20px; color: #9caec4; font-size: .79rem; line-height: 1.65; }
+.team-gamepal-panel label,.team-gamepal-round label { display: grid; width: 100%; gap: 7px; margin-top: auto; color: #aab8cd; font-size: .69rem; font-weight: 750; }
+.team-gamepal-panel input,.team-gamepal-round textarea { width: 100%; box-sizing: border-box; padding: 12px 13px; border: 1px solid #2b3a50; border-radius: 10px; outline: none; color: #f4f7ff; background: #080d17; font: inherit; font-size: .8rem; }
+.team-gamepal-panel input:focus,.team-gamepal-round textarea:focus { border-color: #8b6bff; box-shadow: 0 0 0 3px rgba(139, 107, 255, .12); }
+.team-gamepal-panel input::placeholder,.team-gamepal-round textarea::placeholder { color: #62738a; }
+.team-gamepal-primary,.team-gamepal-secondary,.team-gamepal-advance { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; margin-top: 14px; padding: 0 15px; border: 0; border-radius: 10px; color: white; background: linear-gradient(110deg, #6953e8, #9a55ee); font: inherit; font-size: .75rem; font-weight: 800; cursor: pointer; }
+.team-gamepal-secondary { border: 1px solid #384860; color: #dce7fb; background: #172235; }
+.team-gamepal-primary:disabled,.team-gamepal-secondary:disabled,.team-gamepal-advance:disabled { opacity: .48; cursor: not-allowed; }
+.team-gamepal-panel > button { width: 100%; }
+.team-gamepal-join input { letter-spacing: .2em; font-size: 1rem; }
+.team-gamepal-session { padding: clamp(18px, 3vw, 28px); }
+.team-gamepal-session-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-bottom: 19px; border-bottom: 1px solid #26344a; }
+.team-gamepal-back { display: block; margin-bottom: 18px; padding: 0; border: 0; color: #9caec4; background: transparent; font: inherit; font-size: .72rem; cursor: pointer; }
+.team-gamepal-room-code { display: grid; min-width: 165px; gap: 4px; justify-items: center; padding: 11px 15px; border: 1px solid rgba(139, 107, 255, .27); border-radius: 13px; background: rgba(117, 87, 255, .09); }
+.team-gamepal-room-code small { color: #a89bdb; font-size: .54rem; font-weight: 850; letter-spacing: .12em; }
+.team-gamepal-room-code strong { font-size: 1.55rem; letter-spacing: .15em; }
+.team-gamepal-room-code button,.team-gamepal-session-foot button { display: inline-flex; align-items: center; gap: 6px; border: 0; color: #c9c4ff; background: transparent; font: inherit; font-size: .68rem; font-weight: 750; cursor: pointer; }
+.team-gamepal-lobby,.team-gamepal-play-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(230px, .8fr); gap: 15px; margin-top: 18px; }
+.team-gamepal-prompt-card,.team-gamepal-round,.team-gamepal-members,.team-gamepal-finish { padding: 20px; border: 1px solid #26364d; border-radius: 15px; background: rgba(7, 13, 23, .5); }
+.team-gamepal-prompt-card > span,.team-gamepal-round-meta span,.team-gamepal-finish > span { color: #9b8bff; font-size: .6rem; font-weight: 850; letter-spacing: .12em; }
+.team-gamepal-prompt-card h3 { margin: 12px 0 7px; font-size: 1.25rem; }
+.team-gamepal-prompt-card p,.team-gamepal-finish p { color: #97a9bf; font-size: .78rem; line-height: 1.6; }
+.team-gamepal-members > div:first-child { display: flex; align-items: center; gap: 8px; margin-bottom: 13px; color: #c7baff; }
+.team-gamepal-members > div:first-child b { color: #f4f7ff; font-size: .82rem; }
+.team-gamepal-members > div:first-child span { margin-left: auto; color: #8fa0b6; font-size: .66rem; }
+.team-gamepal-members article { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(120, 142, 170, .12); }
+.team-gamepal-members article i { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 11px; color: #ded7ff; background: linear-gradient(140deg, #6953e8, #2c81ac); font-style: normal; font-weight: 850; }
+.team-gamepal-members article span { display: grid; gap: 3px; }
+.team-gamepal-members article b { color: #e8edf8; font-size: .72rem; }
+.team-gamepal-members article small { color: #879ab2; font-size: .61rem; }
+.team-gamepal-members article > strong { margin-left: auto; color: #61dfbc; font-size: .75rem; }
+.team-gamepal-round-meta { display: flex; justify-content: space-between; align-items: center; }
+.team-gamepal-round-meta b { color: #b9aaff; font-size: .72rem; }
+.team-gamepal-round h3 { margin: 17px 0; font-size: clamp(1.18rem, 2vw, 1.55rem); line-height: 1.4; }
+.team-gamepal-round textarea { resize: vertical; min-height: 96px; }
+.team-gamepal-answer-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 9px; }
+.team-gamepal-answer-footer > span { color: #7f91a8; font-size: .61rem; }
+.team-gamepal-response-list { display: grid; gap: 9px; margin-top: 22px; }
+.team-gamepal-response-list > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
+.team-gamepal-response-list > div b { font-size: .79rem; }
+.team-gamepal-response-list > div span,.team-gamepal-waiting { color: #8fa0b6; font-size: .66rem; }
+.team-gamepal-response-list article { padding: 11px 12px; border: 1px solid rgba(120, 142, 170, .14); border-radius: 11px; background: rgba(20, 31, 48, .7); }
+.team-gamepal-response-list article b { color: #bcb1ff; font-size: .68rem; }
+.team-gamepal-response-list article p { margin: 5px 0 0; color: #ced7e5; font-size: .75rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-gamepal-submitted { display: flex; align-items: center; gap: 8px; padding: 13px; border: 1px solid rgba(16, 185, 129, .27); border-radius: 10px; color: #91e6c9; background: rgba(6, 95, 70, .12); font-size: .74rem; }
+.team-gamepal-advance { width: 100%; margin-top: 18px; }
+.team-gamepal-finish { display: grid; justify-items: center; margin-top: 18px; padding: 42px 18px; color: #b7aaff; text-align: center; }
+.team-gamepal-finish strong { color: #61dfbc; font-size: 3rem; }
+.team-gamepal-session-foot { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-top: 15px; color: #74869c; font-size: .59rem; }
+.team-gamepal-session-foot button { color: #97a9bf; }
+@media (max-width: 720px) { .team-gamepal-start-grid,.team-gamepal-lobby,.team-gamepal-play-grid { grid-template-columns: 1fr; }.team-gamepal-session-head { flex-direction: column; }.team-gamepal-room-code { width: 100%; box-sizing: border-box; }.team-gamepal-panel { min-height: 300px; }.team-gamepal-header { border-radius: 18px; } }
