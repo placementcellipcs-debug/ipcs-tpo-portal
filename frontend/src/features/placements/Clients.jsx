@@ -70,15 +70,15 @@ const downloadUnsignedMou = async client => {
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
     const margin = 10;
-    for (const [index, pageElement] of pageElements.entries()) {
-      const canvas = await html2canvas(pageElement, {
-        scale: 1.75,
+    const canvases = await Promise.all(pageElements.map(pageElement => html2canvas(pageElement, {
+        scale: 1.35,
         useCORS: true,
         backgroundColor: '#ffffff',
         allowTaint: false,
         logging: false
-      });
-      const imageData = canvas.toDataURL('image/jpeg', 0.92);
+      })));
+    for (const [index, canvas] of canvases.entries()) {
+      const imageData = canvas.toDataURL('image/jpeg', 0.9);
       if (index > 0) pdf.addPage('a4', 'portrait');
       const maxWidth = pageWidth - margin * 2;
       const maxHeight = pageHeight - margin * 2;
