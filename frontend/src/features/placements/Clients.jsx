@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { renderToStaticMarkup } from 'react-dom/server';
 import axios from 'axios';
 import { 
   CircleNotch, PencilSimple, PaperPlaneRight, FilePdf, X, FloppyDisk, 
@@ -10,6 +11,8 @@ import {
 import Layout from '../../layouts/Layout';
 import { API_BASE } from '../../services/apiConfig';
 import { isPlacementOfficerAccount } from '../../utils/roleAccess';
+import { formatPortalDate } from '../../utils/dateFormat';
+import MouAgreementDocument from '../admin/MouAgreementDocument';
 
 const ClientLogo = ({ client, size = 70, noMargin = false }) => {
   const [imgErr, setImgErr] = useState(false);
@@ -36,130 +39,60 @@ const ClientLogo = ({ client, size = 70, noMargin = false }) => {
 };
 
 const downloadUnsignedMou = async client => {
-  const { jsPDF } = await import('jspdf');
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageWidth = pdf.internal.pageSize.getWidth();
-  const pageHeight = pdf.internal.pageSize.getHeight();
-  const left = 19;
-  const right = pageWidth - left;
-  const maxWidth = right - left;
-  let y = 24;
-
-  const addHeader = () => {
-    pdf.setFillColor(15, 23, 42);
-    pdf.rect(0, 0, pageWidth, 16, 'F');
-    pdf.setTextColor(255, 255, 255);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(12);
-    pdf.text('IPCS GLOBAL', left, 10.5);
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
-    pdf.text('HIRING PARTNERSHIP CONFIRMATION', right, 10.5, { align: 'right' });
-    pdf.setTextColor(25, 35, 50);
-    y = 25;
-  };
-  const nextPage = () => {
-    pdf.addPage();
-    addHeader();
-  };
-  const ensureSpace = height => { if (y + height > pageHeight - 23) nextPage(); };
-  const write = (text, { size = 10, bold = false, gap = 2.4, indent = 0 } = {}) => {
-    pdf.setFont('helvetica', bold ? 'bold' : 'normal');
-    pdf.setFontSize(size);
-    pdf.setTextColor(30, 41, 59);
-    const lines = pdf.splitTextToSize(String(text), maxWidth - indent);
-    const lineHeight = size * 0.48;
-    ensureSpace(lines.length * lineHeight + gap);
-    pdf.text(lines, left + indent, y);
-    y += lines.length * lineHeight + gap;
-  };
-  const section = title => {
-    ensureSpace(11);
-    y += 2;
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(11);
-    pdf.setTextColor(15, 23, 42);
-    pdf.text(title, left, y);
-    y += 6;
-    pdf.setDrawColor(124, 58, 237);
-    pdf.setLineWidth(0.5);
-    pdf.line(left, y - 2, right, y - 2);
-  };
-  const list = (items, startAt = 1) => items.forEach((item, index) =>
-    write(`${startAt + index}. ${item[0]}: ${item[1]}`, { size: 9.5, gap: 3, indent: 2 })
+  const [html2canvasModule, jspdfModule] = await Promise.all([import('html2canvas'), import('jspdf')]);
+  const html2canvas = html2canvasModule.default || html2canvasModule;
+  const JsPDF = jspdfModule.jsPDF;
+  const container = document.createElement('div');
+  container.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;pointer-events:none;z-index:0;background:#e2e8f0;';
+  container.innerHTML = renderToStaticMarkup(
+    <MouAgreementDocument
+      client={{ ...client, email: client.email || '' }}
+      currentDate={formatPortalDate(new Date())}
+      isPreparing
+      downloadMode
+    />
   );
+  document.body.appendChild(container);
+  try {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await document.fonts?.ready;
+    await Promise.all([...container.querySelectorAll('img')].map(image => new Promise(resolve => {
+      if (image.complete) return resolve();
+      const timeout = setTimeout(resolve, 3000);
+      const finish = () => { clearTimeout(timeout); resolve(); };
+      image.addEventListener('load', finish, { once: true });
+      image.addEventListener('error', finish, { once: true });
+    })));
 
-  addHeader();
-  write(`Date: ${new Date().toLocaleDateString('en-GB')}`, { size: 9, gap: 5 });
-  write('To,', { bold: true, gap: 1 });
-  write(client.companyName || 'Hiring Partner', { bold: true, size: 12, gap: 1 });
-  write('Company address: ______________________________________________', { size: 9, gap: 1 });
-  write('GSTIN: ____________________     Kind Attn: ____________________', { size: 9, gap: 1 });
-  write('Designation: _________________________________________________', { size: 9, gap: 5 });
-  write('Hiring Partnership Confirmation - IPCS Global', { bold: true, size: 14, gap: 5 });
-  write('Dear Sir/Madam,');
-  write('Greetings from IPCS Global.');
-  write(`We are pleased to establish ${client.companyName || 'your organization'} as a Hiring Partner of IPCS Global for sourcing and recruiting skilled and trained candidates from our institution based on your organization's manpower requirements.`);
-  write('As part of this association, IPCS Global will coordinate with your organization and facilitate suitable candidate profiles based on the job roles, eligibility criteria, skills and recruitment requirements communicated by your HR/Recruitment team.');
-  section('Scope of Hiring Partnership');
-  list([
-    ['Candidate Sourcing', 'IPCS Global will share suitable candidate profiles based on the requirements communicated by the employer'],
-    ['Recruitment Requirements', 'The employer will communicate current and future vacancies, job descriptions, eligibility criteria, salary range and other relevant requirements to IPCS Global'],
-    ['Candidate Selection', 'Final selection, interview, salary negotiation and appointment of candidates shall remain entirely at the discretion of the employer'],
-    ['Placement Assistance', 'IPCS Global will provide placement coordination and candidate support; however, placement or employment shall not be considered guaranteed unless specifically confirmed by the employer'],
-    ['Candidate Information', 'Candidate profiles shared by IPCS Global shall be used solely for recruitment and employment purposes']
-  ]);
-
-  nextPage();
-  section('Conditions of Hiring Partnership');
-  list([
-    ['Direct Communication', 'The employer agrees to maintain proper communication with the designated IPCS Global Placement/Corporate Relations representative regarding recruitment requirements and interview schedules'],
-    ['Interview & Selection Updates', 'The employer is requested to provide timely updates regarding interview results, candidate selection and joining status to enable IPCS Global to maintain accurate placement records'],
-    ['Recruitment Information', 'The employer shall provide accurate information regarding job role, location, working hours, salary/CTC, eligibility criteria and other relevant employment conditions before commencing recruitment'],
-    ['No Candidate Guarantee', 'IPCS Global does not guarantee that every recruitment requirement will result in a successful placement. Candidate selection shall be based on the employer\'s recruitment process and requirements'],
-    ['Confidentiality', 'Both parties shall maintain confidentiality regarding candidate information, company information and other sensitive recruitment-related information shared during the association'],
-    ['Non-Exclusivity', 'This hiring partnership is non-exclusive unless otherwise agreed in writing by both parties'],
-    ['No Charges to Students Without Prior Knowledge of IPCS', 'The employer shall not collect recruitment, hiring, training or related charges from candidates referred through IPCS Global without its prior knowledge and approval. Proposed student fees must be communicated to and mutually acknowledged by IPCS Global in advance'],
-    ['Offer Acceptance', 'After receiving an offer letter, the candidate has the complete freedom to accept or reject the offer. IPCS Global will not be responsible for the candidate\'s decision'],
-    ['Non-Joining', 'If a selected candidate does not join the organization after accepting the offer letter, IPCS Global will not be responsible for the same'],
-    ['Replacement', 'If a candidate joins and leaves the organization after days or months, IPCS Global will not be responsible for providing a replacement. Suitable candidates will be shared if available and interested'],
-    ['Mutual Understanding', 'This document represents a mutual understanding between IPCS Global and the employer and is not a legal or commercial agreement'],
-    ['Future Requirements', 'IPCS Global will continue to support future hiring requirements by sharing suitable candidates whenever available']
-  ]);
-
-  nextPage();
-  section('Acknowledgement');
-  write(`We, ${client.companyName || 'the employer'}, hereby acknowledge the above Hiring Partnership terms and express our willingness to collaborate with IPCS Global for our current and future recruitment requirements.`, { size: 11, gap: 14 });
-  ensureSpace(70);
-  pdf.setDrawColor(100, 116, 139);
-  pdf.line(left, y + 24, left + 72, y + 24);
-  pdf.line(right - 72, y + 24, right, y + 24);
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(10);
-  pdf.setTextColor(30, 41, 59);
-  pdf.text(client.companyName || 'Hiring Partner', left, y + 31);
-  pdf.text('IPCS Global', right, y + 31, { align: 'right' });
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(9);
-  pdf.text('Authorized Signatory', left, y + 37);
-  pdf.text('Gifty KP · Zonal Manager - Placements', right, y + 37, { align: 'right' });
-  pdf.text('Name: __________________________', left, y + 45);
-  pdf.text('Designation: _____________________', left, y + 52);
-  pdf.text('Date: ___________________________', left, y + 59);
-  pdf.text('Company stamp', left, y + 69);
-
-  const pageCount = pdf.getNumberOfPages();
-  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-    pdf.setPage(pageNumber);
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
-    pdf.setTextColor(100, 116, 139);
-    pdf.text(`IPCS Global · Hiring Partnership Confirmation · Page ${pageNumber} of ${pageCount}`, pageWidth / 2, pageHeight - 9, { align: 'center' });
+    const pageElements = [...container.querySelectorAll('[data-mou-pdf-page]')];
+    if (pageElements.length !== 3) throw new Error('The original agreement pages could not be prepared. Please try again.');
+    const pdf = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const margin = 10;
+    for (const [index, pageElement] of pageElements.entries()) {
+      const canvas = await html2canvas(pageElement, {
+        scale: 1.75,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        allowTaint: false,
+        logging: false
+      });
+      const imageData = canvas.toDataURL('image/jpeg', 0.92);
+      if (index > 0) pdf.addPage('a4', 'portrait');
+      const maxWidth = pageWidth - margin * 2;
+      const maxHeight = pageHeight - margin * 2;
+      const scale = Math.min(maxWidth / canvas.width, maxHeight / canvas.height);
+      const width = canvas.width * scale;
+      const height = canvas.height * scale;
+      pdf.addImage(imageData, 'JPEG', (pageWidth - width) / 2, margin, width, height, undefined, 'FAST');
+    }
+    const filename = `${String(client.companyName || 'Hiring_Partner').replace(/[\\/:*?"<>|]+/g, '_').trim()}_Hiring_Partnership_MOU.pdf`;
+    pdf.save(filename);
+  } finally {
+    container.remove();
   }
-  const filename = `${String(client.companyName || 'Hiring_Partner').replace(/[\\/:*?"<>|]+/g, '_').trim()}_Hiring_Partnership_MOU.pdf`;
-  pdf.save(filename);
 };
-
 export default function Clients() {
   const [tpoData] = useState(() => {
     try {
