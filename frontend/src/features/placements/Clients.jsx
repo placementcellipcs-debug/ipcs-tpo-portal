@@ -72,28 +72,25 @@ const waitForImage = image => new Promise((resolve, reject) => {
   image.addEventListener('error', finish, { once: true });
 });
 
-const downloadUnsignedMou = async client => {
-  const filename = `${String(client.companyName || 'Hiring_Partner').replace(/[\\/:*?"<>|]+/g, '_').trim()}_Hiring_Partnership_MOU.pdf`;
-  let saveHandle = null;
-  if (window.isSecureContext && typeof window.showSaveFilePicker === 'function') {
-    saveHandle = await window.showSaveFilePicker({
-      suggestedName: filename,
-      types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }]
-    });
-  }
-
-  const [html2canvasModule, jspdfModule, logoData, signatureData, watermarkResult] = await Promise.all([
-    import('html2canvas'),
-    import('jspdf'),
+const downloadUnsignedMou = async (client, printWindow) => {
+  const safeCompanyName = String(client.companyName || 'Hiring_Partner')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .trim();
+  const filename = `${safeCompanyName || 'Hiring_Partner'}_Hiring_Partnership_MOU.pdf`;
+  const escapedTitle = filename.replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+  const [logoData, signatureData, watermarkResult] = await Promise.all([
     fetchImageDataUrl(ipcsLogo),
     fetchImageDataUrl(ipcsSignature),
     fetchImageDataUrl(IPCS_WATERMARK_URL, 2500).then(data => ({ data })).catch(() => ({ data: null }))
   ]);
-  const html2canvas = html2canvasModule.default || html2canvasModule;
-  const JsPDF = jspdfModule.jsPDF;
-  const container = document.createElement('div');
-  container.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;pointer-events:none;z-index:0;background:#e2e8f0;';
-  container.innerHTML = renderToStaticMarkup(
+  const watermarkData = watermarkResult.data || logoData;
+  const markup = renderToStaticMarkup(
     <MouAgreementDocument
       client={{ ...client, email: client.email || '' }}
       currentDate={formatPortalDate(new Date())}
@@ -101,57 +98,48 @@ const downloadUnsignedMou = async client => {
       downloadMode
       ipcsLogoSrc={logoData}
       ipcsSignatureSrc={signatureData}
-      watermarkSrc={watermarkResult.data || logoData}
+      watermarkSrc={watermarkData}
     />
   );
-  document.body.appendChild(container);
-  try {
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    await document.fonts?.ready;
-    await Promise.all([...container.querySelectorAll('img')].map(waitForImage));
 
-    const pageElements = [...container.querySelectorAll('[data-mou-pdf-page]')];
-    if (pageElements.length !== 3) throw new Error('The original agreement pages could not be prepared. Please try again.');
-    const pdf = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    const pageWidth = pdf.internal.pageSize.getWidth();
-    const pageHeight = pdf.internal.pageSize.getHeight();
-    const margin = 10;
-    const canvases = [];
-    for (const pageElement of pageElements) {
-      canvases.push(await html2canvas(pageElement, {
-        scale: 1,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        allowTaint: false,
-        logging: false
-      }));
-    }
-    for (const [index, canvas] of canvases.entries()) {
-      const imageData = canvas.toDataURL('image/jpeg', 0.92);
-      if (index > 0) pdf.addPage('a4', 'portrait');
-      const maxWidth = pageWidth - margin * 2;
-      const maxHeight = pageHeight - margin * 2;
-      const scale = Math.min(maxWidth / canvas.width, maxHeight / canvas.height);
-      const width = canvas.width * scale;
-      const height = canvas.height * scale;
-      pdf.addImage(imageData, 'JPEG', (pageWidth - width) / 2, margin, width, height, undefined, 'FAST');
-    }
-    const fileBlob = pdf.output('blob');
-    if (saveHandle) {
-      const writable = await saveHandle.createWritable();
-      await writable.write(fileBlob);
-      await writable.close();
-    } else {
-      const objectUrl = URL.createObjectURL(fileBlob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = filename;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-    }
-  } finally {
-    container.remove();
+  const printDocument = printWindow.document;
+  printDocument.open();
+  printDocument.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <base href="${window.location.origin}/">
+    <title>${escapedTitle}</title>
+    <style>
+      @page { size: A4; margin: 10mm; }
+      html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+      body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      #mou-print-root { width: 718px !important; max-width: none !important; margin: 0 auto !important; display: block !important; overflow: visible !important; }
+      #mou-print-root > div { width: 718px !important; max-width: none !important; display: block !important; overflow: visible !important; gap: 0 !important; }
+      .mou-print-frame { position: relative; width: 718px; height: 1015px; margin: 0; padding: 0; overflow: visible; break-after: page; page-break-after: always; }
+      .mou-print-frame:last-child { break-after: auto; page-break-after: auto; }
+      .mou-print-frame [data-mou-pdf-page] { position: absolute !important; top: 0 !important; left: 50% !important; width: 794px !important; height: 1123px !important; min-height: 1123px !important; margin: 0 !important; transform: translateX(-50%) scale(.904) !important; transform-origin: top center !important; box-shadow: none !important; }
+      @media screen { body { background: #e2e8f0; padding: 20px 0; } .mou-print-frame { margin: 0 auto 20px; background: #fff; } }
+    </style>
+  </head>
+  <body><main id="mou-print-root">${markup}</main></body>
+</html>`);
+  printDocument.close();
+
+  const pages = [...printDocument.querySelectorAll('[data-mou-pdf-page]')];
+  if (pages.length !== 3) throw new Error('The original agreement pages could not be prepared. Please try again.');
+  for (const page of pages) {
+    const frame = printDocument.createElement('div');
+    frame.className = 'mou-print-frame';
+    page.parentNode.insertBefore(frame, page);
+    frame.appendChild(page);
   }
+  await Promise.all([...printDocument.querySelectorAll('img')].map(waitForImage));
+  await printDocument.fonts?.ready;
+  printWindow.document.title = filename;
+  printWindow.onafterprint = () => printWindow.close();
+  printWindow.focus();
+  printWindow.print();
 };
 export default function Clients() {
   const [tpoData] = useState(() => {
@@ -338,14 +326,19 @@ export default function Clients() {
 
   const downloadMou = async client => {
     setDownloadingMou(String(client.rowNumber));
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      setDownloadingMou(null);
+      return showToast('Allow pop-ups for this portal to prepare and save the MOU.', 'error');
+    }
+    printWindow.document.write('<!doctype html><title>Preparing MOU</title><p style="font:16px Arial;padding:24px">Preparing the agreement for printing…</p>');
     try {
-      await downloadUnsignedMou(client);
-      showToast(`Unsigned MOU downloaded for ${client.companyName}.`);
+      await downloadUnsignedMou(client, printWindow);
+      showToast('Choose “Save as PDF” in the print window, then select where to save the MOU.');
     } catch (error) {
-      if (error?.name !== 'AbortError') {
-        console.error('Could not generate the partner MOU:', error);
-        showToast(`Could not download the MOU: ${error.message || 'Please try again.'}`, 'error');
-      }
+      printWindow.close();
+      console.error('Could not prepare the partner MOU:', error);
+      showToast(`Could not prepare the MOU: ${error.message || 'Please try again.'}`, 'error');
     } finally {
       setDownloadingMou(null);
     }
