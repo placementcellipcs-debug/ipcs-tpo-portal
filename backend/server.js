@@ -642,6 +642,7 @@ app.use('/api/tpo/clients', (req, res, next) => {
 app.post('/api/tpo/dashboard-stats', controllers.getDashboardStats);
 app.get('/api/tpo/notifications', requireSession('portal'), controllers.getNotifications);
 app.post('/api/tpo/students', controllers.getStudents);
+app.post('/api/tpo/students/reset-password', controllers.resetStudentPassword);
 app.post('/api/tpo/students/lookup', controllers.lookupTpoStudent);
 app.post('/api/tpo/students/edit-requests', controllers.submitStudentEditRequest);
 app.post('/api/tpo/students/update-student', controllers.updateStudent);

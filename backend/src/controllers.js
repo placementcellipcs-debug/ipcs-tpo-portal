@@ -2264,6 +2264,9 @@ exports.getStudents = async (req, res) => {
       const metrics = placementMetricsFor(row);
       const isPlacementNeeded = isPlacementEligiblePending(pStatus, coursePercentage);
       const rawData = typeof row.toObject === 'function' ? row.toObject() : {};
+      Object.keys(rawData).forEach(key => {
+        if (/password|secret|token/i.test(String(key))) delete rawData[key];
+      });
       if (!canViewStudentDirectoryDetails) {
         Object.keys(rawData).forEach(key => {
           if (/(?:talenzo|portal|user)?account.*creat|accountcreation/i.test(String(key).replace(/[^a-z0-9]/gi, ''))) delete rawData[key];
@@ -2279,6 +2282,8 @@ exports.getStudents = async (req, res) => {
 
       students.push({
         rowIdx: row.rowNumber, 
+        studentId: isPlacementTrackerTpo(placementUser) && !row.sourceRecordOnly ? String(row.studentId || '') : '',
+        canResetPassword: isPlacementTrackerTpo(placementUser) && (!useMysqlStudentDirectory() || Boolean(row.studentId && !row.sourceRecordOnly)),
         name: getValByHeader(row, ['name', 'studentname']) || '', 
         email: getValByHeader(row, ['mailid', 'email']) || '', 
         phone: getValByHeader(row, ['phone', 'contact']) || 'N/A', 
@@ -2326,6 +2331,84 @@ exports.getStudents = async (req, res) => {
       lastSuccessfulPlacementStatusSyncAt: cache.cacheSheetUpdatedAt?.tpoLogs || ''
     }
   });
+};
+
+exports.resetStudentPassword = async (req, res) => {
+  const user = req.portalUser || {};
+  if (!isPlacementTrackerTpo(user)) {
+    return res.status(403).json({ success: false, message: 'Only TPO accounts can reset student passwords.' });
+  }
+  const rowNumber = Number(req.body?.rowNumber);
+  const studentId = String(req.body?.studentId || '').trim();
+  if (!Number.isSafeInteger(rowNumber) || rowNumber < 2) {
+    return res.status(400).json({ success: false, message: 'Refresh the student directory and select a valid student.' });
+  }
+
+  try {
+    const directory = useMysqlStudentDirectory() ? await mysqlStudentDirectory.loadDirectoryRows({ skipCache: true }) : null;
+    const cache = directory ? {
+      ...directory,
+      cacheUpdatedAt: new Date().toISOString(),
+      cacheSheetHealth: { students: true },
+    } : getCache();
+    if (!cache?.cacheUpdatedAt || cache.cacheSheetHealth?.students !== true) {
+      return res.status(503).json({ success: false, message: 'The student register is syncing. Retry after it finishes.' });
+    }
+    const student = (cache.students || []).find(row => Number(row.rowNumber) === rowNumber);
+    if (!student || (useMysqlStudentDirectory() && String(student.studentId || '') !== studentId)) {
+      return res.status(404).json({ success: false, message: 'This student record changed. Refresh the directory and try again.' });
+    }
+    const branch = getValByHeader(student, ['branch', 'sittingbranch']);
+    const course = getValByHeader(student, ['course', 'program']);
+    if (!hasPlacementAccess(branch, course, user)) {
+      return res.status(403).json({ success: false, message: 'This student is outside your assigned branch or course.' });
+    }
+    const email = String(getValByHeader(student, ['mailid', 'email', 'studentemail']) || '').trim().toLowerCase();
+    if (!email) return res.status(409).json({ success: false, message: 'This student has no email address linked to a portal account.' });
+
+    const temporaryPassword = 'STUDENT@IPCS';
+    if (useMysqlStudentDirectory()) {
+      if (!studentId || student.sourceRecordOnly) {
+        return res.status(409).json({ success: false, message: 'This register row has no linked portal login account.' });
+      }
+      await mysqlStudentDirectory.resetStudentPassword({
+        studentId,
+        rowNumber,
+        actor: user,
+        password: temporaryPassword,
+        requestId: req.portalAuditRequestId,
+      });
+    } else {
+      const studentSheet = doc.sheetsByTitle?.Data;
+      if (!studentSheet) return res.status(503).json({ success: false, message: 'Student register is unavailable.' });
+      const headers = studentSheet.headerValues || [];
+      const passwordHeader = headers.find(header => normalizePlacementHeader(header) === 'password');
+      const emailHeader = headers.find(header => ['mailid', 'email', 'studentemail'].includes(normalizePlacementHeader(header)));
+      if (!passwordHeader || !emailHeader) {
+        return res.status(503).json({ success: false, message: 'The student register needs Email and Password columns before a reset can be saved.' });
+      }
+      const rows = await studentSheet.getRows();
+      const target = rows[rowNumber - 2];
+      if (!target || String(target[emailHeader] || '').trim().toLowerCase() !== email) {
+        return res.status(409).json({ success: false, message: 'The student register changed. Refresh the directory and try again.' });
+      }
+      target[passwordHeader] = await hashPassword(temporaryPassword);
+      await target.save();
+      logPortalAuditEvent({
+        actor: user,
+        action: 'Student password reset by TPO',
+        resource: 'Student Directory',
+        result: 'Success',
+        requestId: req.portalAuditRequestId,
+        details: { studentEmail: email, rowNumber },
+      });
+      void refreshCache();
+    }
+    return res.json({ success: true, message: 'Password reset to STUDENT@IPCS. Ask the student to sign in and change it in Settings.' });
+  } catch (error) {
+    console.error('[TPO STUDENT PASSWORD RESET] Failed:', error.message);
+    return res.status(error.status || 503).json({ success: false, message: error.status ? error.message : 'The password could not be reset. Please retry shortly.' });
+  }
 };
 
 exports.lookupTpoStudent = async (req, res) => {

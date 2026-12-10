@@ -119,6 +119,7 @@ export default function StudentsDirectory() {
   const [fullEditRequestResult, setFullEditRequestResult] = useState(null);
   const [savingStatus, setSavingStatus] = useState(false);
   const [internationalPromptOpen, setInternationalPromptOpen] = useState(false);
+  const [resettingPasswordFor, setResettingPasswordFor] = useState('');
   
   const [localVacState, setLocalVacState] = useState('');
   const [localPlacementState, setLocalPlacementState] = useState('');
@@ -235,6 +236,26 @@ export default function StudentsDirectory() {
 
   const resetFilters = () => {
     setSearchQuery(''); setCourseFilter('All'); setMonthFilter(''); setPlacementStatusFilter('All'); setSortOrder('newest');
+  };
+
+  const resetStudentPassword = async student => {
+    const identity = student?.studentId || `${student?.email || ''}:${student?.rowIdx || ''}`;
+    if (!isTpo || !identity || resettingPasswordFor) return;
+    const confirmed = window.confirm(`Reset ${student.name || 'this student'}'s portal password to STUDENT@IPCS? They will need to change it in Settings after signing in.`);
+    if (!confirmed) return;
+    setResettingPasswordFor(identity);
+    try {
+      const response = await axios.post(`${API_BASE}/api/tpo/students/reset-password`, {
+        rowNumber: student.rowIdx,
+        studentId: student.studentId || ''
+      });
+      if (!response.data?.success) throw new Error(response.data?.message || 'The password could not be reset.');
+      window.alert(response.data.message || 'Password reset to STUDENT@IPCS.');
+    } catch (error) {
+      window.alert(error.response?.data?.message || error.message || 'The password could not be reset. Please try again.');
+    } finally {
+      setResettingPasswordFor('');
+    }
   };
 
   const getDriveImage = (url) => {
@@ -614,7 +635,7 @@ export default function StudentsDirectory() {
                           <tr key={student.rowIdx || `search-${index}`}>
                             <td>{student.name || '—'}</td><td>{student.roll || '—'}</td><td>{student.branch || '—'}</td><td>{student.course || '—'}</td>
                             <td>{student.phone || '—'}</td><td>{student.email || '—'}</td><td><StatusBadge status={directoryStatusLabel(student)} /></td>
-                            <td><button type="button" onClick={() => openStudentModal(student)} style={{ border: '1px solid var(--card-border)', background: 'transparent', color: 'var(--accent-primary)', padding: '7px 10px', borderRadius: '7px', cursor: 'pointer', whiteSpace: 'nowrap' }}>View details</button></td>
+                            <td style={{ display: 'flex', gap: 7, alignItems: 'center' }}><button type="button" onClick={() => openStudentModal(student)} style={{ border: '1px solid var(--card-border)', background: 'transparent', color: 'var(--accent-primary)', padding: '7px 10px', borderRadius: '7px', cursor: 'pointer', whiteSpace: 'nowrap' }}>View details</button>{isTpo && student.canResetPassword !== false && student.email && <button type="button" onClick={() => resetStudentPassword(student)} disabled={Boolean(resettingPasswordFor)} style={{ border: '1px solid var(--card-border)', background: 'transparent', color: '#fbbf24', padding: '7px 10px', borderRadius: '7px', cursor: resettingPasswordFor ? 'wait' : 'pointer', whiteSpace: 'nowrap', opacity: resettingPasswordFor ? 0.65 : 1 }}>{resettingPasswordFor === (student.studentId || `${student.email || ''}:${student.rowIdx || ''}`) ? 'Resetting…' : 'Reset password'}</button>}</td>
                           </tr>
                         ))}</tbody>
                       </table>
@@ -656,6 +677,7 @@ export default function StudentsDirectory() {
                   <div className="sc-detail-row"><span>Status</span><strong style={{ color: isStudentPlaced(st) || isCourseCompleted(st) ? '#10b981' : isStudentNotResponding(st) ? '#f87171' : 'var(--accent-primary)' }}>{directoryStatusLabel(st)}</strong></div>
                 </div>
                 <button className="btn-secondary" style={{ width: '100%', padding: '0.5rem' }} onClick={() => openStudentModal(st)}>View Profile</button>
+                {isTpo && st.canResetPassword !== false && st.email && <button className="btn-secondary" style={{ width: '100%', padding: '0.5rem', marginTop: 8, color: '#fbbf24' }} disabled={Boolean(resettingPasswordFor)} onClick={() => resetStudentPassword(st)}>{resettingPasswordFor === (st.studentId || `${st.email || ''}:${st.rowIdx || ''}`) ? 'Resetting…' : 'Reset password'}</button>}
               </div>
             ))}
           </div>
@@ -695,9 +717,10 @@ export default function StudentsDirectory() {
                       <StatusBadge status={directoryStatusLabel(st)} />
                     </td>
                     <td style={{ textAlign: 'center' }}>
-                      <button className="btn-secondary" onClick={() => openStudentModal(st)} style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}>
-                        <PencilSimple weight="bold" /> View
-                      </button>
+                      <div style={{ display: 'flex', justifyContent: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <button className="btn-secondary" onClick={() => openStudentModal(st)} style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}><PencilSimple weight="bold" /> View</button>
+                        {isTpo && st.canResetPassword !== false && st.email && <button className="btn-secondary" onClick={() => resetStudentPassword(st)} disabled={Boolean(resettingPasswordFor)} style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', color: '#fbbf24' }}>{resettingPasswordFor === (st.studentId || `${st.email || ''}:${st.rowIdx || ''}`) ? 'Resetting…' : 'Reset password'}</button>}
+                      </div>
                     </td>
                   </tr>
                 ))}

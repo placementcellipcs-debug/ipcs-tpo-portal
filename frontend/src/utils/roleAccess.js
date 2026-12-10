@@ -12,6 +12,10 @@ export const isPortalAdminAccount = account => {
     || (role === 'BUSINESS HEAD' && accessType === 'view');
 };
 
+export const isArunBusinessHeadAccount = account =>
+  String(account?.email || '').trim().toLowerCase() === 'arun@ipcsglobal.com'
+  && String(account?.role || '').trim().toUpperCase() === 'BUSINESS HEAD';
+
 export const isAcademicTrainerAccount = account => {
   const role = String(account?.role || '').trim().toUpperCase();
   const department = String(account?.department || '').trim().toUpperCase();

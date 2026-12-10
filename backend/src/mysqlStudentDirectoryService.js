@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const mysqlPool = require('./mysqlPool');
 
 const text = value => String(value ?? '').normalize('NFKC').trim();
@@ -351,6 +352,82 @@ async function updateStudentAccess({ studentId = '', rowNumber = 0, actor = {}, 
       studentId: row.student_id,
       vacancyAccess: text(nextFields[Object.keys(nextFields).find(key => compact(key) === 'vacancyopen') || 'Vacancy Open']),
     };
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+async function resetStudentPassword({ studentId = '', rowNumber = 0, actor = {}, password, requestId = '' }) {
+  const normalizedPassword = String(password || '');
+  if (!normalizedPassword || Buffer.byteLength(normalizedPassword, 'utf8') > 72) {
+    const error = new Error('The temporary password is invalid.');
+    error.status = 400;
+    throw error;
+  }
+  const connection = await mysqlPool.getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const row = await findStudent({ studentId, rowNumber, connection, forUpdate: true });
+    if (!row || !row.user_id) {
+      const error = new Error('This student does not have a linked portal login account.');
+      error.status = 404;
+      throw error;
+    }
+    if (String(row.student_status || '').toLowerCase() === 'inactive') {
+      const error = new Error('This student profile is inactive and cannot be reset here.');
+      error.status = 409;
+      throw error;
+    }
+
+    const passwordHash = await bcrypt.hash(normalizedPassword, 10);
+    const nextSessionVersion = crypto.randomBytes(24).toString('hex');
+    const [accountUpdate] = await connection.execute(
+      'UPDATE users SET password_hash = ?, session_version = ? WHERE id = ? AND LOWER(role) = \'student\'',
+      [passwordHash, nextSessionVersion, row.user_id],
+    );
+    if (accountUpdate.affectedRows !== 1) {
+      const error = new Error('This student does not have an active portal login account.');
+      error.status = 404;
+      throw error;
+    }
+
+    // The archived Data table is also used by deployments that authenticate
+    // through the sheet archive. Update it when present so the temporary
+    // credential works regardless of which configured student login path is active.
+    const [dataTable] = await connection.execute(
+      `SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'Data' LIMIT 1`,
+    );
+    const studentEmail = normalized(row.personal_email || row.email);
+    if (dataTable.length && studentEmail) {
+      const [matchingRows] = await connection.execute(
+        'SELECT 1 FROM `Data` WHERE LOWER(TRIM(`Mail ID`)) = ? LIMIT 2',
+        [studentEmail],
+      );
+      if (matchingRows.length > 1) {
+        const error = new Error('More than one Data row uses this student email. Correct the duplicate before resetting the password.');
+        error.status = 409;
+        throw error;
+      }
+      if (matchingRows.length === 1) {
+        await connection.execute(
+          'UPDATE `Data` SET `Password` = ? WHERE LOWER(TRIM(`Mail ID`)) = ? LIMIT 1',
+          [passwordHash, studentEmail],
+        );
+      }
+    }
+
+    await connection.execute(
+      `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, request_id, details)
+       VALUES (?, (SELECT id FROM users WHERE normalized_email = ? LIMIT 1), 'student_password.reset_by_tpo',
+               'student_profile', ?, UTC_TIMESTAMP(), ?, JSON_OBJECT('source', 'tpo_student_directory'))`,
+      [crypto.randomUUID(), normalized(actor.email), row.student_id, text(requestId) || null],
+    );
+    await connection.commit();
+    invalidateDirectoryRowsCache();
+    return { studentId: row.student_id };
   } catch (error) {
     await connection.rollback().catch(() => {});
     throw error;
@@ -732,4 +809,5 @@ module.exports = {
   createStudentEditRequest, findStudent, listPortalNotifications, listStudentEditRequests,
   invalidateDirectoryRowsCache, loadDirectoryRows, lookupStudent, reviewStudentEditRequest, rowFromFields,
   updateStudentAccess, updateStudentProfileFields,
+  resetStudentPassword,
 };

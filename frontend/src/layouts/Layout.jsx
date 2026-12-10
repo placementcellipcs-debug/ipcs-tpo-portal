@@ -12,7 +12,7 @@ import {
 import { API_BASE } from '../services/apiConfig';
 import { applyAppearance, readAppearance } from '../services/appearance';
 import { formatPortalDateTime, parsePortalDateTime } from '../utils/dateFormat';
-import { isAcademicTrainerAccount, isPlacementOfficerAccount, isPortalAdminAccount } from '../utils/roleAccess';
+import { isAcademicTrainerAccount, isArunBusinessHeadAccount, isPlacementOfficerAccount, isPortalAdminAccount } from '../utils/roleAccess';
 import AssetPortalShell from '../features/assets/AssetPortalShell';
 import MediaPortalShell from '../features/media/MediaPortalShell';
 import TrainerPortalShell from '../features/learning/TrainerPortalShell';
@@ -222,7 +222,7 @@ export default function Layout({ children }) {
   const canViewPlacementDrives = isSuperAdmin || userRole.includes('ADMIN') || isBranchManager || isTpo;
   // Role Checks
   const showTracker = (isTpo && !isSuperAdmin) && showPlacementAndAcademic;
-  const showReports = (isSuperAdmin || isTpo) && showPlacementAndAcademic; 
+  const showReports = (isSuperAdmin || isTpo) && showPlacementAndAcademic && !isArunBusinessHeadAccount(tpoData);
   const showManageAdmin = isSuperAdmin;
   const showStudyMaterials = (isSuperAdmin || isRth || isTth || isTechnicalLead || isAcademicTrainer) && showPlacementAndAcademic;
   const showExams = (isSuperAdmin || isTpo || isRth || isTth || isTechnicalLead || isAcademicTrainer) && showPlacementAndAcademic;

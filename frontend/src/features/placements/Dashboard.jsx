@@ -9,7 +9,7 @@ import {
 import Layout from '../../layouts/Layout';
 import { formatPortalDate, parsePortalDateTime } from '../../utils/dateFormat';
 import { API_BASE } from '../../services/apiConfig';
-import { isPlacementOfficerAccount, isPortalAdminAccount } from '../../utils/roleAccess';
+import { isArunBusinessHeadAccount, isPlacementOfficerAccount, isPortalAdminAccount } from '../../utils/roleAccess';
 
 const DashboardCharts = lazy(() => import('./DashboardCharts'));
 
@@ -29,7 +29,7 @@ export default function Dashboard() {
   const accessType = String(tpoData?.accessType || '').toLowerCase();
   const isSuperAdmin = isPortalAdminAccount(tpoData);
   const isPlacementOfficer = isPlacementOfficerAccount(tpoData);
-  const showReports = isSuperAdmin || isPlacementOfficer;
+  const showReports = (isSuperAdmin || isPlacementOfficer) && !isArunBusinessHeadAccount(tpoData);
   const showTracker = isPlacementOfficer && !isSuperAdmin;
   const isDesigner = ['DESIGN', 'MEDIA', 'CREATIVE'].some(token => userRole.includes(token));
   const isAssetWorkspace = !isSuperAdmin && (userRole.includes('ASSET') || accessType.includes('asset'));
