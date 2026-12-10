@@ -8352,14 +8352,23 @@ exports.rescheduleEvent = (req, res) => updateEventStatus(req, res, 'Rescheduled
 // 🚨 RULE 3: CRON HELPER (RESUME DELIVERY & DRIVE SUMMARY)
 // =========================================================
 let dailyCronPromise = null;
-const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false } = {}) => {
+const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false, resumeFrom = '', resumeThrough = '' } = {}) => {
   console.log("🚨 [CRON] Starting Daily Automated Tasks...");
   const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = new Date();
   const todayStr = formatter.format(today);
   const yStr = formatter.format(new Date(Date.now() - 24 * 60 * 60 * 1000));
-  const resumeCatchUpFrom = formatter.format(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
-  const resumeSummary = { dueJobs: 0, sent: 0, queued: 0, alreadyHandled: 0, skipped: [], failed: [] };
+  const defaultCatchUpFrom = formatter.format(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+  const resumeCatchUpFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(resumeFrom)) ? String(resumeFrom) : defaultCatchUpFrom;
+  const resumeCatchUpThrough = /^\d{4}-\d{2}-\d{2}$/.test(String(resumeThrough)) ? String(resumeThrough) : yStr;
+  const validDateKey = value => {
+    const parsed = safeParseDate(value);
+    return Boolean(parsed && formatter.format(parsed) === value);
+  };
+  if (!validDateKey(resumeCatchUpFrom) || !validDateKey(resumeCatchUpThrough) || resumeCatchUpFrom > resumeCatchUpThrough || resumeCatchUpThrough > yStr) {
+    throw new Error(`Resume backfill dates must be valid YYYY-MM-DD dates from ${defaultCatchUpFrom} through yesterday (${yStr}).`);
+  }
+  const resumeSummary = { dueJobs: 0, sent: 0, queued: 0, alreadyHandled: 0, skipped: [], failed: [], openings: [] };
   const blockedResumeMailRun = cacheSnapshot => {
     const unavailableSheets = getUnavailableResumeMailSheets(cacheSnapshot);
     if (!unavailableSheets.length) unavailableSheets.push('placement cache');
@@ -8397,7 +8406,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
   // 📌 TASK 1: SEND RESUMES FOR RECENT, EXPIRED OPENINGS THAT ARE NOT ALREADY HANDLED
   // ==================================================================
   if (resumeMailCacheReady) {
-  console.log(`🚨 [CRON-TASK 1] Catching up unhandled openings with deadlines from ${resumeCatchUpFrom} through ${yStr} (today ${todayStr}).`);
+  console.log(`🚨 [CRON-TASK 1] Catching up unhandled openings with deadlines from ${resumeCatchUpFrom} through ${resumeCatchUpThrough} (today ${todayStr}).`);
 
   const pendingExpiredJobs = cache.vacancies.filter(v => {
     const lastDateKey = getValByHeader(v, ['lastdate', 'last date', 'column17', 'interviewdate', 'interview date']);
@@ -8407,7 +8416,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
       const parsedDate = safeParseDate(lastDateKey);
       if (parsedDate && !isNaN(parsedDate.getTime())) {
         const deadline = formatter.format(parsedDate);
-        return deadline >= resumeCatchUpFrom && deadline <= yStr;
+        return deadline >= resumeCatchUpFrom && deadline <= resumeCatchUpThrough;
       }
       return false;
     } catch(e) { return false; }
@@ -8419,6 +8428,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
 
   resumeSummary.dueJobs = pendingExpiredJobs.length;
   resumeSummary.catchUpFrom = resumeCatchUpFrom;
+  resumeSummary.catchUpThrough = resumeCatchUpThrough;
   console.log(`🚨 [CRON-TASK 1] Found ${pendingExpiredJobs.length} opening(s) with recent expired deadlines.`);
 
   const resumeStudentByRoll = new Map();
@@ -8478,6 +8488,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
       tpoName,
       deliveryStatus: 'Not sent'
     };
+    resumeSummary.openings.push(reportRow);
     const parsedDeadline = safeParseDate(lastDate);
     if (parsedDeadline && formatter.format(parsedDeadline) === yStr) companyOpeningReportRows.push(reportRow);
 
@@ -8794,8 +8805,13 @@ exports.triggerDailyCron = async (req, res) => {
     if (!req.portalUser || !isAdmin) {
       return res.status(req.portalUser ? 403 : 401).json({ success: false, message: 'Only a portal administrator can trigger resume delivery.' });
     }
-    const result = await exports.runDailyCron({ resumeOnly: true });
+    const result = await exports.runDailyCron({
+      resumeOnly: true,
+      resumeFrom: String(req.body?.fromDate || '').trim(),
+      resumeThrough: String(req.body?.throughDate || '').trim(),
+    });
     const report = result?.resumes || { dueJobs: 0, sent: 0, queued: 0, alreadyHandled: 0, skipped: [], failed: [] };
+    if (report.blocked) return res.status(503).json({ success: false, message: report.message, report });
     res.json({
       success: true,
       message: report.sent || report.queued
@@ -10772,7 +10788,23 @@ exports.getAdminUsers = async (req, res) => {
       ]);
       return res.json({ success: true, users, availableCourses });
     }
-    const cache = getCache();
+    // In archive mode, do not use the all-portal snapshot for this directory.
+    // A failed large cache refresh can leave Contact/User empty even though
+    // their MySQL tables are readable. The focused loader reads these two
+    // staff sources directly and keeps its own short-lived cache.
+    let cache;
+    try {
+      cache = usesSheetTables() ? await loadStaffAuthCache() : getCache();
+    } catch (error) {
+      const detail = String(error?.message || error);
+      const message = /max_connections_per_hour/i.test(detail)
+        ? 'The staff directory is temporarily unavailable because MySQL has reached its hourly connection limit. No Contact or User records were changed; retry after the database connection allowance resets.'
+        : 'The Contact and User directories could not be read from the configured data source. No staff records were changed; check the backend sync and retry.';
+      return res.status(503).json({ success: false, message });
+    }
+    if (!usesSheetTables() && (!cache?.authCacheReady || !cache.authSheetsHealthy?.contacts || !cache.authSheetsHealthy?.users)) {
+      return res.status(503).json({ success: false, message: 'The Contact and User directories have not synced successfully yet. No staff records were changed; retry after the directory sync recovers.' });
+    }
     // Target rows are refreshed with the shared workbook cache and updated in
     // place by syncTpoStats. Reading the whole sheet for every user-list load
     // was exhausting the Sheets per-user read quota.

@@ -11,6 +11,9 @@ import { formatPortalDateTime } from '../../utils/dateFormat';
 import './PlacementReconciliation.css';
 
 const formatDate = value => value ? (formatPortalDateTime(value) || value) : 'Not recorded';
+const indiaDateKey = value => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+}).format(value);
 
 function ReconciliationTable({ title, rows, emptyText, kind = 'mismatch' }) {
   const audit = kind === 'audit';
@@ -48,6 +51,9 @@ export default function PlacementReconciliation() {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
+  const [resumeFrom, setResumeFrom] = useState('2026-12-01');
+  const [resumeThrough, setResumeThrough] = useState(() => indiaDateKey(new Date(Date.now() - 24 * 60 * 60 * 1000)));
+  const [resumeReport, setResumeReport] = useState(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async (forceRefresh = false) => {
@@ -89,6 +95,26 @@ export default function PlacementReconciliation() {
     } finally { setActionLoading(false); }
   };
 
+  const runResumeBackfill = async () => {
+    if (actionLoading || !(await inAppConfirm(`Send unsent company resume emails for openings with deadlines from ${resumeFrom} through ${resumeThrough}? The system will skip openings already sent or queued and those without applications.`))) return;
+    setActionLoading(true);
+    setActionMessage('');
+    setError('');
+    setResumeReport(null);
+    try {
+      const response = await axios.post(`${API_BASE}/api/admin/trigger-resume-delivery`, {
+        fromDate: resumeFrom,
+        throughDate: resumeThrough,
+      }, { timeout: 600000 });
+      if (!response.data?.success) throw new Error(response.data?.message || 'The resume backfill could not be completed.');
+      setResumeReport(response.data.report || null);
+      setActionMessage(response.data.message || 'Resume backfill finished.');
+    } catch (actionError) {
+      setError(actionError.response?.data?.message || actionError.message || 'The resume backfill could not be completed.');
+      setResumeReport(actionError.response?.data?.report || null);
+    } finally { setActionLoading(false); }
+  };
+
   if (!isAuthorized) return <Layout><div className="page-container"><h1>Access restricted</h1><p>Placement reconciliation is available only to gifty@ipcsglobal.com.</p></div></Layout>;
 
   const mismatchCount = Number(reconciliation?.missingCount || 0) + Number(reconciliation?.staleCount || 0)
@@ -116,6 +142,25 @@ export default function PlacementReconciliation() {
         <button type="button" className="recon-button primary" onClick={() => void runAdminAction('/api/admin/placement-reconciliation/rebuild', 'Rebuild the entire Placed_Students projection from TPO_Log? The current sheet will be backed up before it is cleared and rebuilt.')} disabled={loading || actionLoading || !meta?.sourceHealthy}>{actionLoading ? <CircleNotch className="ph-spin" /> : <ArrowCounterClockwise />} Rebuild placed sheet</button>
         <button type="button" className="recon-button report" onClick={() => void runAdminAction('/api/admin/company-opening-report', 'Send yesterday’s company resume delivery report to the configured recipients? The daily guard prevents a second report for the same date.')} disabled={loading || actionLoading || !meta?.sourceHealthy}>{actionLoading ? <CircleNotch className="ph-spin" /> : <ClipboardText />} Send company report</button>
       </div>
+    </section>
+
+    <section className="recon-panel recon-mail-backfill" aria-label="Company resume email backfill">
+      <div className="recon-panel-heading"><div><span>COMPANY RESUME DELIVERY</span><h2>Review unsent opening emails</h2></div><ClipboardText size={22} /></div>
+      <p>Send resume emails only for openings with applications. Previously sent or queued openings are skipped. The end date must be yesterday or earlier.</p>
+      <div className="recon-mail-controls">
+        <label>Deadline from<input type="date" value={resumeFrom} onChange={event => setResumeFrom(event.target.value)} /></label>
+        <label>Deadline through<input type="date" value={resumeThrough} onChange={event => setResumeThrough(event.target.value)} /></label>
+        <button type="button" className="recon-button report" onClick={() => void runResumeBackfill()} disabled={loading || actionLoading || !resumeFrom || !resumeThrough}>{actionLoading ? <CircleNotch className="ph-spin" /> : <ClipboardText />} Send pending resume emails</button>
+      </div>
+      {resumeReport && <div className="recon-table-scroll recon-mail-results">
+        <p><b>Backfill result:</b> {resumeReport.sent || 0} sent · {resumeReport.queued || 0} queued · {resumeReport.alreadyHandled || 0} already sent/queued · {(resumeReport.skipped || []).length} skipped · {(resumeReport.failed || []).length} failed</p>
+        <table className="recon-table"><thead><tr><th>Deadline</th><th>Company / opening</th><th>Applicants</th><th>Delivery status</th></tr></thead>
+          <tbody>{(resumeReport.openings || []).map((opening, index) => <tr key={`${opening.jobId || opening.company}-${index}`}>
+            <td>{opening.lastDate || '—'}</td><td><b>{opening.company || 'Unknown company'}</b><small>{opening.position || ''}{opening.jobId ? ` · ${opening.jobId}` : ''}</small></td><td>{opening.applicantCount ?? 0}</td><td>{opening.deliveryStatus || '—'}</td>
+          </tr>)}</tbody>
+        </table>
+        {!resumeReport.openings?.length && <p>No openings matched that deadline range.</p>}
+      </div>}
     </section>
 
     {error && <div className="recon-notice error" role="alert"><WarningCircle size={19} />{error}</div>}

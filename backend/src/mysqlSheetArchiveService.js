@@ -150,7 +150,7 @@ async function warmColumnCache(tableNames) {
   found.forEach((columns, table) => columnCache.set(table, { columns, loadedAt }));
 }
 const isHeaderless = cols => cols.length === 1 && cols[0] === '__headers_later__';
-async function records(tabName, offset = 0, limit = 1000000) {
+async function records(tabName, offset = 0, limit = 1000000, { clone = true } = {}) {
   if (normalizeTab(tabName) === normalizeTab('Referral_Mailing_Log')) {
     const queue = await records('EmailQueue');
     const ledger = [];
@@ -174,7 +174,7 @@ async function records(tabName, offset = 0, limit = 1000000) {
   if (cached && Date.now() - cached.loadedAt < RECORD_CACHE_TTL_MS) {
     fullRecordsCache.delete(table);
     fullRecordsCache.set(table, cached);
-    return { table, headers: [...cached.headers], rows: cloneRows(cached.rows) };
+    return { table, headers: [...cached.headers], rows: clone ? cloneRows(cached.rows) : cached.rows };
   }
   if (cached) {
     fullRecordsCache.delete(table);
@@ -182,7 +182,7 @@ async function records(tabName, offset = 0, limit = 1000000) {
   }
   if (fullRead && fullRecordsPromises.has(table)) {
     const rows = await fullRecordsPromises.get(table);
-    return { table, headers: [...headers], rows: cloneRows(rows) };
+    return { table, headers: [...headers], rows: clone ? cloneRows(rows) : rows };
   }
   const version = recordsVersion(table);
   const readPromise = (async () => {
@@ -194,7 +194,7 @@ async function records(tabName, offset = 0, limit = 1000000) {
   if (fullRead) fullRecordsPromises.set(table, readPromise);
   try {
     const rows = await readPromise;
-    return { table, headers, rows: cloneRows(rows) };
+    return { table, headers, rows: clone ? cloneRows(rows) : rows };
   } finally {
     if (fullRecordsPromises.get(table) === readPromise) fullRecordsPromises.delete(table);
   }
@@ -220,7 +220,11 @@ async function values(range) {
     }
     return out;
   }
-  const data = await records(p.tabName, Math.max(0, p.startRow - 2), p.endRow ? Math.max(0, p.endRow - p.startRow + 1) : 1000000);
+  // Cache refreshes consume large archive tables in read-only mode. Reuse the
+  // row arrays instead of cloning the full table before constructing the
+  // worksheet-compatible result; this keeps Render's low-memory worker from
+  // holding two complete copies of every table during a refresh.
+  const data = await records(p.tabName, Math.max(0, p.startRow - 2), p.endRow ? Math.max(0, p.endRow - p.startRow + 1) : 1000000, { clone: false });
   if (!data.headers.length) return [];
   const output = [];
   const lastRow = p.startRow === 1 ? data.rows.length + 1 : p.startRow + data.rows.length - 1;
