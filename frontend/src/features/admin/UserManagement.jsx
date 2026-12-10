@@ -37,7 +37,7 @@ const ALL_COURSES = [
   'BMS AND CCTV', 'Industrial Automation', 'Embedded and IoT',
   'Digital Marketing', 'Information technology (IT)', 'N/A'
 ];
-const ROLE_CHOICES = ['TPO', 'Branch Asset Manager', 'Regional Technical Head', 'Territory Technical Head', 'Regional Manager', 'Territory Manager', 'Branch Manager', 'Technical Lead', 'TRAINER', 'General Manager', 'Technical Head', 'Zonal Placement Head'];
+const ROLE_CHOICES = ['TPO', 'Branch Asset Manager', 'Regional Technical Head', 'Territory Technical Head', 'Regional Manager', 'Territory Manager', 'Branch Manager', 'Technical Lead', 'TRAINER', 'Business Head', 'General Manager', 'Technical Head', 'Zonal Placement Head'];
 const ACCESS_CHOICES = ['View Only', 'View & Edit', 'SUPER ADMIN'];
 const accessChoiceValue = value => {
   const key = String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -814,6 +814,7 @@ export default function UserManagement() {
                     <option value="Branch Manager">Branch Manager (BM)</option>
                     <option value="Technical Lead">Technical Lead (TL)</option>
                     <option value="TRAINER">Trainer</option>
+                    <option value="Business Head">Business Head (Read-only Admin)</option>
                     <option value="General Manager">General Manager (Admin)</option>
                     <option value="Technical Head">Technical Head (Admin)</option>
                     <option value="Zonal Placement Head">Zonal Placement Head (Admin)</option>

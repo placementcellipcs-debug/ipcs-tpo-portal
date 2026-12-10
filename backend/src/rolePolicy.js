@@ -11,7 +11,8 @@ const isPlacementOfficerRole = role => {
 };
 const hasRoleToken = (role, token) => new RegExp(`(^|[^A-Z0-9])${token}([^A-Z0-9]|$)`).test(role);
 const isPortalAdmin = user => String(user?.accessType || '').toLowerCase().replace(/[^a-z0-9]/g, '') === 'superadmin'
-  || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(getRole(user));
+  || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(getRole(user))
+  || (getRole(user) === 'BUSINESS HEAD' && String(user?.accessType || '').trim().toLowerCase() === 'view');
 const isBranchManager = role => role === 'BM' || role.includes('BRANCH MANAGER');
 
 const isTechnicalScoped = user => {

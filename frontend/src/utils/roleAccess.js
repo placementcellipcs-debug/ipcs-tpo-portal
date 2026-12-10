@@ -8,7 +8,8 @@ const PORTAL_ADMIN_ROLES = new Set([
 export const isPortalAdminAccount = account => {
   const accessType = String(account?.accessType || '').trim().toLowerCase();
   const role = String(account?.role || '').trim().toUpperCase();
-  return accessType === 'superadmin' || PORTAL_ADMIN_ROLES.has(role);
+  return accessType === 'superadmin' || PORTAL_ADMIN_ROLES.has(role)
+    || (role === 'BUSINESS HEAD' && accessType === 'view');
 };
 
 export const isAcademicTrainerAccount = account => {

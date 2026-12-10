@@ -557,6 +557,37 @@ app.use('/api', async (req, res, next) => {
     return next(error);
   }
   if (!user) return next(); // Preserve public endpoints and their existing auth behavior.
+  req.portalUser ||= user;
+  const readOnlyAccount = String(user.accessType || '').trim().toLowerCase() === 'view';
+  if (readOnlyAccount) {
+    const path = String(req.originalUrl || '').split('?')[0].toLowerCase();
+    const readOnlyPostRoutes = new Set([
+      '/api/auth/verify-session',
+      '/api/audit/interactions',
+      '/api/tpo/dashboard-stats',
+      '/api/tpo/students',
+      '/api/tpo/students/lookup',
+      '/api/tpo/applications',
+      '/api/tpo/reports',
+      '/api/tpo/placed-students',
+      '/api/tpo/placed-students/classification-suggestion',
+      '/api/tpo/issues',
+      '/api/tpo/talentino',
+      '/api/tpo/clients',
+    ]);
+    const method = String(req.method || '').toUpperCase();
+    const safeRead = ['GET', 'HEAD', 'OPTIONS'].includes(method)
+      || (method === 'POST' && readOnlyPostRoutes.has(path));
+    const sideEffectingGet = method === 'GET' && [
+      '/api/tpo/trigger-resumes',
+      '/api/tpo/test-daily-mail',
+    ].includes(path);
+    if (!safeRead || sideEffectingGet) {
+      req.auditReason = 'This account has view-only access; changes and send actions are disabled.';
+      req.auditResult = 'Rejected';
+      return res.status(403).json({ success: false, message: 'This account has view-only access. Changes and send actions are disabled.' });
+    }
+  }
   const role = getRole(user);
   const isDesigner = ['DESIGN', 'MEDIA', 'CREATIVE'].some(part => role.includes(part));
   if (!isDesigner || isPortalAdmin(user)) return next();
@@ -674,6 +705,7 @@ app.post('/api/tpo/drives/update', requireSession('placement-drive'), controller
 app.get('/api/tpo/corporate-mailbox', requireSession('portal'), controllers.getCorporateMailboxMessages);
 app.get('/api/tpo/corporate-mailbox/:messageId', requireSession('portal'), controllers.getCorporateMailboxMessage);
 app.get('/api/tpo/corporate-mailbox/:messageId/attachments/:attachmentId', requireSession('portal'), controllers.getCorporateMailboxAttachment);
+app.get('/api/tpo/referrals', requireSession('portal'), controllers.getStudentReferrals);
 app.get('/api/tpo/trigger-resumes', requireSession('portal-admin'), controllers.triggerDailyCron);
 
 // 🚨 INSTANT TEST ROUTE: Trigger both daily tasks manually anytime

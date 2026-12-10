@@ -7,7 +7,7 @@ import {
   Book, FileText, Bookmarks, IdentificationCard, CaretLeft, MapPin, ClipboardText,
   WarningCircle, Package, CheckCircle, XCircle, PencilSimple,
   Headset, SignOut, EnvelopeSimple,
-  PaintBrush, CaretDown, Brain, Newspaper, GraduationCap
+  PaintBrush, CaretDown, Brain, Newspaper, GraduationCap, UsersThree
 } from '@phosphor-icons/react';
 import { API_BASE } from '../services/apiConfig';
 import { applyAppearance, readAppearance } from '../services/appearance';
@@ -204,6 +204,7 @@ export default function Layout({ children }) {
   const isTechnicalLead = /TECH(?:NICAL)?\s+LEAD/.test(userRole) || /(^|[^A-Z0-9])TL([^A-Z0-9]|$)/.test(userRole);
   const isBranchManager = userRole === 'BM' || userRole.includes('BRANCH MANAGER');
   const isTerritoryManager = userRole.includes('TERRITORY MANAGER') || /(^|[^A-Z0-9])TM([^A-Z0-9]|$)/.test(userRole);
+  const showReferrals = isSuperAdmin || isBranchManager || isTerritoryManager;
   const canViewClients = !(isRth || isTth || isTrainer || isTechnicalLead);
   
   const isAssetManager = userRole.includes('ASSET') || sheetAccess.includes('asset');
@@ -337,6 +338,7 @@ export default function Layout({ children }) {
         )}
 
         <div className="page-container" style={{ padding: '20px 30px', position: 'relative' }} onClick={() => setIsNotifOpen(false)}>
+          {sheetAccess === 'view' && <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, padding: '11px 14px', border: '1px solid rgba(45,212,191,.3)', borderRadius: 11, background: 'rgba(13,148,136,.09)', color: '#a5f3e7', fontSize: '.84rem', fontWeight: 700 }}><ShieldCheck size={18} /> Read-only access · You can view portal records, but cannot change records or send messages.</div>}
           {!location.pathname.startsWith('/assets') && !['/dashboard', '/trainer', '/academic'].includes(location.pathname) && location.pathname !== '/media/dashboard' && !location.pathname.includes('/academic/') && (
             <div style={{ marginBottom: '25px' }}>
               <button onClick={() => navigate(defaultBackPath)} style={{ background: 'transparent', border: '1px solid var(--card-border)', color: 'var(--text-muted)', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', fontWeight: 'bold', transition: '0.2s' }}>
@@ -378,6 +380,7 @@ export default function Layout({ children }) {
                 {navSectionHeading('placement', 'Main Menu')}
                 <div className="pd-nav-section-content" hidden={!isAdminSectionOpen('placement')}>
                 <div className={`pd-nav-item ${isActive('/students') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/students')}><Users size={22} weight={isActive('/students') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Students Directory</span></div>
+                {showReferrals && <div className={`pd-nav-item ${isActive('/referrals') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/referrals')}><UsersThree size={22} weight={isActive('/referrals') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Referrals</span></div>}
                 {showIssues && <div className={`pd-nav-item ${isActive('/issues') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/issues')}><Headset size={22} weight={isActive('/issues') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Issue Resolution</span></div>}
                 {showTracker && <div className={`pd-nav-item ${isActive('/tracker') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/tracker')}><Files size={22} weight={isActive('/tracker') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Job &amp; Drive Tracker</span></div>}
                 {showReports && <div className={`pd-nav-item ${isActive('/reports') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/reports')}><ChartBar size={22} weight={isActive('/reports') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Reports</span></div>}

@@ -38,6 +38,7 @@ const Vacancies = lazyRoute(() => import('../features/placements/Vacancies'));
 const Events = lazyRoute(() => import('../features/placements/Events'));
 const Issues = lazyRoute(() => import('../features/placements/Issues'));
 const Reports = lazyRoute(() => import('../features/placements/Reports'));
+const Referrals = lazyRoute(() => import('../features/placements/Referrals'));
 const Talentino = lazyRoute(() => import('../features/placements/Talentino'));
 const Settings = lazyRoute(() => import('../features/admin/Settings'));
 const Clients = lazyRoute(() => import('../features/placements/Clients'));
@@ -269,6 +270,7 @@ function RoutedContent() {
         <Route path="/events" element={<Events />} />
         <Route path="/issues" element={<Issues />} /> 
         <Route path="/reports" element={<Reports />} />
+        <Route path="/referrals" element={<Referrals />} />
         <Route path="/talentino" element={<Talentino />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/clients" element={<Clients />} />

@@ -1,7 +1,7 @@
 const { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } = require('crypto');
 const { hashPassword, verifyPassword, isPasswordHash, validatePassword } = require('./passwords');
 const { SESSION_TOKEN_TTL_MS, getAccountVersion, createPortalSessionToken, readPortalSessionToken } = require('./sessionTokens');
-const { hasRoleToken, isPlacementOfficerRole, isRegionalOrTerritoryTechnicalHead } = require('./rolePolicy');
+const { hasRoleToken, isPlacementOfficerRole, isRegionalOrTerritoryTechnicalHead, isPortalAdmin } = require('./rolePolicy');
 
 function parseUserAgent(ua = '') {
   let browser = 'Unknown Browser';
@@ -1089,6 +1089,104 @@ exports.getMonthlyReferralPreview = async (req, res) => {
   }
 };
 
+// Read-only referral directory for admins and branch/territory managers.
+// The source fields and aliases intentionally match the monthly referral mail
+// builder so the dashboard and the emails stay in sync.
+exports.getStudentReferrals = async (req, res) => {
+  try {
+    const user = req.portalUser || {};
+    const role = String(user.role || '').trim().toUpperCase();
+    const isAdmin = isPortalAdmin(user);
+    const isManager = isBranchManagerUser(user)
+      || role.includes('TERRITORY MANAGER')
+      || hasRoleToken(role, 'TM');
+    if (!isAdmin && !isManager) {
+      return res.status(403).json({ success: false, message: 'Referrals are available to administrators, Branch Managers, and Territory Managers.' });
+    }
+
+    const requestedMonth = String(req.query?.month || '').trim();
+    if (requestedMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)) {
+      return res.status(400).json({ success: false, message: 'Choose a valid month in YYYY-MM format.' });
+    }
+    const currentMonth = referralPeriodKey(new Date());
+    if (requestedMonth && requestedMonth > currentMonth) {
+      return res.status(400).json({ success: false, message: 'Future months do not have referral records yet.' });
+    }
+
+    const cache = getCache();
+    if (!useMysqlStudentDirectory() && (!cache?.cacheUpdatedAt || !Array.isArray(cache?.students))) {
+      void refreshCache();
+      return res.status(503).json({ success: false, message: 'Student referral data is still syncing. Please retry shortly.' });
+    }
+    const rows = useMysqlStudentDirectory()
+      ? (await mysqlStudentDirectory.loadDirectoryRows()).students
+      : cache.students;
+    if (!Array.isArray(rows)) {
+      return res.status(503).json({ success: false, message: 'Student referral data is not available right now.' });
+    }
+
+    const allowedBranches = isAdmin ? null : getAssignedBranchKeys(user).filter(key => !['all', 'allbranches'].includes(key));
+    const referrals = [];
+    const availableMonths = new Set();
+    rows.forEach((row, rowIndex) => {
+      const branch = String(getValByHeader(row, ['branch', 'sittingbranch']) || '').trim();
+      const branchKey = normalizePlacementText(normalizeBranch(branch));
+      if (!branch || !branchKey || (allowedBranches && !allowedBranches.includes(branchKey))) return;
+
+      const submittedAt = getValByHeader(row, ['timestamp', 'accountcreatedat', 'createdat', 'registrationdate']) || row.accountCreatedAt || '';
+      const submittedDate = safeParseDate(submittedAt);
+      const month = submittedDate ? referralPeriodKey(submittedDate) : '';
+      const student = {
+        name: getValByHeader(row, ['name', 'studentname']) || 'Student',
+        course: getValByHeader(row, ['course', 'program']) || '',
+        phone: getFirstNonEmptyValByHeader(row, ['phoneno', 'phone', 'studentphone', 'mobilenumber', 'mobile']),
+        email: getFirstNonEmptyValByHeader(row, ['mailid', 'email', 'studentemail']),
+      };
+      const people = [
+        {
+          number: 1,
+          name: getFirstNonEmptyValByHeader(row, ['namefriend1', 'friend1name', 'name1', 'referral1name']),
+          phone: getFirstNonEmptyValByHeader(row, ['contactnumberfriend1', 'friend1contact', 'contactnumber1', 'friend1phone', 'contact1', 'referral1contact', 'contactnumber']),
+        },
+        {
+          number: 2,
+          name: getFirstNonEmptyValByHeader(row, ['namefriend2', 'friend2name', 'name2', 'referral2name']),
+          phone: getFirstNonEmptyValByHeader(row, ['contactnumberfriend2', 'friend2contact', 'friend2phone', 'contact2', 'referral2contact', 'contactnumber2']),
+        },
+      ].filter(person => person.name || person.phone);
+      if (!people.length) return;
+      if (month) availableMonths.add(month);
+      if (requestedMonth && month !== requestedMonth) return;
+
+      people.forEach(person => referrals.push({
+        id: `${row.rowNumber || rowIndex + 2}-${person.number}`,
+        branch,
+        submittedAt: submittedAt || '',
+        month,
+        student,
+        referral: person,
+      }));
+    });
+
+    referrals.sort((left, right) => {
+      const leftDate = safeParseDate(left.submittedAt)?.getTime() || 0;
+      const rightDate = safeParseDate(right.submittedAt)?.getTime() || 0;
+      return rightDate - leftDate || left.branch.localeCompare(right.branch) || left.student.name.localeCompare(right.student.name);
+    });
+    return res.json({
+      success: true,
+      source: useMysqlStudentDirectory() ? 'MySQL Data table' : 'Student Data table',
+      month: requestedMonth || 'all',
+      availableMonths: [...availableMonths].sort().reverse(),
+      referralCount: referrals.length,
+      referrals,
+    });
+  } catch (error) {
+    console.error('[REFERRALS] Could not load student referrals:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not load referral records right now.' });
+  }
+};
+
 exports.sendMonthlyReferralPreviewedBranch = async (req, res) => {
   try {
     const month = String(req.body?.month || '').trim();
@@ -1643,7 +1741,7 @@ const hasPlacementBranchAccess = (branch, user) => {
 };
 const isPlacementTrackerAdmin = user => {
   const role = String(user?.role || '').toUpperCase();
-  return user?.accessType === 'superadmin' || isCentralPlacementTeam(user) || role.includes('ADMIN') ||
+  return isPortalAdmin(user) || isCentralPlacementTeam(user) || role.includes('ADMIN') ||
     role === 'GENERAL MANAGER' || role === 'TECHNICAL HEAD' || role === 'ZONAL PLACEMENT HEAD';
 };
 const isPlacementTrackerTpo = user => isPlacementOfficerRole(user?.role);
@@ -5267,7 +5365,7 @@ exports.getReports = async (req, res) => {
     : checkAccess(rBranch, rCourse);
   const reportRole = String(reportUser.role || role || '').toUpperCase();
   const isCentralTeamReportUser = isCentralPlacementTeam(reportUser);
-  const isAdminReportUser = reportUser.accessType === 'superadmin' || reportRole.includes('ADMIN') || ['GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(reportRole);
+  const isAdminReportUser = isPortalAdmin(reportUser) || reportRole.includes('ADMIN') || ['GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(reportRole);
 
   if (req.body?.refreshSource === true) void refreshCache();
   let cache = getCache();
@@ -8352,7 +8450,7 @@ exports.rescheduleEvent = (req, res) => updateEventStatus(req, res, 'Rescheduled
 // 🚨 RULE 3: CRON HELPER (RESUME DELIVERY & DRIVE SUMMARY)
 // =========================================================
 let dailyCronPromise = null;
-const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false, resumeFrom = '', resumeThrough = '' } = {}) => {
+const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false, resumeFrom = '', resumeThrough = '', forceResend = false } = {}) => {
   console.log("🚨 [CRON] Starting Daily Automated Tasks...");
   const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = new Date();
@@ -8360,13 +8458,13 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
   const yStr = formatter.format(new Date(Date.now() - 24 * 60 * 60 * 1000));
   const defaultCatchUpFrom = formatter.format(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
   const resumeCatchUpFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(resumeFrom)) ? String(resumeFrom) : defaultCatchUpFrom;
-  const resumeCatchUpThrough = /^\d{4}-\d{2}-\d{2}$/.test(String(resumeThrough)) ? String(resumeThrough) : yStr;
+  const resumeCatchUpThrough = /^\d{4}-\d{2}-\d{2}$/.test(String(resumeThrough)) ? String(resumeThrough) : todayStr;
   const validDateKey = value => {
     const parsed = safeParseDate(value);
     return Boolean(parsed && formatter.format(parsed) === value);
   };
-  if (!validDateKey(resumeCatchUpFrom) || !validDateKey(resumeCatchUpThrough) || resumeCatchUpFrom > resumeCatchUpThrough || resumeCatchUpThrough > yStr) {
-    throw new Error(`Resume backfill dates must be valid YYYY-MM-DD dates from ${defaultCatchUpFrom} through yesterday (${yStr}).`);
+  if (!validDateKey(resumeCatchUpFrom) || !validDateKey(resumeCatchUpThrough) || resumeCatchUpFrom > resumeCatchUpThrough || resumeCatchUpThrough > todayStr) {
+    throw new Error(`Resume backfill dates must be valid YYYY-MM-DD dates from ${defaultCatchUpFrom} through today (${todayStr}).`);
   }
   const resumeSummary = { dueJobs: 0, sent: 0, queued: 0, alreadyHandled: 0, skipped: [], failed: [], openings: [] };
   const blockedResumeMailRun = cacheSnapshot => {
@@ -8497,7 +8595,9 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
       resumeSummary.skipped.push({ company: companyName || 'Unknown company', reason: 'Opening has no Job ID.' });
       continue;
     }
-    if (wasResumeDeliveryHandled(jobId, cache)) {
+    const previouslyHandled = wasResumeDeliveryHandled(jobId, cache);
+    reportRow.previouslyHandled = previouslyHandled;
+    if (previouslyHandled && !forceResend) {
       reportRow.deliveryStatus = 'Already handled';
       resumeSummary.alreadyHandled += 1;
       continue;
@@ -8588,12 +8688,12 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
         attachments
       }, { name: companyName, email: companyEmail, type: 'Resume Delivery', category: 'company' });
       if (delivery?.queued) {
-        reportRow.deliveryStatus = 'Queued';
+        reportRow.deliveryStatus = previouslyHandled ? 'Resent — queued (previously handled)' : 'Queued';
         resumeSummary.queued += 1;
         resumeDeliveryMemory.set(getResumeDeliveryReference(jobId), { status: 'queued', at: Date.now() });
         console.log(`📥 Resume email for ${jobId} was queued for retry.`);
       } else {
-        reportRow.deliveryStatus = 'Sent';
+        reportRow.deliveryStatus = previouslyHandled ? 'Resent — sent (previously handled)' : 'Sent';
         resumeSummary.sent += 1;
         resumeDeliveryMemory.set(getResumeDeliveryReference(jobId), { status: 'sent', at: Date.now() });
         console.log(`✅ Resume email sent to ${companyName} (${jobId}).`);
@@ -8801,7 +8901,7 @@ exports.runDailyCron = options => {
 exports.triggerDailyCron = async (req, res) => {
   try {
     const role = String(req.portalUser?.role || '').toUpperCase();
-    const isAdmin = req.portalUser?.accessType === 'superadmin' || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(role);
+    const isAdmin = isPortalAdmin(req.portalUser);
     if (!req.portalUser || !isAdmin) {
       return res.status(req.portalUser ? 403 : 401).json({ success: false, message: 'Only a portal administrator can trigger resume delivery.' });
     }
@@ -8809,6 +8909,7 @@ exports.triggerDailyCron = async (req, res) => {
       resumeOnly: true,
       resumeFrom: String(req.body?.fromDate || '').trim(),
       resumeThrough: String(req.body?.throughDate || '').trim(),
+      forceResend: req.body?.forceResend === true,
     });
     const report = result?.resumes || { dueJobs: 0, sent: 0, queued: 0, alreadyHandled: 0, skipped: [], failed: [] };
     if (report.blocked) return res.status(503).json({ success: false, message: report.message, report });
@@ -8878,7 +8979,7 @@ exports.getCorporateMailboxAttachment = async (req, res) => {
 exports.triggerCompanyOpeningReport = async (req, res) => {
   try {
     const role = String(req.portalUser?.role || '').toUpperCase();
-    const isAdmin = req.portalUser?.accessType === 'superadmin' || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(role);
+    const isAdmin = isPortalAdmin(req.portalUser);
     if (!req.portalUser || !isAdmin) return res.status(req.portalUser ? 403 : 401).json({ success: false, message: 'Only a portal administrator can send the company opening report.' });
     const result = await exports.runDailyCron({ companyReportOnly: true });
     const report = result?.resumes || {};
@@ -8899,11 +9000,11 @@ exports.triggerCompanyOpeningReport = async (req, res) => {
 // =========================================================
 const canManageEveryClient = (user) => {
   const role = String(user?.role || '').toUpperCase();
-  return user?.accessType === 'superadmin' || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(role) || role === 'BM' || role.includes('BRANCH MANAGER') || role.includes('MANAGER');
+  return isPortalAdmin(user) || role === 'BM' || role.includes('BRANCH MANAGER') || role.includes('MANAGER');
 };
 const canManageEveryDrive = user => {
   const role = String(user?.role || '').toUpperCase();
-  return user?.accessType === 'superadmin' || role.includes('ADMIN') || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(role);
+  return isPortalAdmin(user) || role.includes('ADMIN');
 };
 const isBranchManagerUser = user => {
   const role = String(user?.role || '').toUpperCase();
@@ -11228,7 +11329,7 @@ exports.addAdminUser = async (req, res) => {
       const targetMail = await sendMysqlTargetAssignmentMail({ ...result.targetMail, month: req.body.targetMonth });
       return res.json({ success: true, message: 'User added', user: result.user, targetMail });
     }
-    const { userName, contact, email, sittingBranch, assignedBranches, role, course, access, empId, target, targetMonth, linkedIn, birthday, position, description } = req.body;
+    const { userName, contact, email, sittingBranch, assignedBranches, role, course, access, empId, target, targetMonth, linkedIn, birthday, position, description, profilePhoto } = req.body;
     const password = typeof req.body.newPassword === 'string' ? req.body.newPassword : req.body.password;
     const cleanEmail = String(email || '').trim().toLowerCase();
     const isTpoAccount = isPlacementTrackerTpo({ role });
@@ -11322,6 +11423,7 @@ exports.addAdminUser = async (req, res) => {
       writeUserField(['region'], req.body.region);
       writeUserField(['territory'], req.body.territory);
       writeUserField(['mail_eligible', 'maileligible'], req.body.mailEligible || 'NO');
+      writeUserField(['profile_photo_url', 'profilephoto', 'profileimageurl', 'photo'], profilePhoto);
       writeUserField(['linkedin', 'linkedinurl', 'linkedinprofile'], linkedIn);
       writeUserField(['birthday', 'dob', 'dateofbirth'], birthday);
       writeUserField(['position', 'designation'], position);
@@ -11706,7 +11808,7 @@ exports.updatePhoto = async (req, res) => {
 // ---------------------------------------------------------
 // 🚨 L M S  -  S T U D Y   M A T E R I A L S
 // ---------------------------------------------------------
-const isLearningAdmin = user => user?.accessType === 'superadmin' || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(String(user?.role || '').toUpperCase());
+const isLearningAdmin = user => isPortalAdmin(user);
 const canManageStudyMaterials = user => isLearningAdmin(user) || isRegionalOrTerritoryTechnicalHead(user);
 const canReadMaterial = (user, course) => isLearningAdmin(user) || hasAccess('All', course, user?.role, user?.assignedBranchesArray, user?.assignedCourse, user?.department);
 const getStudyMaterialFields = row => ({

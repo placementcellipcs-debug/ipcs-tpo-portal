@@ -52,7 +52,7 @@ export default function PlacementReconciliation() {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
   const [resumeFrom, setResumeFrom] = useState('2026-12-01');
-  const [resumeThrough, setResumeThrough] = useState(() => indiaDateKey(new Date(Date.now() - 24 * 60 * 60 * 1000)));
+  const [resumeThrough, setResumeThrough] = useState(() => indiaDateKey(new Date()));
   const [resumeReport, setResumeReport] = useState(null);
   const [error, setError] = useState('');
 
@@ -96,7 +96,7 @@ export default function PlacementReconciliation() {
   };
 
   const runResumeBackfill = async () => {
-    if (actionLoading || !(await inAppConfirm(`Send unsent company resume emails for openings with deadlines from ${resumeFrom} through ${resumeThrough}? The system will skip openings already sent or queued and those without applications.`))) return;
+    if (actionLoading || !(await inAppConfirm(`Send company resume emails for every opening with applications and a deadline from ${resumeFrom} through ${resumeThrough}? Previously sent or queued openings will be sent again.`))) return;
     setActionLoading(true);
     setActionMessage('');
     setError('');
@@ -105,6 +105,7 @@ export default function PlacementReconciliation() {
       const response = await axios.post(`${API_BASE}/api/admin/trigger-resume-delivery`, {
         fromDate: resumeFrom,
         throughDate: resumeThrough,
+        forceResend: true,
       }, { timeout: 600000 });
       if (!response.data?.success) throw new Error(response.data?.message || 'The resume backfill could not be completed.');
       setResumeReport(response.data.report || null);
@@ -146,7 +147,7 @@ export default function PlacementReconciliation() {
 
     <section className="recon-panel recon-mail-backfill" aria-label="Company resume email backfill">
       <div className="recon-panel-heading"><div><span>COMPANY RESUME DELIVERY</span><h2>Review unsent opening emails</h2></div><ClipboardText size={22} /></div>
-      <p>Send resume emails only for openings with applications. Previously sent or queued openings are skipped. The end date must be yesterday or earlier.</p>
+      <p>Send resume emails for openings with applications. Previously sent or queued openings are included again. The end date can be today.</p>
       <div className="recon-mail-controls">
         <label>Deadline from<input type="date" value={resumeFrom} onChange={event => setResumeFrom(event.target.value)} /></label>
         <label>Deadline through<input type="date" value={resumeThrough} onChange={event => setResumeThrough(event.target.value)} /></label>
