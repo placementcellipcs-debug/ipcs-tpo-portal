@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Brain, Check, CheckCircle, Clock, Fire, Lightbulb, Sparkle, Trophy, X } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowRight, Brain, Check, CheckCircle, Clock, Fire, Lightbulb, Sparkle, Trophy, UsersThree, X } from '@phosphor-icons/react';
 import { useNavigate } from 'react-router-dom';
 import Layout from '../../layouts/Layout';
 import AcademicTopNav from './AcademicTopNav';
@@ -122,6 +122,7 @@ export default function BrainGym({ academicMode = false }) {
   const [elapsed, setElapsed] = useState(0);
   const [notice, setNotice] = useState('');
   const [today, setToday] = useState(() => new Date());
+  const [staffGameMode, setStaffGameMode] = useState('games');
   useEffect(() => { const timer = window.setInterval(() => setToday(new Date()), 60_000); return () => window.clearInterval(timer); }, []);
   const todayKey = localDayKey(today);
   const circuitGames = useMemo(() => targetCircuit(today), [today]);
@@ -184,12 +185,16 @@ export default function BrainGym({ academicMode = false }) {
     { name: 'XP collector', hint: 'Earn 500 Mind XP', earned: profile.xp >= 500 },
   ];
 
-  if (staffTeamMode) return <TeamGamePal />;
+  if (staffTeamMode && staffGameMode === 'team') return <TeamGamePal onChooseGames={() => setStaffGameMode('games')} />;
 
   return (
     <Layout>
       <main className="mind-gym page-container">
         {academicMode && <AcademicTopNav title="Mind Gym" subtitle="Build focus, memory, and problem-solving with a short daily practice." />}
+        {staffTeamMode && <nav className="gamepal-mode-switch" aria-label="GamePal modes" role="tablist">
+          <button type="button" role="tab" aria-selected="true" className="active" onClick={() => setStaffGameMode('games')}><Brain size={17} weight="fill" /> Individual Games</button>
+          <button type="button" role="tab" aria-selected="false" onClick={() => setStaffGameMode('team')}><UsersThree size={17} weight="fill" /> Team Activities</button>
+        </nav>}
         <header className="gamepal-page-header"><span>DAILY BRAIN GAMES</span><h1>GamePal</h1><p>A five-minute reset for focus, recall, language, and logic.</p></header>
         {activeGame ? <GameSession key={activeGame} game={game} level={gameLevel} onExit={exitGame} onResult={recordResult} onNext={() => {
           if (!circuit) { exitGame(); return; }

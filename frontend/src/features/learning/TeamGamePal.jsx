@@ -7,7 +7,7 @@ import './TeamGamePal.css';
 
 const endpoint = code => `${API_BASE}/api/game-pal/team/rooms/${encodeURIComponent(code)}`;
 
-export default function TeamGamePal() {
+export default function TeamGamePal({ onChooseGames }) {
   const [room, setRoom] = useState(null);
   const [code, setCode] = useState('');
   const [joinCode, setJoinCode] = useState('');
@@ -90,6 +90,10 @@ export default function TeamGamePal() {
   const currentMember = Boolean(room?.viewerHasAnswered);
 
   return <Layout><main className="team-gamepal page-container">
+    {onChooseGames && <nav className="gamepal-mode-switch" aria-label="GamePal modes" role="tablist">
+      <button type="button" role="tab" aria-selected="false" onClick={onChooseGames}><Sparkle size={17} weight="fill" /> Individual Games</button>
+      <button type="button" role="tab" aria-selected="true" className="active"><UsersThree size={17} weight="fill" /> Team Activities</button>
+    </nav>}
     <header className="team-gamepal-header"><span><Sparkle size={15} weight="fill" /> PLACEMENT TEAM · GAMEPAL</span><h1>Think together.<br /><em>Build better teams.</em></h1><p>Quick, guided team activities for TPOs and placement leaders. Create a room, invite colleagues, and share one idea per round.</p></header>
     {error && <div className="team-gamepal-alert error" role="alert"><WarningCircle size={19} />{error}</div>}
     {notice && <div className="team-gamepal-alert success" role="status"><CheckCircle size={19} />{notice}</div>}

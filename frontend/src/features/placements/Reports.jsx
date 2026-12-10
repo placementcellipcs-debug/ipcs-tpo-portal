@@ -1120,6 +1120,9 @@ export default function Reports() {
               <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}><strong style={{ color: '#7dd3fc', fontSize: '1rem', padding: '7px 10px', borderRadius: '9px', background: 'rgba(14,116,144,.16)' }}>International · {internationalRowsThisMonth.length}</strong><strong style={{ color: '#c4b5fd', fontSize: '1rem', padding: '7px 10px', borderRadius: '9px', background: 'rgba(109,40,217,.16)' }}>Dual · {dualPlacementsThisMonth}</strong><strong style={{ color: '#f9a8d4', fontSize: '1rem', padding: '7px 10px', borderRadius: '9px', background: 'rgba(190,24,93,.15)' }}>Multiple · {multiplePlacementsThisMonth}</strong></div>
               <button type="button" onClick={() => navigate('/placed?international=1')} style={{ padding: '8px 12px', borderRadius: '9px', border: '1px solid rgba(56,189,248,.48)', color: '#bae6fd', background: 'rgba(14,116,144,.18)', cursor: 'pointer', fontWeight: 750 }}>View international records →</button>
             </section>
+            {isSuperAdmin && visibleTpoList.length === 0 && <div role="status" style={{ margin: '18px 0', padding: '18px 20px', border: '1px solid rgba(245,158,11,.35)', borderRadius: 12, color: '#f4d49a', background: 'rgba(120,72,12,.12)' }}>
+              No placement officer records are available for this report. Check that TPOs are listed as active in the Contact or User directory, then reload the report data.
+            </div>}
             {visibleTpoList.map((tpo, idx) => {
               const placedStudentsLog = placementLogs.filter(log => {
                 const logTpo = normalizePlacementText(placementOwnerValue(log));

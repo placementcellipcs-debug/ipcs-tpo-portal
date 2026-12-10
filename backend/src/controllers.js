@@ -280,7 +280,11 @@ const makeArchiveSheetRow = (worksheet, rowNumber, cells) => {
   return row;
 };
 
-const STAFF_AUTH_CACHE_TTL_MS = 3000;
+// Revalidating the full Contact and User tables every three seconds created
+// sustained MySQL connection pressure on the shared database. Account edits
+// invalidate this cache immediately in-process; external changes are observed
+// within one minute.
+const STAFF_AUTH_CACHE_TTL_MS = 60_000;
 let staffAuthCache = null;
 let staffAuthCacheLoadedAt = 0;
 let staffAuthCachePromise = null;
@@ -5484,10 +5488,8 @@ exports.getReports = async (req, res) => {
     } catch(e) {}
   });
 
-  const activeReportTpos = isAdminReportUser
-    ? getHiringTpoOptions((cache.contacts || []).filter(row =>
-      getValByHeader(row, ['status', 'tpostatus']).trim().toLowerCase() === 'active'
-    )).map(tpo => ({
+  const activeContactTpos = isAdminReportUser
+    ? getHiringTpoOptions(cache.contacts || []).map(tpo => ({
       name: tpo.name,
       userName: tpo.name,
       email: tpo.email,
@@ -5495,6 +5497,22 @@ exports.getReports = async (req, res) => {
       status: tpo.status,
     }))
     : [];
+  const activeUserSheetTpos = isAdminReportUser && activeContactTpos.length === 0
+    ? (cache.users || []).filter(row => {
+      const role = getValByHeader(row, ['role', 'portalrole']);
+      const status = getValByHeader(row, ['status', 'userstatus']).trim().toLowerCase();
+      return isPlacementTrackerTpo({ role }) && !/^(inactive|disabled|removed|terminated|left)$/.test(status);
+    }).map(row => ({
+      name: getValByHeader(row, ['name', 'username', 'fullname']).trim(),
+      userName: getValByHeader(row, ['name', 'username', 'fullname']).trim(),
+      email: getValByHeader(row, ['email', 'mailid', 'mail']).trim(),
+      sittingBranch: getValByHeader(row, ['sittingbranch', 'branch']).trim(),
+      assignedBranches: getValByHeader(row, ['assignedbranches', 'sittingbranch', 'branch']).trim(),
+      empId: getValByHeader(row, ['empid', 'employeeid']).trim(),
+      status: getValByHeader(row, ['status', 'userstatus']).trim() || 'active',
+    })).filter(tpo => tpo.name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(tpo.email))
+    : [];
+  const activeReportTpos = activeContactTpos.length ? activeContactTpos : activeUserSheetTpos;
 
   res.json({
     success: true,
@@ -8340,6 +8358,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
   const today = new Date();
   const todayStr = formatter.format(today);
   const yStr = formatter.format(new Date(Date.now() - 24 * 60 * 60 * 1000));
+  const resumeCatchUpFrom = formatter.format(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
   const resumeSummary = { dueJobs: 0, sent: 0, queued: 0, alreadyHandled: 0, skipped: [], failed: [] };
   const blockedResumeMailRun = cacheSnapshot => {
     const unavailableSheets = getUnavailableResumeMailSheets(cacheSnapshot);
@@ -8375,24 +8394,32 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
   }
 
   // ==================================================================
-  // 📌 TASK 1: SEND RESUMES ONLY FOR OPENINGS WHOSE DEADLINE WAS YESTERDAY
+  // 📌 TASK 1: SEND RESUMES FOR RECENT, EXPIRED OPENINGS THAT ARE NOT ALREADY HANDLED
   // ==================================================================
   if (resumeMailCacheReady) {
-  console.log(`🚨 [CRON-TASK 1] Sending resume summaries for openings with a deadline of yesterday only (today ${todayStr}; yesterday ${yStr}).`);
+  console.log(`🚨 [CRON-TASK 1] Catching up unhandled openings with deadlines from ${resumeCatchUpFrom} through ${yStr} (today ${todayStr}).`);
 
-  const yesterdayJobs = cache.vacancies.filter(v => {
+  const pendingExpiredJobs = cache.vacancies.filter(v => {
     const lastDateKey = getValByHeader(v, ['lastdate', 'last date', 'column17', 'interviewdate', 'interview date']);
     if (!lastDateKey) return false;
 
     try {
       const parsedDate = safeParseDate(lastDateKey);
-      if (parsedDate && !isNaN(parsedDate.getTime())) { return formatter.format(parsedDate) === yStr; }
+      if (parsedDate && !isNaN(parsedDate.getTime())) {
+        const deadline = formatter.format(parsedDate);
+        return deadline >= resumeCatchUpFrom && deadline <= yStr;
+      }
       return false;
     } catch(e) { return false; }
+  }).sort((left, right) => {
+    const leftDate = safeParseDate(getValByHeader(left, ['lastdate', 'last date', 'column17', 'interviewdate', 'interview date']));
+    const rightDate = safeParseDate(getValByHeader(right, ['lastdate', 'last date', 'column17', 'interviewdate', 'interview date']));
+    return (leftDate?.getTime() || 0) - (rightDate?.getTime() || 0);
   });
 
-  resumeSummary.dueJobs = yesterdayJobs.length;
-  console.log(`🚨 [CRON-TASK 1] Found ${yesterdayJobs.length} opening(s) with yesterday's deadline.`);
+  resumeSummary.dueJobs = pendingExpiredJobs.length;
+  resumeSummary.catchUpFrom = resumeCatchUpFrom;
+  console.log(`🚨 [CRON-TASK 1] Found ${pendingExpiredJobs.length} opening(s) with recent expired deadlines.`);
 
   const resumeStudentByRoll = new Map();
   const resumeStudentsByName = new Map();
@@ -8431,7 +8458,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
     }
   }
 
-  for (let job of yesterdayJobs) {
+  for (let job of pendingExpiredJobs) {
     const jobId = getValByHeader(job, ['jobid', 'id']) || '';
     const companyEmail = getValByHeader(job, ['companymailid', 'companyemail']) || ''; 
     const companyName = getValByHeader(job, ['companyname', 'company']) || '';
@@ -8451,7 +8478,8 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
       tpoName,
       deliveryStatus: 'Not sent'
     };
-    companyOpeningReportRows.push(reportRow);
+    const parsedDeadline = safeParseDate(lastDate);
+    if (parsedDeadline && formatter.format(parsedDeadline) === yStr) companyOpeningReportRows.push(reportRow);
 
     if (!jobId) {
       reportRow.deliveryStatus = 'Skipped — missing Job ID';

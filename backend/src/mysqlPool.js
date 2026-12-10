@@ -29,7 +29,9 @@ const getPool = () => {
             password: process.env.MYSQL_PASSWORD,
             ssl: sslEnabled ? { rejectUnauthorized: true } : undefined,
             waitForConnections: true,
-            connectionLimit: Math.max(1, Number(process.env.MYSQL_POOL_SIZE) || 8),
+            // This app shares a managed MySQL account with several portal
+            // modules and the host enforces a low hourly connection quota.
+            connectionLimit: Math.max(1, Math.min(4, Number(process.env.MYSQL_POOL_SIZE) || 4)),
             queueLimit: 0,
             connectTimeout: 10000,
             enableKeepAlive: true,

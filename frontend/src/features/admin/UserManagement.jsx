@@ -125,7 +125,17 @@ export default function UserManagement() {
     setTargetDisplayMonth(month);
     setLoading(true);
     try {
-      const res = await axios.get(`${API_BASE}/api/admin/users`, { params: { month }, timeout: 30000 });
+      let res;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          res = await axios.get(`${API_BASE}/api/admin/users`, { params: { month }, timeout: 30000 });
+          break;
+        } catch (requestError) {
+          const retryable = requestError.code === 'ERR_NETWORK' || !requestError.response || requestError.response.status >= 500;
+          if (attempt > 0 || !retryable) throw requestError;
+          await new Promise(resolve => window.setTimeout(resolve, 1200));
+        }
+      }
       if (res.data && res.data.success) {
         setUsers(res.data.users || []);
         if (Array.isArray(res.data.availableCourses)) setAvailableCourses(res.data.availableCourses);
@@ -135,7 +145,10 @@ export default function UserManagement() {
       }
     } catch (err) {
       console.error("Failed to load users", err);
-      setLoadError(err.response?.data?.message || err.message || 'The staff directory could not be loaded.');
+      const message = err.response?.data?.message || err.message;
+      setLoadError(message === 'Network Error'
+        ? 'The portal API could not be reached after retrying. Check that the backend is live and its CORS settings include this portal, then try again.'
+        : message || 'The staff directory could not be loaded.');
     } finally {
       setLoading(false);
     }

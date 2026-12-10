@@ -991,14 +991,21 @@ async function performCacheRefresh() {
       },
     };
 
-    // Workbook groups are independent. Fetch them together so startup and
-    // periodic refreshes do not wait for each spreadsheet in sequence.
-    await Promise.all([
-      ...[...groupedIndexes].map(([spreadsheetId, indexes]) => readSpreadsheetGroup(spreadsheetId, indexes)),
+    // The MySQL archive adapter materializes each full table before returning
+    // it in the worksheet-compatible response. Load archive groups one at a
+    // time to avoid holding several large table copies at once on Render's
+    // limited heap. Google Sheets groups remain parallel as before.
+    const cacheReadGroups = [
+      ...[...groupedIndexes].map(([spreadsheetId, indexes]) => () => readSpreadsheetGroup(spreadsheetId, indexes)),
       ...(remainingOperationIndexes.length
-        ? [readSpreadsheetGroup(operationsSpreadsheetId, remainingOperationIndexes)]
+        ? [() => readSpreadsheetGroup(operationsSpreadsheetId, remainingOperationIndexes)]
         : []),
-    ]);
+    ];
+    if (mysqlSheetArchiveEnabled) {
+      for (const readGroup of cacheReadGroups) await readGroup();
+    } else {
+      await Promise.all(cacheReadGroups.map(readGroup => readGroup()));
+    }
 
     const [
       stuRows, appRows, vacRows, eventRows, issueRows, tSchedRows, tAttRows, clientRows, tpoLogRows, 
@@ -1031,7 +1038,10 @@ async function performCacheRefresh() {
     ]));
     const uniqueCacheFailedSheets = [...new Set(cacheFailedSheets)];
 
-    let coursesDict = {};
+    // Course names come from spreadsheet values and can collide with inherited
+    // object keys (for example "constructor"). Use a null-prototype map and
+    // only append to arrays so a malformed row cannot abort the full cache sync.
+    let coursesDict = Object.create(null);
     const courseSheet = sheetsToFetch[16];
     if (courseSheet) {
       const cRows = courseRows || [];
@@ -1045,8 +1055,8 @@ async function performCacheRefresh() {
 
       cRows.forEach(r => {
          const valA = String(r._rawData[0] || '').trim(); const valB = String(r._rawData[1] || '').trim();
-         if (valA && valA !== '__headers_later__') { currentMain = valA.replace(/^\d+\.\s*/, '').trim(); if (!coursesDict[currentMain]) coursesDict[currentMain] = []; }
-         if (valB && valB !== '__headers_later__') { if (!coursesDict[currentMain]) coursesDict[currentMain] = []; coursesDict[currentMain].push(valB); }
+         if (valA && valA !== '__headers_later__') { currentMain = valA.replace(/^\d+\.\s*/, '').trim(); if (!Array.isArray(coursesDict[currentMain])) coursesDict[currentMain] = []; }
+         if (valB && valB !== '__headers_later__') { if (!Array.isArray(coursesDict[currentMain])) coursesDict[currentMain] = []; coursesDict[currentMain].push(valB); }
       });
     }
 

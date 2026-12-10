@@ -37,7 +37,10 @@ const referralHeaders = ['Period','Branch','Idempotency Key','Status','Registere
 // loading several APIs at once otherwise consumes most of the MySQL pool on
 // metadata lookups before it can read any records.
 const SCHEMA_CACHE_TTL_MS = 5 * 60 * 1000;
-const RECORD_CACHE_TTL_MS = 15000;
+// The portal refreshes its worksheet-compatible cache every two minutes.
+// Keep archive snapshots across refresh cycles to avoid a full-table query
+// fan-out each time; writes invalidate the changed table immediately.
+const RECORD_CACHE_TTL_MS = 150000;
 const RECORD_CACHE_MAX_BYTES = 24 * 1024 * 1024;
 const RECORD_CACHE_MAX_TABLE_BYTES = 8 * 1024 * 1024;
 let tableCache = null;
@@ -425,7 +428,7 @@ function createArchiveSpreadsheet(id='mysql:all') { const s={spreadsheetId:id,_r
   this._sheets = Object.fromEntries(items.map(info => [info.tab_name, createArchiveWorksheet(info)]));
   this._rawProperties={title:'IPCS Portal MySQL Tables'};return this;
 },async addSheet(o={}){return createArchiveWorksheet(await ensureTab(o.title));}};return s;}
-const archiveReadConcurrency = () => Math.max(1, Math.min(8, Number(process.env.MYSQL_ARCHIVE_READ_CONCURRENCY) || 4));
+const archiveReadConcurrency = () => Math.max(1, Math.min(4, Number(process.env.MYSQL_ARCHIVE_READ_CONCURRENCY) || 2));
 const mapWithConcurrency = async (items, limit, callback) => {
   const output = new Array(items.length);
   let nextIndex = 0;

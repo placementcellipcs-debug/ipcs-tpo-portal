@@ -1,4 +1,8 @@
 .team-gamepal { max-width: 1180px; padding: 8px 0 54px; color: #f4f7ff; }
+.gamepal-mode-switch { display: inline-flex; align-items: center; gap: 5px; margin: 0 0 18px; padding: 5px; border: 1px solid #28364c; border-radius: 13px; background: #0b1220; }
+.gamepal-mode-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 15px; border: 1px solid transparent; border-radius: 9px; color: #9eacc2; background: transparent; font: inherit; font-size: .74rem; font-weight: 750; cursor: pointer; }
+.gamepal-mode-switch button.active { border-color: rgba(151, 111, 255, .35); color: #eee9ff; background: linear-gradient(105deg, rgba(105, 83, 232, .3), rgba(154, 85, 238, .22)); }
+.gamepal-mode-switch button:focus-visible { outline: 2px solid #a99aff; outline-offset: 2px; }
 .team-gamepal-header { position: relative; overflow: hidden; margin-bottom: 22px; padding: clamp(28px, 5vw, 54px); border: 1px solid rgba(111, 129, 255, .26); border-radius: 24px; background: radial-gradient(circle at 88% 22%, rgba(108, 72, 255, .24), transparent 28%), linear-gradient(120deg, #11273b, #11182c 60%, #211a41); }
 .team-gamepal-header::after { content: ''; position: absolute; right: 7%; top: -170px; width: 300px; height: 300px; border: 1px solid rgba(132, 155, 255, .24); border-radius: 50%; box-shadow: 0 0 0 28px rgba(132, 155, 255, .04), 0 0 0 56px rgba(132, 155, 255, .025); }
 .team-gamepal-header > span,.team-gamepal-kicker { display: inline-flex; align-items: center; gap: 7px; color: #a99aff; font-size: .66rem; font-weight: 850; letter-spacing: .13em; }
