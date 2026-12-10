@@ -396,31 +396,12 @@ async function resetStudentPassword({ studentId = '', rowNumber = 0, actor = {},
       error.status = 404;
       throw error;
     }
-
-    // The archived Data table is also used by deployments that authenticate
-    // through the sheet archive. Update it when present so the temporary
-    // credential works regardless of which configured student login path is active.
-    const [dataTable] = await connection.execute(
-      `SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'Data' LIMIT 1`,
+    await connection.execute(
+      `UPDATE student_password_reset_tokens
+          SET status = 'used', used_at = UTC_TIMESTAMP(6)
+        WHERE user_id = ? AND status = 'pending'`,
+      [row.user_id],
     );
-    const studentEmail = normalized(row.personal_email || row.email);
-    if (dataTable.length && studentEmail) {
-      const [matchingRows] = await connection.execute(
-        'SELECT 1 FROM `Data` WHERE LOWER(TRIM(`Mail ID`)) = ? LIMIT 2',
-        [studentEmail],
-      );
-      if (matchingRows.length > 1) {
-        const error = new Error('More than one Data row uses this student email. Correct the duplicate before resetting the password.');
-        error.status = 409;
-        throw error;
-      }
-      if (matchingRows.length === 1) {
-        await connection.execute(
-          'UPDATE `Data` SET `Password` = ? WHERE LOWER(TRIM(`Mail ID`)) = ? LIMIT 1',
-          [passwordHash, studentEmail],
-        );
-      }
-    }
 
     await connection.execute(
       `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, request_id, details)

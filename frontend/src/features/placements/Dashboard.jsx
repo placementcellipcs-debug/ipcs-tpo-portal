@@ -41,6 +41,8 @@ export default function Dashboard() {
   const canViewStudyMaterials = isSuperAdmin || isRth || isTth || isTechnicalLead || isAcademicTrainer;
   const canViewExams = isSuperAdmin || isPlacementOfficer || isRth || isTth || isTechnicalLead || isAcademicTrainer;
   const isBranchManager = userRole === 'BM' || userRole.includes('BRANCH MANAGER');
+  const isTerritoryManager = userRole.includes('TERRITORY MANAGER') || /(^|[^A-Z0-9])TM([^A-Z0-9]|$)/.test(userRole);
+  const canViewReferrals = isSuperAdmin || isBranchManager || isTerritoryManager;
   const isPlacementDriveAdmin = accessType === 'superadmin' || userRole.includes('ADMIN') || ['GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(userRole);
   const canViewPlacementDrives = isPlacementDriveAdmin || isBranchManager || isPlacementOfficer;
   const canViewHiringPartners = !userRole.includes('TRAINER') && !userRole.includes('TECHNICAL LEAD') && !userRole.includes('REGIONAL TECHNICAL HEAD') && !userRole.includes('RTH') && !userRole.includes('TTH');
@@ -464,6 +466,8 @@ export default function Dashboard() {
             {showTracker && <button type="button" className="qa-box" onClick={() => navigate('/tracker')}><span className="qa-icon green"><ListChecks weight="fill" /></span><span>Placement Tracker</span></button>}
             {canViewTalentino && <button type="button" className="qa-box" onClick={() => navigate('/talentino')}><span className="qa-icon yellow"><Users weight="fill" /></span><span>Talentino</span></button>}
             {showReports && <button type="button" className="qa-box" onClick={() => navigate('/reports')}><span className="qa-icon blue"><ChartBar weight="fill" /></span><span>Reports</span></button>}
+            {canViewReferrals && <button type="button" className="qa-box" onClick={() => navigate('/referrals')}><span className="qa-icon teal"><Buildings weight="fill" /></span><span>Student & College Referrals</span></button>}
+            <button type="button" className="qa-box" onClick={() => window.open('/college', '_blank', 'noopener,noreferrer')}><span className="qa-icon green"><Buildings weight="fill" /></span><span>College Student Registration</span></button>
           </div>
         </div>
 

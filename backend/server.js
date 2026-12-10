@@ -16,6 +16,7 @@ const assetControllers = require('./src/assetControllers');
 const mysqlAssetManagement = require('./src/mysqlAssetManagement');
 const careerHubControllers = require('./src/careerHubControllers');
 const teamGamePal = require('./src/teamGamePal');
+const collegeReferralControllers = require('./src/collegeReferralControllers');
 
 // 🚨 IMPORT CACHES EXACTLY ONCE
 const {
@@ -701,6 +702,11 @@ app.get('/api/public/placement-posters/:fileId', controllers.streamPublicPlaceme
 app.get('/api/public/team-photos', controllers.getPublicTeamPhotos);
 app.get('/api/public/team-photos/:fileId', controllers.streamPublicTeamPhoto);
 app.get('/api/public/magazines', controllers.getPublicMagazines);
+app.post('/api/public/college/register', publicInquiryRateLimit, collegeReferralControllers.register);
+app.get('/api/public/college/session', collegeReferralControllers.getParticipant);
+app.get('/api/public/college/aptitude', collegeReferralControllers.getQuestions);
+app.post('/api/public/college/aptitude/submit', collegeReferralControllers.submitQuestions);
+app.post('/api/public/college/activities/:type/complete', collegeReferralControllers.completeActivity);
 app.get('/api/tpo/clients/:id', controllers.getClientById);
 app.post('/api/tpo/clients/update', upload.single('logoFile'), controllers.updateClient);
 app.post('/api/tpo/clients/upload-signed-mou', parseSignedClientMou, controllers.uploadSignedClientMou);
@@ -714,6 +720,8 @@ app.get('/api/tpo/corporate-mailbox', requireSession('portal'), controllers.getC
 app.get('/api/tpo/corporate-mailbox/:messageId', requireSession('portal'), controllers.getCorporateMailboxMessage);
 app.get('/api/tpo/corporate-mailbox/:messageId/attachments/:attachmentId', requireSession('portal'), controllers.getCorporateMailboxAttachment);
 app.get('/api/tpo/referrals', requireSession('portal'), controllers.getStudentReferrals);
+app.get('/api/tpo/college-referrals', requireSession('portal'), collegeReferralControllers.listGroups);
+app.put('/api/tpo/college-referrals/:groupId/assign', requireSession('portal'), collegeReferralControllers.assignGroup);
 app.get('/api/tpo/trigger-resumes', requireSession('portal-admin'), controllers.triggerDailyCron);
 
 // 🚨 INSTANT TEST ROUTE: Trigger both daily tasks manually anytime

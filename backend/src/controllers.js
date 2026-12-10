@@ -2367,43 +2367,35 @@ exports.resetStudentPassword = async (req, res) => {
     if (!email) return res.status(409).json({ success: false, message: 'This student has no email address linked to a portal account.' });
 
     const temporaryPassword = 'STUDENT@IPCS';
-    if (useMysqlStudentDirectory()) {
-      if (!studentId || student.sourceRecordOnly) {
-        return res.status(409).json({ success: false, message: 'This register row has no linked portal login account.' });
-      }
-      await mysqlStudentDirectory.resetStudentPassword({
-        studentId,
-        rowNumber,
-        actor: user,
-        password: temporaryPassword,
-        requestId: req.portalAuditRequestId,
-      });
-    } else {
-      const studentSheet = doc.sheetsByTitle?.Data;
-      if (!studentSheet) return res.status(503).json({ success: false, message: 'Student register is unavailable.' });
-      const headers = studentSheet.headerValues || [];
-      const passwordHeader = headers.find(header => normalizePlacementHeader(header) === 'password');
-      const emailHeader = headers.find(header => ['mailid', 'email', 'studentemail'].includes(normalizePlacementHeader(header)));
-      if (!passwordHeader || !emailHeader) {
-        return res.status(503).json({ success: false, message: 'The student register needs Email and Password columns before a reset can be saved.' });
-      }
-      const rows = await studentSheet.getRows();
-      const target = rows[rowNumber - 2];
-      if (!target || String(target[emailHeader] || '').trim().toLowerCase() !== email) {
-        return res.status(409).json({ success: false, message: 'The student register changed. Refresh the directory and try again.' });
-      }
-      target[passwordHeader] = await mysqlStudentDirectory.hashStudentPortalPassword(temporaryPassword);
-      await target.save();
-      logPortalAuditEvent({
-        actor: user,
-        action: 'Student password reset by TPO',
-        resource: 'Student Directory',
-        result: 'Success',
-        requestId: req.portalAuditRequestId,
-        details: { studentEmail: email, rowNumber },
-      });
-      void refreshCache();
+    if (!mysqlPool.isEnabled()) {
+      return res.status(503).json({ success: false, message: 'Student password reset requires the shared MySQL account database.' });
     }
+    // Student sign-in reads users.password_hash. Resolve the canonical
+    // student_profiles row even when the portal's table adapter is in archive
+    // mode; never treat Data.Password as the login credential.
+    const linkedStudents = await mysqlStudentDirectory.lookupStudent({ email });
+    if (linkedStudents.length !== 1) {
+      return res.status(409).json({
+        success: false,
+        message: linkedStudents.length
+          ? 'More than one MySQL student account uses this email. Correct the duplicate before resetting the password.'
+          : 'This student has no linked MySQL portal login account.',
+      });
+    }
+    const linkedStudent = linkedStudents[0];
+    if (studentId && studentId !== linkedStudent.studentId) {
+      return res.status(409).json({ success: false, message: 'This student account changed. Refresh the directory and try again.' });
+    }
+    if (!hasPlacementAccess(linkedStudent.branch || branch, linkedStudent.course || course, user)) {
+      return res.status(403).json({ success: false, message: 'This student is outside your assigned branch or course.' });
+    }
+    await mysqlStudentDirectory.resetStudentPassword({
+      studentId: linkedStudent.studentId,
+      rowNumber,
+      actor: user,
+      password: temporaryPassword,
+      requestId: req.portalAuditRequestId,
+    });
     return res.json({ success: true, message: 'Password reset to STUDENT@IPCS. Ask the student to sign in and change it in Settings.' });
   } catch (error) {
     console.error('[TPO STUDENT PASSWORD RESET] Failed:', error.message);

@@ -6,6 +6,14 @@ import Layout from '../../layouts/Layout';
 import { API_BASE } from '../../services/apiConfig';
 import { isPortalAdminAccount } from '../../utils/roleAccess';
 import { parsePortalDateTime } from '../../utils/dateFormat';
+import CollegeReferralsPanel from './CollegeReferralsPanel';
+
+const downloadStudentReferrals = records => {
+  const quote = value => `"${String(value ?? '').replaceAll('"','""')}"`;
+  const rows = [['IPCS GLOBAL — COMPANY PROPERTY'],['Student referral register'],['Date','Branch','Student','Course','Student Phone','Student Email','Referral Name','Referral Phone'],...records.map(item=>[item.submittedAt,item.branch,item.student?.name,item.student?.course,item.student?.phone,item.student?.email,item.referral?.name,item.referral?.phone].map(quote)),['IPCS GLOBAL — COMPANY PROPERTY']];
+  const url=URL.createObjectURL(new Blob(['\uFEFF',rows.map(row=>row.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  const anchor=document.createElement('a');anchor.href=url;anchor.download=`IPCS_Student_Referrals_${new Date().toISOString().slice(0,10)}.csv`;anchor.click();URL.revokeObjectURL(url);
+};
 
 const monthLabel = value => {
   if (!/^\d{4}-\d{2}$/.test(value || '')) return 'Date not recorded';
@@ -31,8 +39,13 @@ export default function Referrals() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [month, setMonth] = useState('all');
+  const [year, setYear] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [branch, setBranch] = useState('all');
   const [search, setSearch] = useState('');
+  const [activeTab, setActiveTab] = useState('student');
+  const [selected, setSelected] = useState(() => new Set());
 
   const loadReferrals = useCallback(async () => {
     setLoading(true);
@@ -52,16 +65,22 @@ export default function Referrals() {
 
   const branches = useMemo(() => [...new Set((payload?.referrals || []).map(item => item.branch).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [payload]);
   const months = payload?.availableMonths || [];
+  const years = [...new Set(months.map(value => String(value).slice(0,4)).filter(value => /^\d{4}$/.test(value)))].sort().reverse();
   const referrals = useMemo(() => {
     const query = search.trim().toLowerCase();
     return (payload?.referrals || []).filter(item => {
       if (month !== 'all' && item.month !== month) return false;
+      if (year !== 'all' && String(item.month || '').slice(0,4) !== year) return false;
+      const parsedDate = parsePortalDateTime(item.submittedAt);
+      const dateKey = parsedDate ? `${parsedDate.getFullYear()}-${String(parsedDate.getMonth()+1).padStart(2,'0')}-${String(parsedDate.getDate()).padStart(2,'0')}` : '';
+      if (startDate && (!dateKey || dateKey < startDate)) return false;
+      if (endDate && (!dateKey || dateKey > endDate)) return false;
       if (isAdmin && branch !== 'all' && item.branch !== branch) return false;
       if (!query) return true;
       return [item.branch, item.student?.name, item.student?.course, item.student?.phone, item.student?.email, item.referral?.name, item.referral?.phone]
         .some(value => String(value || '').toLowerCase().includes(query));
     });
-  }, [payload, month, branch, isAdmin, search]);
+  }, [payload, month, year, startDate, endDate, branch, isAdmin, search]);
 
   const selectedMonthLabel = month === 'all' ? 'All months' : monthLabel(month);
   const uniqueStudents = new Set(referrals.map(item => item.id.split('-')[0])).size;
@@ -86,6 +105,7 @@ export default function Referrals() {
       .referrals-search input,.referrals-filters select{width:100%;min-height:42px;border:1px solid #303a51;border-radius:10px;background:#090c15;color:#edf4ff;padding:9px 12px;font:inherit;outline:none}
       .referrals-search input{padding-left:38px}.referrals-filters select{width:auto;min-width:185px}
       .referrals-results{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#91a2ba;font-size:.82rem;margin:17px 2px 11px}
+      .referrals-tabs{display:flex;gap:8px;margin:15px 0}.referrals-tabs button{padding:10px 15px;border:1px solid #303a51;border-radius:10px;background:#101421;color:#a9b7ca;font:inherit;font-weight:800;cursor:pointer}.referrals-tabs button.active{border-color:#7960e7;background:#211d39;color:#e2dcff}
       .referrals-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
       .referral-card{padding:17px;border:1px solid #273249;border-radius:15px;background:linear-gradient(150deg,#111827,#0f1220);box-shadow:0 10px 30px rgba(0,0,0,.12)}
       .referral-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding-bottom:13px;border-bottom:1px solid #252e43}
@@ -105,6 +125,8 @@ export default function Referrals() {
         <div><span className="referrals-eyebrow"><UsersThree size={16} weight="fill"/> Student referral register</span><h1>Referrals</h1><p>Review the two people referred by each student, organized by the student registration month and branch. Your view follows your branch assignments.</p></div>
         <button type="button" className="referrals-refresh" onClick={loadReferrals} disabled={loading}><ArrowClockwise size={17} className={loading ? 'ph-spin' : ''}/> Refresh</button>
       </section>
+      <nav className="referrals-tabs" aria-label="Referral types"><button type="button" className={activeTab==='student'?'active':''} onClick={()=>setActiveTab('student')}>IPCS Student Referrals</button><button type="button" className={activeTab==='college'?'active':''} onClick={()=>setActiveTab('college')}>College Referrals</button></nav>
+      {activeTab==='college' ? <CollegeReferralsPanel/> : <>
       <section className="referrals-stats" aria-label="Referral totals">
         <div className="referrals-stat"><span>Referrals · {selectedMonthLabel}</span><strong>{loading ? '—' : referrals.length}</strong></div>
         <div className="referrals-stat"><span>Students represented</span><strong>{loading ? '—' : uniqueStudents}</strong></div>
@@ -115,19 +137,23 @@ export default function Referrals() {
         <select value={month} onChange={event => setMonth(event.target.value)} aria-label="Filter by month">
           <option value="all">All months</option>{months.map(value => <option key={value} value={value}>{monthLabel(value)}</option>)}
         </select>
+        <select value={year} onChange={event => setYear(event.target.value)} aria-label="Filter by year"><option value="all">All years</option>{years.map(value => <option key={value} value={value}>{value}</option>)}</select>
+        <input type="date" aria-label="From date" value={startDate} onChange={event => setStartDate(event.target.value)}/><input type="date" aria-label="To date" value={endDate} onChange={event => setEndDate(event.target.value)}/>
         {isAdmin && <select value={branch} onChange={event => setBranch(event.target.value)} aria-label="Filter by branch"><option value="all">All branches</option>{branches.map(value => <option key={value} value={value}>{value}</option>)}</select>}
+        <button type="button" className="referrals-refresh" disabled={!referrals.length} onClick={()=>downloadStudentReferrals(referrals.filter(item=>selected.has(item.id)).length?referrals.filter(item=>selected.has(item.id)):referrals)}>Download {referrals.some(item=>selected.has(item.id))?'selected':'filtered'} IPCS referrals</button>
       </section>
       <div className="referrals-results"><span>{loading ? 'Loading referral records…' : `${referrals.length} referral${referrals.length === 1 ? '' : 's'} found`}</span><span>{payload?.source || ''}</span></div>
       {loading ? <div className="referrals-state" role="status"><CircleNotch size={30} className="ph-spin" color="#a78bfa"/><strong>Loading referrals</strong><span>Reading the student Data table.</span></div>
         : error ? <div className="referrals-state" role="alert"><WarningCircle size={28} color="#f87171"/><strong>Could not load referrals</strong><span>{error}</span><button type="button" onClick={loadReferrals}>Try again</button></div>
           : referrals.length ? <section className="referrals-grid" aria-label="Referral records">{referrals.map(item => <article className="referral-card" key={item.id}>
-            <div className="referral-card-head"><div><h2>{item.student?.name || 'Student'}</h2><div className="referral-card-sub">{item.student?.course || 'Course not recorded'}{isAdmin ? ` · ${item.branch}` : ''}</div></div><span className="referral-badge"><CalendarBlank size={12}/> {dateLabel(item.submittedAt)}</span></div>
+            <div className="referral-card-head"><label><input type="checkbox" checked={selected.has(item.id)} onChange={()=>setSelected(prev=>{const next=new Set(prev);next.has(item.id)?next.delete(item.id):next.add(item.id);return next;})}/> <strong>{item.student?.name || 'Student'}</strong></label><span className="referral-badge"><CalendarBlank size={12}/> {dateLabel(item.submittedAt)}</span></div><div className="referral-card-sub">{item.student?.course || 'Course not recorded'}{isAdmin ? ` · ${item.branch}` : ''}</div>
             <div className="referral-card-body">
               <div className="referral-person"><label>Referred person {item.referral?.number}</label><strong>{item.referral?.name || 'Name not recorded'}</strong>{item.referral?.phone && <p><Phone size={14}/>{item.referral.phone}</p>}</div>
               <div className="referral-person"><label>Student contact</label><strong>{item.student?.phone || 'Phone not recorded'}</strong>{item.student?.email && <p>{item.student.email}</p>}</div>
             </div>
           </article>)}</section>
           : <div className="referrals-state"><UserPlus size={30} color="#a78bfa"/><strong>No referrals found</strong><span>{search || branch !== 'all' || month !== 'all' ? 'Try changing the search or filters.' : 'No referral names or contact numbers are recorded for the available student rows.'}</span></div>}
+      </>}
     </main>
   </Layout>;
 }
