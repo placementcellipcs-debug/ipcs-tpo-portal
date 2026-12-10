@@ -204,12 +204,12 @@ export default function Layout({ children }) {
   const isTechnicalLead = /TECH(?:NICAL)?\s+LEAD/.test(userRole) || /(^|[^A-Z0-9])TL([^A-Z0-9]|$)/.test(userRole);
   const isBranchManager = userRole === 'BM' || userRole.includes('BRANCH MANAGER');
   const isTerritoryManager = userRole.includes('TERRITORY MANAGER') || /(^|[^A-Z0-9])TM([^A-Z0-9]|$)/.test(userRole);
-  const showReferrals = isSuperAdmin || isBranchManager || isTerritoryManager;
   const canViewClients = !(isRth || isTth || isTrainer || isTechnicalLead);
   
   const isAssetManager = userRole.includes('ASSET') || sheetAccess.includes('asset');
   const isDesigner = userRole.includes('DESIGN') || userRole.includes('MEDIA') || userRole.includes('CREATIVE');
   const isSuperAdmin = isPortalAdminAccount(tpoData);
+  const showReferrals = isSuperAdmin || isBranchManager || isTerritoryManager;
   const isHiringInboxOwner = String(tpoData.email || '').trim().toLowerCase() === 'gifty@ipcsglobal.com';
   const isDesignerWorkspace = isDesigner && !isSuperAdmin;
   const isAssetWorkspace = isAssetManager && !isSuperAdmin;
