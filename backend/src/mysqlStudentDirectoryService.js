@@ -5,6 +5,7 @@ const mysqlPool = require('./mysqlPool');
 const text = value => String(value ?? '').normalize('NFKC').trim();
 const normalized = value => text(value).toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
 const compact = value => normalized(value).replace(/[^a-z0-9]/g, '');
+const hashStudentPortalPassword = password => bcrypt.hash(String(password ?? ''), 10);
 const DIRECTORY_ROWS_CACHE_TTL_MS = 15000;
 let directoryRowsCache = null;
 let directoryRowsCacheExpiresAt = 0;
@@ -382,7 +383,9 @@ async function resetStudentPassword({ studentId = '', rowNumber = 0, actor = {},
       throw error;
     }
 
-    const passwordHash = await bcrypt.hash(normalizedPassword, 10);
+    // Student Portal authentication uses bcrypt hashes for both the MySQL
+    // account and the legacy Data.Password credential.
+    const passwordHash = await hashStudentPortalPassword(normalizedPassword);
     const nextSessionVersion = crypto.randomBytes(24).toString('hex');
     const [accountUpdate] = await connection.execute(
       'UPDATE users SET password_hash = ?, session_version = ? WHERE id = ? AND LOWER(role) = \'student\'',
@@ -808,6 +811,6 @@ async function listPortalNotifications(email, limit = 20) {
 module.exports = {
   createStudentEditRequest, findStudent, listPortalNotifications, listStudentEditRequests,
   invalidateDirectoryRowsCache, loadDirectoryRows, lookupStudent, reviewStudentEditRequest, rowFromFields,
-  updateStudentAccess, updateStudentProfileFields,
+  updateStudentAccess, updateStudentProfileFields, hashStudentPortalPassword,
   resetStudentPassword,
 };

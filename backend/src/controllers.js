@@ -2392,7 +2392,7 @@ exports.resetStudentPassword = async (req, res) => {
       if (!target || String(target[emailHeader] || '').trim().toLowerCase() !== email) {
         return res.status(409).json({ success: false, message: 'The student register changed. Refresh the directory and try again.' });
       }
-      target[passwordHeader] = await hashPassword(temporaryPassword);
+      target[passwordHeader] = await mysqlStudentDirectory.hashStudentPortalPassword(temporaryPassword);
       await target.save();
       logPortalAuditEvent({
         actor: user,

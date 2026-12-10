@@ -73,6 +73,7 @@ const getStandardCourse = (c) => {
 };
 
 const parseDateSafe = dateStr => parsePortalDateTime(dateStr);
+const normalizeJobId = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 
 // The NewsLetter sheet has older rows whose Last Date is formatted M/D/YYYY,
 // while the portal now writes dates as DD/MM/YYYY. For an ambiguous value such
@@ -454,7 +455,8 @@ function VacanciesContent() {
       const appsByJobId = {};
       safeApplications.forEach(app => {
         if (!app) return;
-        const jobId = String(app.jobId || '').trim();
+        const jobId = normalizeJobId(app.jobId);
+        if (!jobId) return;
         if (!appsByJobId[jobId]) appsByJobId[jobId] = [];
         appsByJobId[jobId].push(app);
       });
@@ -475,7 +477,7 @@ function VacanciesContent() {
         if (isExpired || isClosed) expiredOpenings++; else activeOpenings++;
         if (v.company && String(v.company).toLowerCase() !== 'unknown company') companiesSet.add(String(v.company));
         
-        const safeJobId = String(v.id || '').trim();
+        const safeJobId = normalizeJobId(v.id);
         totalApps += (appsByJobId[safeJobId] || []).length;
 
         const rowTpo = String(v.tpoName || v.placementofficer || v.placementOfficer || 'Unknown');
@@ -677,7 +679,8 @@ function VacanciesContent() {
 
                   const safeJobId = String(v.id || '').trim();
                   const companyLogo = companyLogoSource(v.companyLogo || v.companylogo || v.logo);
-                  const applicantCount = (appsMap[safeJobId] || []).length;
+                  const applicantCount = (appsMap[normalizeJobId(safeJobId)] || []).length;
+                  const applicantCountLabel = applicantsLoading ? '…' : applicantsError ? '—' : applicantCount;
                   const rowTpo = String(v.tpoName || v.placementofficer || v.placementOfficer || 'Unknown');
                   const canManageThisVacancy = canAddOpening && normalizeOfficerName(rowTpo) === normalizeOfficerName(tpoData?.name);
                   const datePostedObj = parseDateSafe(v.datePosted || v.timestamp || v.date);
@@ -712,7 +715,7 @@ function VacanciesContent() {
                         </div>
                         <div className="jc-applicants" onClick={() => { setSelectedJob(v); setIsApplicantsModalOpen(true); }}>
                           <Users size={16} weight={applicantCount > 0 ? "fill" : "regular"} color={applicantCount > 0 ? '#3b82f6' : '#94a3b8'}/>
-                          <span style={{ color: applicantCount > 0 ? '#3b82f6' : '#94a3b8' }}>{applicantCount} Applied</span>
+                          <span title={applicantsError || ''} style={{ color: applicantCount > 0 ? '#3b82f6' : '#94a3b8' }}>{applicantCountLabel} Applied</span>
                         </div>
                       </div>
 
@@ -815,8 +818,8 @@ function VacanciesContent() {
                   </div>
                 ) : applicantsError ? (
                   <div className="empty-state-card" role="alert" style={{ color: '#fca5a5' }}>{applicantsError}</div>
-                ) : appsMap[String(selectedJob.id || '').trim()] && appsMap[String(selectedJob.id || '').trim()].length > 0 ? (
-                  appsMap[String(selectedJob.id || '').trim()].map((app, i) => {
+                ) : appsMap[normalizeJobId(selectedJob.id)] && appsMap[normalizeJobId(selectedJob.id)].length > 0 ? (
+                  appsMap[normalizeJobId(selectedJob.id)].map((app, i) => {
                     if (!app) return null;
                     return (
                       <div key={i} className="clean-row hover-bg">
