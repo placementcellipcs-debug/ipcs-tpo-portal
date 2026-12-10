@@ -59,7 +59,9 @@ exports.completeActivity = async (req,res) => {
     if (!['gamepal','interactive'].includes(type)) return res.status(404).json({success:false,message:'Activity not found.'});
     const activityName = clean(req.body?.activity).slice(0,120);
     if (!activityName) return res.status(400).json({success:false,message:'Choose an activity first.'});
-    await collegeService.recordActivity(student,type,1,1,{activity:activityName});
+    const response = clean(req.body?.response).slice(0,2000);
+    if (response.length < 5) return res.status(400).json({success:false,message:'Write a short response before submitting this activity.'});
+    await collegeService.recordActivity(student,type,1,1,{activity:activityName,response});
     return res.json({success:true,message:'Activity completed. Your participation has been recorded.'});
   } catch (error) { return safeError(res,error,'Activity could not be recorded.'); }
 };

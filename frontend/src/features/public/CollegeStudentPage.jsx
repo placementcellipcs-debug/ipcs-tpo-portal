@@ -15,6 +15,8 @@ export default function CollegeStudentPage() {
   const [questions,setQuestions] = useState([]);
   const [answers,setAnswers] = useState({});
   const [score,setScore] = useState(null);
+  const [activeActivity,setActiveActivity] = useState('');
+  const [activityResponse,setActivityResponse] = useState('');
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState('');
   const [error,setError] = useState('');
@@ -49,7 +51,7 @@ export default function CollegeStudentPage() {
   };
   const completeActivity = async activity => {
     setBusy(true); setError(''); setNotice('');
-    try { const response=await axios.post(`${API_BASE}/api/public/college/activities/${activity.kind}/complete`,{activity:activity.id},{headers,timeout:20000}); setNotice(response.data.message); }
+    try { const response=await axios.post(`${API_BASE}/api/public/college/activities/${activity.kind}/complete`,{activity:activity.id,response:activityResponse},{headers,timeout:20000}); setNotice(response.data.message); setActiveActivity('');setActivityResponse(''); }
     catch(requestError) { setError(requestError.response?.data?.message || 'The activity could not be recorded.'); }
     finally { setBusy(false); }
   };
@@ -66,7 +68,7 @@ export default function CollegeStudentPage() {
     </form></section> : <>
       <section className="college-card"><button className="college-exit" onClick={()=>{sessionStorage.removeItem(tokenKey);setToken('');setStudent(null);setQuestions([]);setScore(null);}}>End session</button><span className="college-eyebrow">COLLEGE SESSION ACCESS</span><h2>Welcome, {student.name}</h2><p className="college-muted">{student.college} · {student.course} · {student.qualification} · {student.department}</p></section>
       <section className="college-card"><h2>Aptitude practice</h2><p className="college-muted">Take a short aptitude test. Your result is recorded for this college session.</p>{!questions.length ? <button className="college-btn" disabled={busy} onClick={beginAptitude}>{busy?'Loading…':'Open aptitude test'}</button> : <form className="college-quiz" onSubmit={submitAptitude}>{questions.map(q=><article className="college-question" key={q.id}><p>{q.question}</p>{[['A',q.optA],['B',q.optB],['C',q.optC],['D',q.optD]].filter(([,value])=>value).map(([letter,value])=><label className="college-option" key={letter}><input type="radio" name={q.id} checked={answers[q.id]===letter} onChange={()=>setAnswers({...answers,[q.id]:letter})}/>{letter}. {value}</label>)}</article>)}<button className="college-btn" disabled={busy}>{busy?'Saving…':'Submit aptitude test'}</button></form>}{score&&<p className="college-result">Score: {score.score}/{score.total} · {score.percentage}%</p>}</section>
-      <section className="college-card"><h2>GamePal and interactive sessions</h2><p className="college-muted">Short, collaborative challenges for communication, problem-solving, and teamwork.</p><div className="college-grid">{activities.map(activity=><article className="college-activity" key={activity.id}><span className="college-eyebrow">{activity.kind==='gamepal'?'GAMEPAL':'TEAM SESSION'}</span><h3 style={{margin:0}}>{activity.title}</h3><p>{activity.description}</p><button className="college-btn" disabled={busy} onClick={()=>completeActivity(activity)}>Start activity</button></article>)}</div></section>
+      <section className="college-card"><h2>GamePal and interactive sessions</h2><p className="college-muted">Short, collaborative challenges for communication, problem-solving, and teamwork. Submit your response to record participation.</p><div className="college-grid">{activities.map(activity=><article className="college-activity" key={activity.id}><span className="college-eyebrow">{activity.kind==='gamepal'?'GAMEPAL':'TEAM SESSION'}</span><h3 style={{margin:0}}>{activity.title}</h3><p>{activity.description}</p>{activeActivity===activity.id?<><textarea aria-label={`${activity.title} response`} value={activityResponse} onChange={e=>setActivityResponse(e.target.value)} placeholder="Write your idea or response…" style={{width:'100%',minHeight:82,boxSizing:'border-box',resize:'vertical',border:'1px solid #36435c',borderRadius:9,background:'#090d16',color:'#f5f7ff',padding:10,font:'inherit'}}/><button className="college-btn" disabled={busy||activityResponse.trim().length<5} onClick={()=>completeActivity(activity)}>{busy?'Saving…':'Submit response'}</button><button type="button" onClick={()=>{setActiveActivity('');setActivityResponse('');}} style={{border:0,background:'transparent',color:'#aebbd0',cursor:'pointer'}}>Cancel</button></>:<button className="college-btn" disabled={busy} onClick={()=>setActiveActivity(activity.id)}>Start activity</button>}</article>)}</div></section>
     </>}
   </div></main>;
 }
