@@ -209,6 +209,7 @@ export default function Layout({ children }) {
   const isAssetManager = userRole.includes('ASSET') || sheetAccess.includes('asset');
   const isDesigner = userRole.includes('DESIGN') || userRole.includes('MEDIA') || userRole.includes('CREATIVE');
   const isSuperAdmin = isPortalAdminAccount(tpoData);
+  const isArunBusinessHead = isArunBusinessHeadAccount(tpoData);
   const showReferrals = isSuperAdmin || isBranchManager || isTerritoryManager;
   const isHiringInboxOwner = String(tpoData.email || '').trim().toLowerCase() === 'gifty@ipcsglobal.com';
   const isDesignerWorkspace = isDesigner && !isSuperAdmin;
@@ -222,12 +223,12 @@ export default function Layout({ children }) {
   const canViewPlacementDrives = isSuperAdmin || userRole.includes('ADMIN') || isBranchManager || isTpo;
   // Role Checks
   const showTracker = (isTpo && !isSuperAdmin) && showPlacementAndAcademic;
-  const showReports = (isSuperAdmin || isTpo) && showPlacementAndAcademic && !isArunBusinessHeadAccount(tpoData);
+  const showReports = (isSuperAdmin || isTpo) && showPlacementAndAcademic && !isArunBusinessHead;
   const showManageAdmin = isSuperAdmin;
   const showStudyMaterials = (isSuperAdmin || isRth || isTth || isTechnicalLead || isAcademicTrainer) && showPlacementAndAcademic;
   const showExams = (isSuperAdmin || isTpo || isRth || isTth || isTechnicalLead || isAcademicTrainer) && showPlacementAndAcademic;
   const showStudentApps = isTpo && !isSuperAdmin && showPlacementAndAcademic;
-  const showIssues = (isTpo || isSuperAdmin || ((isBranchManager || isRth) && showPlacementAndAcademic) || userRole.includes('ZONAL')) && showPlacementAndAcademic;
+  const showIssues = !isArunBusinessHead && (isTpo || isSuperAdmin || ((isBranchManager || isRth) && showPlacementAndAcademic) || userRole.includes('ZONAL')) && showPlacementAndAcademic;
 
   const getDriveImage = (url) => {
     if (!url || typeof url !== 'string') return null;
@@ -396,26 +397,26 @@ export default function Layout({ children }) {
                 </div>
 
                 {/* 🚨 ACADEMIC & OPS (RESTORED) */}
-                {navSectionHeading('ops', 'Academic & Ops', { marginTop: '15px' })}
-                <div className="pd-nav-section-content" hidden={!isAdminSectionOpen('ops')}>
+                {!isArunBusinessHead && navSectionHeading('ops', 'Academic & Ops', { marginTop: '15px' })}
+                {!isArunBusinessHead && <div className="pd-nav-section-content" hidden={!isAdminSectionOpen('ops')}>
                 {!isSuperAdmin && <div className={`pd-nav-item ${isActive('/events') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/events')}><CalendarStar size={22} weight={isActive('/events') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Events</span></div>}
                 <div className={`pd-nav-item ${isActive('/talentino') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/talentino')}><UserCheck size={22} weight={isActive('/talentino') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Talentino</span></div>
                 {isAcademicTrainer && <div className={`pd-nav-item ${isActive('/academic') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/academic')}><GraduationCap size={22} weight={isActive('/academic') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Training &amp; Academics</span></div>}
                 {showStudyMaterials && <div className={`pd-nav-item ${isActive('/study-materials') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/study-materials')}><Book size={22} weight={isActive('/study-materials') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Study Materials</span></div>}
                 {showExams && <div className={`pd-nav-item ${isActive('/exams') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/exams')}><FileText size={22} weight={isActive('/exams') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Exams Hub</span></div>}
-                </div>
+                </div>}
 
               </>
             )}
 
             {/* Standalone Media & Design Studio entry point */}
-            {(isSuperAdmin || isDesigner) && (
+            {(isSuperAdmin || isDesigner) && !isArunBusinessHead && (
               <div className={`pd-nav-item ${location.pathname.startsWith('/media') ? 'active' : ''}`} onClick={() => handleNav('/media/dashboard')}>
                 <PaintBrush size={22} weight={location.pathname.startsWith('/media') ? 'fill' : 'regular'} /> <span>Media &amp; Design Studio</span>
               </div>
             )}
 
-            {(isSuperAdmin || isBranchManager || isAssetManager) && !isDesigner && !isTerritoryManager && (
+            {(isSuperAdmin || isBranchManager || isAssetManager) && !isDesigner && !isTerritoryManager && !isArunBusinessHead && (
               <div className={`pd-nav-item ${location.pathname.startsWith('/assets') ? 'active' : ''}`} onClick={() => handleNav('/assets/dashboard')}>
                 <Package size={22} weight={location.pathname.startsWith('/assets') ? 'fill' : 'regular'} /> <span>Asset Management</span>
               </div>
@@ -425,21 +426,21 @@ export default function Layout({ children }) {
               <>
                 {navSectionHeading('system', 'System Admin', { marginTop: '15px' })}
                 <div className="pd-nav-section-content" hidden={!isAdminSectionOpen('system')}>
-                <div className={`pd-nav-item ${isActive('/branches') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/branches')}>
+                {!isArunBusinessHead && <div className={`pd-nav-item ${isActive('/branches') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/branches')}>
                   <MapPin size={22} weight={isActive('/branches') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Manage Branches</span>
-                </div>
+                </div>}
                 <div className={`pd-nav-item ${isActive('/admin/corporate-training') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/admin/corporate-training')}>
                   <GraduationCap size={22} weight={isActive('/admin/corporate-training') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Corporate Training</span>
                 </div>
                 <div className={`pd-nav-item ${isActive('/events') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/events')}>
                   <CalendarStar size={22} weight={isActive('/events') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Events</span>
                 </div>
-                <div className={`pd-nav-item ${isActive('/courses') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/courses')}>
+                {!isArunBusinessHead && <div className={`pd-nav-item ${isActive('/courses') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/courses')}>
                   <Bookmarks size={22} weight={isActive('/courses') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Manage Courses</span>
-                </div>
-                <div className={`pd-nav-item ${isActive('/users') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/users')}>
+                </div>}
+                {!isArunBusinessHead && <div className={`pd-nav-item ${isActive('/users') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/users')}>
                   <ShieldCheck size={22} weight={isActive('/users') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>User Management</span>
-                </div>
+                </div>}
                 <div className={`pd-nav-item ${isActive('/security-logs') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/security-logs')}>
                   <ShieldCheck size={22} weight={isActive('/security-logs') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Security Logs</span>
                 </div>

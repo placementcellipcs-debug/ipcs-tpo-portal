@@ -7,7 +7,7 @@ const express = require('express');
 const cors = require('cors');
 const multer = require('multer');
 const cron = require('node-cron');
-const { getRole, hasRoleToken, isPortalAdmin, getPolicyDenial } = require('./src/rolePolicy');
+const { getRole, hasRoleToken, isPortalAdmin, isSecurityLogViewer, getPolicyDenial } = require('./src/rolePolicy');
 const { readPortalSessionIdentity } = require('./src/sessionTokens');
 
 // 🚨 IMPORT CONTROLLERS EXACTLY ONCE
@@ -461,6 +461,13 @@ const requirePlacementReconciliationOwner = (req, res, next) => {
   next();
 };
 
+const requireSecurityLogViewer = (req, res, next) => {
+  if (!isSecurityLogViewer(req.portalUser)) {
+    return res.status(403).json({ success: false, message: 'Security log access is restricted to authorized administrators.' });
+  }
+  next();
+};
+
 const cleanAuditRoute = value => String(value || '').split('?')[0]
   .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, ':email')
   .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/gi, ':id')
@@ -726,7 +733,7 @@ app.post('/api/admin/users/delete', controllers.deleteAdminUser);
 app.get('/api/admin/courses', controllers.getCourses);
 app.post('/api/admin/courses/add', controllers.addCourse);
 app.post('/api/admin/courses/delete', controllers.deleteCourse); 
-app.get('/api/admin/security-logs', controllers.getSecurityLogs);
+app.get('/api/admin/security-logs', requireSecurityLogViewer, controllers.getSecurityLogs);
 app.get('/api/admin/placement-reconciliation', requirePlacementReconciliationOwner, controllers.getPlacementReconciliation);
 app.post('/api/admin/placement-reconciliation/refresh', requirePlacementReconciliationOwner, controllers.refreshPlacementReconciliation);
 app.post('/api/admin/placement-reconciliation/repair-manual-saves', requirePlacementReconciliationOwner, controllers.repairManualPlacementSaves);

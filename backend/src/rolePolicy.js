@@ -13,6 +13,8 @@ const hasRoleToken = (role, token) => new RegExp(`(^|[^A-Z0-9])${token}([^A-Z0-9
 const isPortalAdmin = user => String(user?.accessType || '').toLowerCase().replace(/[^a-z0-9]/g, '') === 'superadmin'
   || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(getRole(user))
   || (getRole(user) === 'BUSINESS HEAD' && String(user?.accessType || '').trim().toLowerCase() === 'view');
+const isSecurityLogViewer = user => String(user?.accessType || '').trim().toLowerCase() === 'superadmin'
+  || (String(user?.email || '').trim().toLowerCase() === 'arun@ipcsglobal.com' && String(user?.role || '').trim().toUpperCase() === 'BUSINESS HEAD');
 const isBranchManager = role => role === 'BM' || role.includes('BRANCH MANAGER');
 
 const isTechnicalScoped = user => {
@@ -60,4 +62,4 @@ const getPolicyDenial = (user, { policy = 'portal', method = '', path = '', base
   return null;
 };
 
-module.exports = { getRole, hasRoleToken, isPortalAdmin, isBranchManager, isPlacementOfficerRole, isTechnicalScoped, isRegionalOrTerritoryTechnicalHead, getPolicyDenial };
+module.exports = { getRole, hasRoleToken, isPortalAdmin, isSecurityLogViewer, isBranchManager, isPlacementOfficerRole, isTechnicalScoped, isRegionalOrTerritoryTechnicalHead, getPolicyDenial };

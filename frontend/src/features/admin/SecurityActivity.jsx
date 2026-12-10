@@ -8,6 +8,7 @@ import {
 import Layout from '../../layouts/Layout';
 import { API_BASE } from '../../services/apiConfig';
 import { formatPortalDateTime, parsePortalDateTime } from '../../utils/dateFormat';
+import { isArunBusinessHeadAccount } from '../../utils/roleAccess';
 
 const formatActiveDuration = value => {
   const seconds = Math.max(0, Math.floor(Number(value) || 0));
@@ -22,6 +23,7 @@ const formatActiveDuration = value => {
 export default function SecurityActivity() {
   const tpoData = JSON.parse(localStorage.getItem('tpoData') || '{}');
   const isSuperAdmin = tpoData?.accessType === 'superadmin';
+  const canViewSecurityLogs = isSuperAdmin || isArunBusinessHeadAccount(tpoData);
 
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -58,19 +60,19 @@ export default function SecurityActivity() {
         }
       } catch (err) { console.error("Failed to load security logs", err); } finally { if (active) setLoading(false); }
     };
-    if (!isSuperAdmin) return () => { active = false; };
+    if (!canViewSecurityLogs) return () => { active = false; };
     fetchLogs();
     const refreshTimer = window.setInterval(fetchLogs, 120_000);
     return () => { active = false; window.clearInterval(refreshTimer); };
-  }, [isSuperAdmin]);
+  }, [canViewSecurityLogs]);
 
-  if (!isSuperAdmin) {
+  if (!canViewSecurityLogs) {
     return (
       <Layout>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '60vh', textAlign: 'center' }}>
           <Prohibit size={64} color="#ef4444" weight="fill" style={{ marginBottom: '20px' }} />
           <h2>Restricted Security Module</h2>
-          <p style={{ color: 'var(--text-muted)' }}>Only Super Administrators have authorization to inspect user security logs.</p>
+          <p style={{ color: 'var(--text-muted)' }}>This account is not authorized to inspect user security logs.</p>
         </div>
       </Layout>
     );
