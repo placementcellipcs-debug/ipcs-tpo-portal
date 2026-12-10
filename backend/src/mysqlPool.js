@@ -21,6 +21,11 @@ const getPool = () => {
 
     if (!pool) {
         const sslEnabled = String(process.env.MYSQL_SSL || '').trim().toLowerCase() === 'true';
+        const configuredLimit = Number(process.env.MYSQL_POOL_SIZE);
+        const connectionLimit = Math.max(1, Math.min(4, Number.isFinite(configuredLimit) && configuredLimit > 0 ? configuredLimit : 4));
+        const configuredMaxIdle = Number(process.env.MYSQL_POOL_MAX_IDLE);
+        const maxIdle = Math.max(1, Math.min(connectionLimit, Number.isFinite(configuredMaxIdle) && configuredMaxIdle > 0 ? configuredMaxIdle : connectionLimit));
+        const configuredIdleTimeout = Number(process.env.MYSQL_POOL_IDLE_TIMEOUT_MS);
         pool = mysql.createPool({
             host: process.env.MYSQL_HOST.trim(),
             port: Number(process.env.MYSQL_PORT || 3306),
@@ -29,9 +34,14 @@ const getPool = () => {
             password: process.env.MYSQL_PASSWORD,
             ssl: sslEnabled ? { rejectUnauthorized: true } : undefined,
             waitForConnections: true,
-            // This app shares a managed MySQL account with several portal
-            // modules and the host enforces a low hourly connection quota.
-            connectionLimit: Math.max(1, Math.min(4, Number(process.env.MYSQL_POOL_SIZE) || 4)),
+            // Keep a small warm pool. mysql2 defaults idleTimeout to 60s; the
+            // portal refreshes its cache every 2m, so that default closes the
+            // sockets between refreshes and repeatedly consumes the host's
+            // hourly connection allowance. Keep idle sessions warm across
+            // cache cycles while staying below the shared account limit.
+            connectionLimit,
+            maxIdle,
+            idleTimeout: Math.max(240_000, Number.isFinite(configuredIdleTimeout) && configuredIdleTimeout > 0 ? configuredIdleTimeout : 240_000),
             queueLimit: 0,
             connectTimeout: 10000,
             enableKeepAlive: true,

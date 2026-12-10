@@ -86,8 +86,11 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
   const appsScriptQuotaSnapshotTtlMs = 30 * 60 * 1000;
 
   const useMysqlEmailPersistence = () => {
-    const enabled = String(process.env.MYSQL_SHEET_ARCHIVE_ENABLED || '').trim().toLowerCase() !== 'true'
-      && String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
+    // Email persistence has its own normalized MySQL tables and remains the
+    // correct queue backend even when the rest of the portal uses the
+    // worksheet-compatible MySQL archive. Falling back to the Google Sheets
+    // queue in archive mode hits the Sheets write guard and strands mail.
+    const enabled = String(process.env.MYSQL_EMAIL_ENABLED || '').trim().toLowerCase() === 'true';
     if (enabled && !mysqlPool.isEnabled()) {
       throw new Error('MYSQL_EMAIL_ENABLED requires MYSQL_ENABLED=true and a working shared MySQL connection.');
     }
@@ -1348,6 +1351,7 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
 
   const startWorker = () => {
     if (workerTimer) return workerTimer;
+    console.log(`[MAIL QUEUE] Starting ${useMysqlEmailPersistence() ? 'MySQL outbox' : 'Google Sheets'} worker.`);
     void processQueue();
     workerTimer = setInterval(() => void processQueue(), workerIntervalMs);
     return workerTimer;
