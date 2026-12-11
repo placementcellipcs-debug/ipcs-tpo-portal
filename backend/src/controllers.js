@@ -1116,6 +1116,7 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
       'ajith@ipcsglobal.com',
       'gifty@ipcsglobal.com',
       'rakesh@ipcsglobal.com',
+      'jamal@ipcsglobal.com',
       'arun@ipcsglobal.com',
       'ubaid@ipcsglobal.com',
       'arun@ipcsglobal.com',
@@ -5793,7 +5794,48 @@ exports.getReports = async (req, res) => {
       status: getValByHeader(row, ['status', 'userstatus']).trim() || 'active',
     })).filter(tpo => tpo.name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(tpo.email))
     : [];
-  const activeReportTpos = activeContactTpos.length ? activeContactTpos : activeUserSheetTpos;
+  let mysqlDirectoryTpos = [];
+  if (isAdminReportUser && !activeContactTpos.length && !activeUserSheetTpos.length) {
+    try {
+      const [contactTable, userTable] = await Promise.all([
+        MysqlSheetArchiveService.records('Contact'),
+        MysqlSheetArchiveService.records('User'),
+      ]);
+      const contactRows = makeArchiveSheetRows('Contact', contactTable);
+      const userRows = makeArchiveSheetRows('User', userTable);
+      const tposFromContacts = getHiringTpoOptions(contactRows).map(tpo => ({
+        name: tpo.name,
+        userName: tpo.name,
+        email: tpo.email,
+        assignedBranches: tpo.branches,
+        status: tpo.status || 'active',
+      }));
+      const tposFromUsers = userRows.filter(row => {
+        const role = [
+          getValByHeader(row, ['role', 'portalrole']),
+          getValByHeader(row, ['position', 'designation']),
+        ].filter(Boolean).join(' ');
+        const status = getValByHeader(row, ['status', 'userstatus']).trim().toLowerCase();
+        return isPlacementTrackerTpo({ role }) && !/^(inactive|disabled|removed|terminated|left)$/.test(status);
+      }).map(row => ({
+        name: getValByHeader(row, ['name', 'username', 'fullname']).trim(),
+        userName: getValByHeader(row, ['name', 'username', 'fullname']).trim(),
+        email: getValByHeader(row, ['email', 'mailid', 'mail']).trim(),
+        sittingBranch: getValByHeader(row, ['sittingbranch', 'branch']).trim(),
+        assignedBranches: getValByHeader(row, ['assignedbranches', 'sittingbranch', 'branch']).trim(),
+        empId: getValByHeader(row, ['empid', 'employeeid']).trim(),
+        status: getValByHeader(row, ['status', 'userstatus']).trim() || 'active',
+      }));
+      mysqlDirectoryTpos = [...tposFromContacts, ...tposFromUsers]
+        .filter(tpo => tpo.name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(tpo.email))
+        .filter((tpo, index, list) => list.findIndex(item => item.email.toLowerCase() === tpo.email.toLowerCase()) === index);
+    } catch (error) {
+      console.warn('[REPORTS] MySQL TPO directory fallback failed:', error.message || error);
+    }
+  }
+  const activeReportTpos = activeContactTpos.length ? activeContactTpos
+    : activeUserSheetTpos.length ? activeUserSheetTpos
+      : mysqlDirectoryTpos;
 
   res.json({
     success: true,

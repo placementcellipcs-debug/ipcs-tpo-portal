@@ -459,7 +459,7 @@ export default function Clients() {
           <div className="segmented-tabs">
             <button className={`seg-tab ${activeTab === 'All' ? 'active-blue' : ''}`} onClick={() => setActiveTab('All')}>All MOUs ({totalPartners})</button>
             <button className={`seg-tab ${activeTab === 'Signed' ? 'active-green' : ''}`} onClick={() => setActiveTab('Signed')}>Signed ({totalSigned})</button>
-            <button className={`seg-tab ${activeTab === 'Pending' ? 'active-orange' : ''}`} onClick={() => setActiveTab('Pending')}>Pending ({totalPending})</button>
+            {(isSuperAdmin || isTpo) && <button className={`seg-tab ${activeTab === 'Pending' ? 'active-orange' : ''}`} onClick={() => setActiveTab('Pending')}>Pending ({totalPending})</button>}
           </div>
           <div className="filter-group" style={{ width: isRestrictedManager ? '100%' : 'auto', maxWidth: isRestrictedManager ? '600px' : 'none' }}>
             <div style={{ position: 'relative', flex: 1, minWidth: '300px' }}>
