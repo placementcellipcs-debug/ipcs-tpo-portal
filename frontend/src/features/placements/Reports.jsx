@@ -179,9 +179,9 @@ export default function Reports() {
   const [selectedReportCcEmails, setSelectedReportCcEmails] = useState([]);
   const [showReportCcPicker, setShowReportCcPicker] = useState(false);
   const [reportRecipientSearch, setReportRecipientSearch] = useState('');
-  const previousMonthDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  const previousMonthKey = `${previousMonthDate.getFullYear()}-${String(previousMonthDate.getMonth() + 1).padStart(2, '0')}`;
-  const [referralMonth, setReferralMonth] = useState(previousMonthKey);
+  const currentMonthDate = new Date(today.getFullYear(), today.getMonth(), 1);
+  const currentMonthKey = `${currentMonthDate.getFullYear()}-${String(currentMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  const [referralMonth, setReferralMonth] = useState(currentMonthKey);
   const [referralPreview, setReferralPreview] = useState(null);
   const [selectedReferralBranch, setSelectedReferralBranch] = useState('');
   const [loadingReferralPreview, setLoadingReferralPreview] = useState(false);
@@ -1016,12 +1016,12 @@ export default function Reports() {
             <div style={{ minWidth: 240, flex: 1 }}>
               <span style={{ color: '#5eead4', fontSize: '.7rem', letterSpacing: '.12em', fontWeight: 850 }}>ADMIN · REFERRAL MAIL</span>
               <h2 style={{ margin: '5px 0', color: '#f1f5f9', fontSize: '1.2rem' }}>Review before sending</h2>
-              <p style={{ margin: 0, color: '#9caec2', fontSize: '.84rem', lineHeight: 1.55 }}>Preview is read-only. Choose a completed month, inspect each branch’s recipient and email, then send one reviewed branch at a time.</p>
+              <p style={{ margin: 0, color: '#9caec2', fontSize: '.84rem', lineHeight: 1.55 }}>Each report covers the 26th of the previous month through the 25th of the selected month. Reports are sent automatically at 23:59 on the 25th.</p>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
               <label style={{ display: 'grid', gap: 4, color: '#9caec2', fontSize: '.68rem', fontWeight: 800, letterSpacing: '.06em' }}>
                 MONTH
-                <input aria-label="Referral report month" type="month" value={referralMonth} max={previousMonthKey} onChange={event => { setReferralMonth(event.target.value); setReferralPreview(null); setSelectedReferralBranch(''); }} style={{ minHeight: 39, padding: '7px 10px', border: '1px solid #334155', borderRadius: 8, color: '#f8fafc', background: '#0b1220', font: 'inherit', colorScheme: 'dark' }} />
+                <input aria-label="Referral report month" type="month" value={referralMonth} max={currentMonthKey} onChange={event => { setReferralMonth(event.target.value); setReferralPreview(null); setSelectedReferralBranch(''); }} style={{ minHeight: 39, padding: '7px 10px', border: '1px solid #334155', borderRadius: 8, color: '#f8fafc', background: '#0b1220', font: 'inherit', colorScheme: 'dark' }} />
               </label>
               <button type="button" onClick={loadReferralPreview} disabled={loadingReferralPreview || sendingReferral || !referralMonth} style={{ alignSelf: 'end', display: 'inline-flex', alignItems: 'center', gap: 7, minHeight: 39, padding: '9px 13px', border: '1px solid rgba(45,212,191,.4)', borderRadius: 9, color: '#99f6e4', background: 'rgba(13,148,136,.18)', fontWeight: 800, cursor: loadingReferralPreview ? 'wait' : 'pointer', opacity: loadingReferralPreview ? .65 : 1 }}>
                 {loadingReferralPreview ? <CircleNotch size={16} className="ph-spin" /> : <MagnifyingGlass size={16} />} {loadingReferralPreview ? 'Preparing…' : 'Build preview'}
@@ -1035,6 +1035,7 @@ export default function Reports() {
             <div style={{ minWidth: 0, padding: 14, borderRadius: 12, border: '1px solid rgba(148,163,184,.16)', background: 'rgba(2,6,23,.34)' }}>
               <div style={{ color: '#94a3b8', fontSize: '.68rem', fontWeight: 800, letterSpacing: '.08em' }}>REPORT SNAPSHOT</div>
               <strong style={{ display: 'block', marginTop: 5, color: '#f8fafc' }}>{referralPreview.monthLabel}</strong>
+              <div style={{ marginTop: 4, color: '#9caec2', fontSize: '.74rem' }}>Included dates: {referralPreview.rangeLabel}</div>
               <div style={{ marginTop: 5, color: '#94a3b8', fontSize: '.76rem' }}>Source: {referralPreview.source} · {referralPreview.reports.length} branches</div>
               {!referralPreview.reports.length ? <p style={{ color: '#fcd34d', fontSize: '.84rem', lineHeight: 1.5 }}>No branches were found in the MySQL Branches table.</p> : <>
                 <label style={{ display: 'grid', gap: 6, marginTop: 15, color: '#a5b4c6', fontSize: '.7rem', fontWeight: 800 }}>
@@ -1054,9 +1055,9 @@ export default function Reports() {
                   {selectedReferralReport.mailLedgerError && <div role="alert" style={{ marginTop: 11, padding: '9px 10px', borderRadius: 8, border: '1px solid rgba(248,113,113,.32)', color: '#fecaca', background: 'rgba(127,29,29,.18)', fontSize: '.74rem', lineHeight: 1.45 }}>The MySQL email ledger is not reachable, so this is preview-only and sending is disabled. Check database access before enabling the mail queue.</div>}
                   <button type="button" onClick={sendReviewedReferral} disabled={sendingReferral || !selectedReferralReport.recipient || selectedReferralReport.sendBlocked} style={{ width: '100%', marginTop: 16, display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: 8, minHeight: 42, padding: '10px 12px', border: '1px solid rgba(52,211,153,.42)', borderRadius: 9, color: selectedReferralReport.sendBlocked ? '#94a3b8' : '#a7f3d0', background: selectedReferralReport.sendBlocked ? 'rgba(71,85,105,.18)' : 'linear-gradient(120deg, rgba(16,185,129,.24), rgba(14,165,233,.2))', fontWeight: 850, cursor: sendingReferral || selectedReferralReport.sendBlocked ? 'not-allowed' : 'pointer', opacity: sendingReferral ? .65 : 1 }}>
                     {sendingReferral ? <CircleNotch size={16} className="ph-spin" /> : <PaperPlaneTilt size={16} weight="fill" />}
-                    {sendingReferral ? 'Sending…' : selectedReferralReport.status === 'NO_REFERRALS' ? 'No referrals for this month' : selectedReferralReport.sendBlocked ? 'Already sent or queued' : 'Send this reviewed branch'}
+                    {sendingReferral ? 'Sending…' : selectedReferralReport.status === 'NO_REFERRALS' ? 'No referrals in this date range' : selectedReferralReport.sendBlocked ? 'Already sent or queued' : 'Send this reviewed branch'}
                   </button>
-                  <small style={{ display: 'block', marginTop: 8, color: '#8092a8', fontSize: '.7rem', lineHeight: 1.45 }}>A confirmation appears before delivery. Automatic monthly sending is currently off until an admin enables it after review.</small>
+                  <small style={{ display: 'block', marginTop: 8, color: '#8092a8', fontSize: '.7rem', lineHeight: 1.45 }}>A confirmation appears before manual delivery. Automatic referral emails are scheduled for 23:59 on the 25th of each month.</small>
                 </>}
               </>}
             </div>

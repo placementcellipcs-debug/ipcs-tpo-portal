@@ -954,12 +954,12 @@ const referralPeriodKey = date => {
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return `${values.year}-${values.month}`;
 };
-const previousIndiaMonth = now => {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(now);
-  const values = Object.fromEntries(parts.map(part => [part.type, Number(part.value)]));
-  const start = new Date(Date.UTC(values.year, values.month - 2, 1, 12));
-  return { key: referralPeriodKey(start), label: start.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' }) };
+const referralDateKey = date => {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
 };
+const currentIndiaReferralPeriod = now => referralPeriodKey(now);
 const ensureReferralMailLog = async () => {
   await loadDocInfo();
   let sheet = doc.sheetsByTitle.Referral_Mailing_Log;
@@ -995,7 +995,14 @@ const loadReferralLedgerRowsForPreview = async () => {
   return referralLedgerRowsPromise;
 };
 const updateReferralMailLog = async (row, updates) => {
-  Object.entries(updates).forEach(([key, value]) => row.set(key, value ?? ''));
+  if (typeof row?.set === 'function') {
+    Object.entries(updates).forEach(([key, value]) => row.set(key, value ?? ''));
+  } else if (typeof row?.assign === 'function') {
+    // MySQL-backed virtual rows expose assign(), not the Google Sheets set().
+    row.assign(updates);
+  } else {
+    throw new Error('The referral mail ledger row cannot be updated by the active storage adapter.');
+  }
   await row.save();
 };
 const referralMailHtml = (branch, monthLabel, students, referralCount) => {
@@ -1012,15 +1019,25 @@ const referralMailHtml = (branch, monthLabel, students, referralCount) => {
 const referralPeriod = (requestedPeriod, now) => {
   const supplied = String(requestedPeriod || '').trim();
   if (supplied && !/^\d{4}-(0[1-9]|1[0-2])$/.test(supplied)) {
-    throw Object.assign(new Error('Choose a valid completed month in YYYY-MM format.'), { status: 400 });
+    throw Object.assign(new Error('Choose a valid report month in YYYY-MM format.'), { status: 400 });
   }
-  const period = supplied || previousIndiaMonth(now).key;
-  if (period >= referralPeriodKey(now)) {
-    throw Object.assign(new Error('Referral reports can only be prepared for a completed month.'), { status: 400 });
+  const period = supplied || currentIndiaReferralPeriod(now);
+  if (period > currentIndiaReferralPeriod(now)) {
+    throw Object.assign(new Error('Referral reports cannot be prepared for a future month.'), { status: 400 });
   }
   const [year, month] = period.split('-').map(Number);
-  const date = new Date(Date.UTC(year, month - 1, 1, 12));
-  return { key: period, label: date.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' }) };
+  const monthDate = new Date(Date.UTC(year, month - 1, 1, 12));
+  const startDate = new Date(Date.UTC(year, month - 2, 26, 12));
+  const endDate = new Date(Date.UTC(year, month - 1, 25, 12));
+  const monthLabel = monthDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' });
+  const rangeLabel = `${startDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })} – ${endDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}`;
+  return {
+    key: period,
+    label: `${monthLabel} · ${startDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })}–${endDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })}`,
+    rangeLabel,
+    startDateKey: referralDateKey(startDate),
+    endDateKey: referralDateKey(endDate),
+  };
 };
 const referralMailText = (branch, monthLabel, students, referralCount) => [
   `Monthly student referrals — ${branch} — ${monthLabel}`, '',
@@ -1064,12 +1081,14 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
     throw Object.assign(new Error('The MySQL Branches table has no usable branch names. No referral email was sent.'), { status: 503 });
   }
 
-  const { key: period, label: monthLabel } = referralPeriod(requestedPeriod, now);
+  const { key: period, label: monthLabel, rangeLabel, startDateKey, endDateKey } = referralPeriod(requestedPeriod, now);
   const studentsByBranch = new Map();
   for (const row of studentRows) {
     const registeredAt = getValByHeader(row, ['timestamp', 'accountcreatedat', 'createdat', 'registrationdate']) || row.accountCreatedAt;
     const registeredDate = safeParseDate(registeredAt);
-    if (!registeredDate || referralPeriodKey(registeredDate) !== period) continue;
+    if (!registeredDate) continue;
+    const registeredDateKey = referralDateKey(registeredDate);
+    if (registeredDateKey < startDateKey || registeredDateKey > endDateKey) continue;
     const branch = String(getValByHeader(row, ['branch', 'sittingbranch']) || '').trim();
     const branchKey = normalizePlacementText(normalizeBranch(branch));
     if (!branch || !branchKey || !configuredBranches.some(item => item.key === branchKey)) continue;
@@ -1135,7 +1154,7 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
       mailLedgerError,
     });
   }
-  return { period, monthLabel, source: 'MySQL', reports };
+  return { period, monthLabel, rangeLabel, source: 'MySQL', reports };
 };
 
 exports.getMonthlyReferralPreview = async (req, res) => {

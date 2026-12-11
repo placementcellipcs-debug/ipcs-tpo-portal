@@ -913,24 +913,24 @@ if (runsBackgroundJobs) {
     }
   }, { scheduled: true, timezone: 'Asia/Kolkata' });
 
-  // Keep automatic referral sending off until an administrator has reviewed
-  // the live preview and enabled it explicitly in the deployment environment.
-  if (String(process.env.REFERRAL_MONTHLY_EMAIL_ENABLED || '').trim().toLowerCase() === 'true') {
-    cron.schedule('0 9 1 * *', async () => {
-      const requestId = randomUUID();
-      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report started', resource: 'Referral mail', result: 'Started', details: { schedule: '09:00 Asia/Kolkata' } });
-      try {
-        const result = await controllers.sendMonthlyReferralEmails();
-        logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report completed', resource: 'Referral mail', result: 'Success', details: result || {} });
-        console.log(`[REFERRAL MAIL] ${result?.period || 'previous month'} report run completed: ${result?.sent || 0} sent, ${result?.queued || 0} queued.`);
-      } catch (error) {
-        console.error('[REFERRAL MAIL] Monthly report run failed:', error.message);
-        logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report failed', resource: 'Referral mail', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
-      }
-    }, { scheduled: true, timezone: 'Asia/Kolkata' });
-  } else {
-    console.log('[REFERRAL MAIL] Automatic monthly sending is disabled; administrators can preview and manually send reviewed branches.');
-  }
+  // Send the rolling referral window on the 25th: previous month 26th through
+  // current month 25th. Keep this on the single background worker instance.
+  cron.schedule('59 23 25 * *', async () => {
+    const requestId = randomUUID();
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(new Date());
+    const current = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const period = `${current.year}-${current.month}`;
+    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report started', resource: 'Referral mail', result: 'Started', details: { schedule: '23:59 on the 25th Asia/Kolkata', period, reportWindow: 'previous month 26th through current month 25th' } });
+    try {
+      const result = await controllers.sendMonthlyReferralEmails({ period });
+      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report completed', resource: 'Referral mail', result: 'Success', details: result || {} });
+      console.log(`[REFERRAL MAIL] ${result?.period || period} rolling-window report completed: ${result?.sent || 0} sent, ${result?.queued || 0} queued.`);
+    } catch (error) {
+      console.error('[REFERRAL MAIL] Monthly report run failed:', error.message);
+      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report failed', resource: 'Referral mail', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
+    }
+  }, { scheduled: true, timezone: 'Asia/Kolkata' });
+  console.log('[REFERRAL MAIL] Automatic rolling-window report is scheduled for 23:59 Asia/Kolkata on the 25th of each month.');
 
   // Mail dashboards refresh independently of outgoing mail.
   startMailDashboardRefresh();
