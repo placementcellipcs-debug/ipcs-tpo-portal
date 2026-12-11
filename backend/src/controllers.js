@@ -933,37 +933,19 @@ const mysqlReferralBranchManagerEmail = async wantedBranch => {
   });
   return referralEmailAddress(allBranchManager?.email);
 };
-const getReferralBranchRecipient = async (branch, cache) => {
+const getReferralBranchRecipient = async branch => {
   const wanted = normalizePlacementText(normalizeBranch(branch));
   const cached = referralRecipientCache.get(wanted);
   if (cached && Date.now() - cached.cachedAt < 60000) return cached.email;
-  if (useMysqlTpoUserManagement()) {
-    const branches = await mysqlBranches.listBranches().catch(() => []);
-    const branchRow = branches.find(row => normalizePlacementText(normalizeBranch(row.branch)) === wanted);
-    const configuredEmail = referralEmailAddress(branchRow?.email);
-    if (configuredEmail) {
-      referralRecipientCache.set(wanted, { email: configuredEmail, cachedAt: Date.now() });
-      return configuredEmail;
-    }
-  }
-  const branchRow = (cache?.branches || []).find(row => {
-    const value = getValByHeader(row, ['branch', 'branchname', 'name']);
-    return normalizePlacementText(normalizeBranch(value)) === wanted;
+  // The legacy User table remains the source of branch-manager email even
+  // when the rest of the portal is still using its archive compatibility mode.
+  const recipient = await mysqlEvents.branchManagerEmail({ branch }).then(referralEmailAddress).catch(error => {
+    console.warn(`[REFERRAL MAIL] Could not resolve the User-table branch manager for ${branch}:`, error.message);
+    return '';
+  }) || await mysqlReferralBranchManagerEmail(wanted).catch(error => {
+    console.warn(`[REFERRAL MAIL] Could not resolve the normalized MySQL branch manager for ${branch}:`, error.message);
+    return '';
   });
-  const recipient = referralEmailAddress(getValByHeader(branchRow, ['email', 'branch email', 'branchmail', 'mailid']))
-    // Referral reports remain workbook-backed for students, but branch
-    // manager addresses are authoritative in the MySQL User table. Resolve
-    // that table independently of the user-management migration flag.
-    || await mysqlEvents.branchManagerEmail({ branch }).then(referralEmailAddress).catch(error => {
-      console.warn(`[REFERRAL MAIL] Could not resolve the User-table branch manager for ${branch}:`, error.message);
-      return '';
-    })
-    || await mysqlEvents.eventRecipients({ branch }).then(recipients => referralEmailAddress(recipients?.branchManager)).catch(() => '')
-    || await mysqlReferralBranchManagerEmail(wanted).catch(error => {
-      console.warn(`[REFERRAL MAIL] Could not resolve the normalized MySQL branch manager for ${branch}:`, error.message);
-      return '';
-    })
-    || referralEmailAddress(getBranchManagerEmail(branch));
   if (recipient) referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
   return recipient;
 };
@@ -1051,29 +1033,48 @@ const referralMailText = (branch, monthLabel, students, referralCount) => [
   ])
 ].join('\n');
 const collectMonthlyReferralReports = async ({ now = new Date(), period: requestedPeriod } = {}) => {
-  let cache = getCache();
-  if (!useMysqlStudentDirectory() && (!cache?.cacheUpdatedAt || !Array.isArray(cache?.students))) {
-    // Do not make an admin preview wait behind a full workbook refresh. Start
-    // the shared refresh and let the caller retry once the student snapshot is ready.
-    void refreshCache();
-    throw Object.assign(new Error('Student referral data is still syncing. Please try Build preview again in a few seconds.'), { status: 503 });
+  const [studentTable, branchTable] = await Promise.all([
+    MysqlSheetArchiveService.records('Data'),
+    MysqlSheetArchiveService.records('Branches'),
+  ]);
+  if (!studentTable.headers?.length) {
+    throw Object.assign(new Error('The MySQL Data table is unavailable or has no columns. No referral email was sent.'), { status: 503 });
   }
-  const studentRows = useMysqlStudentDirectory()
-    ? (await mysqlStudentDirectory.loadDirectoryRows()).students
-    : cache?.students;
-  if (!Array.isArray(studentRows)) throw new Error(`Student registration data is not available from ${useMysqlStudentDirectory() ? 'MySQL' : 'the student workbook'}. No referral email was sent.`);
+  if (!branchTable.headers?.length) {
+    throw Object.assign(new Error('The MySQL Branches table is unavailable or has no columns. No referral email was sent.'), { status: 503 });
+  }
+  const studentWorksheet = { headerValues: studentTable.headers };
+  const branchWorksheet = { headerValues: branchTable.headers };
+  const studentRows = studentTable.rows.map((cells, index) => ({
+    rowNumber: index + 2,
+    _worksheet: studentWorksheet,
+    _rawData: cells,
+  }));
+  const branchRows = branchTable.rows.map((cells, index) => ({
+    rowNumber: index + 2,
+    _worksheet: branchWorksheet,
+    _rawData: cells,
+  }));
+  const configuredBranchMap = new Map(branchRows.map(row => {
+    const name = String(getValByHeader(row, ['branch', 'branchname', 'branchlocation', 'name']) || '').trim();
+    return [normalizePlacementText(normalizeBranch(name)), name];
+  }).filter(([key, name]) => key && name));
+  const configuredBranches = [...configuredBranchMap.entries()].map(([key, name]) => ({ key, name }));
+  if (!configuredBranches.length) {
+    throw Object.assign(new Error('The MySQL Branches table has no usable branch names. No referral email was sent.'), { status: 503 });
+  }
 
   const { key: period, label: monthLabel } = referralPeriod(requestedPeriod, now);
-  const grouped = new Map();
+  const studentsByBranch = new Map();
   for (const row of studentRows) {
     const registeredAt = getValByHeader(row, ['timestamp', 'accountcreatedat', 'createdat', 'registrationdate']) || row.accountCreatedAt;
     const registeredDate = safeParseDate(registeredAt);
     if (!registeredDate || referralPeriodKey(registeredDate) !== period) continue;
     const branch = String(getValByHeader(row, ['branch', 'sittingbranch']) || '').trim();
     const branchKey = normalizePlacementText(normalizeBranch(branch));
-    if (!branch || !branchKey) continue;
-    if (!grouped.has(branchKey)) grouped.set(branchKey, { branch, students: [] });
-    grouped.get(branchKey).students.push({
+    if (!branch || !branchKey || !configuredBranches.some(item => item.key === branchKey)) continue;
+    if (!studentsByBranch.has(branchKey)) studentsByBranch.set(branchKey, []);
+    studentsByBranch.get(branchKey).push({
       name: getValByHeader(row, ['name', 'studentname']),
       course: getValByHeader(row, ['course', 'program']),
       phone: getFirstNonEmptyValByHeader(row, ['phoneno', 'phone', 'studentphone', 'mobilenumber', 'mobile']),
@@ -1103,13 +1104,14 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
   }
 
   const reports = [];
-  for (const [branchKey, group] of grouped) {
-    const recipient = await getReferralBranchRecipient(group.branch, cache);
+  for (const { key: branchKey, name: branch } of configuredBranches) {
+    const students = studentsByBranch.get(branchKey) || [];
+    const recipient = await getReferralBranchRecipient(branch);
     const keyHash = createHash('sha256').update(branchKey).digest('hex').slice(0, 18);
     const idempotencyKey = `referral-monthly:${period}:${keyHash}`;
     const logRow = ledgerRows.find(row => (row._idempotencyKey || getValByHeader(row, ['idempotencykey'])) === idempotencyKey);
     const status = String(logRow?.Status || getValByHeader(logRow, ['status']) || '').toUpperCase();
-    const referralCount = group.students.reduce((total, student) => total + Number(Boolean(student.friend1Name || student.friend1Phone)) + Number(Boolean(student.friend2Name || student.friend2Phone)), 0);
+    const referralCount = students.reduce((total, student) => total + Number(Boolean(student.friend1Name || student.friend1Phone)) + Number(Boolean(student.friend2Name || student.friend2Phone)), 0);
     const cc = [...new Set([
       'ajith@ipcsglobal.com',
       'gifty@ipcsglobal.com',
@@ -1118,21 +1120,21 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
       'ubaid@ipcsglobal.com',
       'arun@ipcsglobal.com',
     ].map(email => email.toLowerCase()))].filter(email => email !== recipient);
-    const subject = `IPCS Global · Monthly referrals · ${group.branch} · ${monthLabel}`;
-    const emailHtml = referralMailHtml(group.branch, monthLabel, group.students, referralCount);
+    const subject = `IPCS Global · Monthly referrals · ${branch} · ${monthLabel}`;
+    const emailHtml = referralMailHtml(branch, monthLabel, students, referralCount);
     const reviewHash = createHash('sha256').update(JSON.stringify({ recipient, cc, subject, emailHtml })).digest('hex');
     reports.push({
-      branch: group.branch, recipient, cc, subject, period, monthLabel,
-      registeredStudents: group.students.length, referralCount, students: group.students,
+      branch, recipient, cc, subject, period, monthLabel,
+      registeredStudents: students.length, referralCount, students,
       emailHtml,
-      emailText: referralMailText(group.branch, monthLabel, group.students, referralCount),
-      status: status || (mailLedgerError ? 'EMAIL_STORE_UNAVAILABLE' : recipient ? 'READY' : 'NO_RECIPIENT'), idempotencyKey,
+      emailText: referralMailText(branch, monthLabel, students, referralCount),
+      status: !students.length ? 'NO_REFERRALS' : status || (mailLedgerError ? 'EMAIL_STORE_UNAVAILABLE' : recipient ? 'READY' : 'NO_RECIPIENT'), idempotencyKey,
       reviewHash,
-      sendBlocked: Boolean(mailLedgerError) || ['SENDING', 'SENT', 'QUEUED', 'REVIEW', 'PENDING'].includes(status),
+      sendBlocked: !students.length || Boolean(mailLedgerError) || ['SENDING', 'SENT', 'QUEUED', 'REVIEW', 'PENDING'].includes(status),
       mailLedgerError,
     });
   }
-  return { period, monthLabel, source: useMysqlStudentDirectory() ? 'MySQL' : 'Google Sheets', reports };
+  return { period, monthLabel, source: 'MySQL', reports };
 };
 
 exports.getMonthlyReferralPreview = async (req, res) => {
@@ -1314,6 +1316,9 @@ exports.sendMonthlyReferralEmails = async ({ now = new Date(), period: requested
     if (!reviewed || reviewed.reviewHash !== expectedPreviewHash) {
       throw Object.assign(new Error('The report data or recipients changed after the preview. Refresh it and review the updated email before sending.'), { status: 409 });
     }
+    if (!reviewed.registeredStudents) {
+      throw Object.assign(new Error(`There are no student referral records for ${reviewed.branch} in the selected month.`), { status: 409 });
+    }
     if (reviewed.sendBlocked) {
       throw Object.assign(new Error(`This branch report is already ${reviewed.status.toLowerCase()} for the selected month.`), { status: 409 });
     }
@@ -1326,6 +1331,10 @@ exports.sendMonthlyReferralEmails = async ({ now = new Date(), period: requested
   for (const report of reports) {
     const { branch, recipient, cc, subject, emailHtml, emailText, students, referralCount, idempotencyKey } = report;
     const branchKey = normalizePlacementText(normalizeBranch(branch));
+    if (!students.length) {
+      deliveries.push({ branch, status: 'skipped', reason: 'There are no student referral records for this branch and month.' });
+      continue;
+    }
     if (!recipient) {
       deliveries.push({ branch, status: 'skipped', reason: 'No branch mailbox or branch manager email is configured.' });
       continue;

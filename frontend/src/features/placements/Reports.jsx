@@ -1036,11 +1036,11 @@ export default function Reports() {
               <div style={{ color: '#94a3b8', fontSize: '.68rem', fontWeight: 800, letterSpacing: '.08em' }}>REPORT SNAPSHOT</div>
               <strong style={{ display: 'block', marginTop: 5, color: '#f8fafc' }}>{referralPreview.monthLabel}</strong>
               <div style={{ marginTop: 5, color: '#94a3b8', fontSize: '.76rem' }}>Source: {referralPreview.source} · {referralPreview.reports.length} branches</div>
-              {!referralPreview.reports.length ? <p style={{ color: '#fcd34d', fontSize: '.84rem', lineHeight: 1.5 }}>No registrations with a branch were found for this month.</p> : <>
+              {!referralPreview.reports.length ? <p style={{ color: '#fcd34d', fontSize: '.84rem', lineHeight: 1.5 }}>No branches were found in the MySQL Branches table.</p> : <>
                 <label style={{ display: 'grid', gap: 6, marginTop: 15, color: '#a5b4c6', fontSize: '.7rem', fontWeight: 800 }}>
                   BRANCH TO REVIEW
                   <select aria-label="Choose branch referral report" value={selectedReferralBranch} onChange={event => setSelectedReferralBranch(event.target.value)} style={{ width: '100%', minHeight: 39, padding: '8px 10px', border: '1px solid #334155', borderRadius: 8, color: '#f8fafc', background: '#0b1220' }}>
-                    {referralPreview.reports.map(report => <option key={report.branch} value={report.branch}>{report.branch}</option>)}
+                    {referralPreview.reports.map(report => <option key={report.branch} value={report.branch}>{report.branch} · {report.registeredStudents} students</option>)}
                   </select>
                 </label>
                 {selectedReferralReport && <>
@@ -1054,7 +1054,7 @@ export default function Reports() {
                   {selectedReferralReport.mailLedgerError && <div role="alert" style={{ marginTop: 11, padding: '9px 10px', borderRadius: 8, border: '1px solid rgba(248,113,113,.32)', color: '#fecaca', background: 'rgba(127,29,29,.18)', fontSize: '.74rem', lineHeight: 1.45 }}>The MySQL email ledger is not reachable, so this is preview-only and sending is disabled. Check database access before enabling the mail queue.</div>}
                   <button type="button" onClick={sendReviewedReferral} disabled={sendingReferral || !selectedReferralReport.recipient || selectedReferralReport.sendBlocked} style={{ width: '100%', marginTop: 16, display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: 8, minHeight: 42, padding: '10px 12px', border: '1px solid rgba(52,211,153,.42)', borderRadius: 9, color: selectedReferralReport.sendBlocked ? '#94a3b8' : '#a7f3d0', background: selectedReferralReport.sendBlocked ? 'rgba(71,85,105,.18)' : 'linear-gradient(120deg, rgba(16,185,129,.24), rgba(14,165,233,.2))', fontWeight: 850, cursor: sendingReferral || selectedReferralReport.sendBlocked ? 'not-allowed' : 'pointer', opacity: sendingReferral ? .65 : 1 }}>
                     {sendingReferral ? <CircleNotch size={16} className="ph-spin" /> : <PaperPlaneTilt size={16} weight="fill" />}
-                    {sendingReferral ? 'Sending…' : selectedReferralReport.sendBlocked ? 'Already sent or queued' : 'Send this reviewed branch'}
+                    {sendingReferral ? 'Sending…' : selectedReferralReport.status === 'NO_REFERRALS' ? 'No referrals for this month' : selectedReferralReport.sendBlocked ? 'Already sent or queued' : 'Send this reviewed branch'}
                   </button>
                   <small style={{ display: 'block', marginTop: 8, color: '#8092a8', fontSize: '.7rem', lineHeight: 1.45 }}>A confirmation appears before delivery. Automatic monthly sending is currently off until an admin enables it after review.</small>
                 </>}
