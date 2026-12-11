@@ -5,6 +5,7 @@ const { extractTalentinoMeetingLink, cleanTalentinoDescription } = require('./ta
 const text = value => String(value ?? '').normalize('NFKC').trim();
 const normalize = value => text(value).toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
 const normalizeKey = value => normalize(value).replace(/[^a-z0-9]/g, '');
+let branchManagerDirectoryCache = { rows: null, cachedAt: 0, pending: null };
 
 function parseJson(value, fallback = {}) {
   if (!value) return fallback;
@@ -276,4 +277,59 @@ async function eventRecipients({ branch = '', tpoName = '', includeAll = false, 
   });
 }
 
-module.exports = { createEvent, eventFromRow, eventRecipients, listEvents, setMailStatus, updateEventStatus };
+async function branchManagerEmail({ branch = '', connection = null } = {}) {
+  const cleanBranch = text(branch);
+  if (!cleanBranch) return '';
+  const key = value => normalizeKey(value).replace(/branch/g, '');
+  const wanted = key(cleanBranch);
+  const validEmail = value => {
+    const email = normalize(value);
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+  };
+  const loadUserRows = async () => {
+    if (connection) {
+      const [rows] = await connection.execute('SELECT * FROM `User`');
+      return rows;
+    }
+    if (branchManagerDirectoryCache.rows && Date.now() - branchManagerDirectoryCache.cachedAt < 30000) {
+      return branchManagerDirectoryCache.rows;
+    }
+    if (!branchManagerDirectoryCache.pending) {
+      branchManagerDirectoryCache.pending = withConnection(null, async conn => {
+        // Referral previews need only the legacy MySQL User table. Keep this
+        // lookup independent of the Contact table and migration flags.
+        const [rows] = await conn.execute('SELECT * FROM `User`');
+        return rows;
+      }).then(rows => {
+        branchManagerDirectoryCache = { rows, cachedAt: Date.now(), pending: null };
+        return rows;
+      }).catch(error => {
+        branchManagerDirectoryCache = { rows: null, cachedAt: 0, pending: null };
+        throw error;
+      });
+    }
+    return branchManagerDirectoryCache.pending;
+  };
+  const userRows = await loadUserRows();
+  const managers = userRows.map(raw => {
+    const role = normalize(`${field(raw, 'Role', 'Portal Role')} ${field(raw, 'Position', 'Designation')}`)
+      .replace(/[_-]+/g, ' ');
+    const status = normalize(field(raw, 'Status', 'TPO Status'));
+    const scopes = [
+      field(raw, 'Sitting Branch', 'Sitting_Branch', 'Branch'),
+      ...field(raw, 'Assigned Branches', 'Assigned_Branches', 'Assigned Branch').split(/[\n,;|]+/),
+    ].map(text).filter(Boolean);
+    return {
+      email: validEmail(field(raw, 'Email', 'Mail ID', 'Mail', 'Work Email')),
+      isActive: !status || status === 'active',
+      isManager: /branch\s*manager/.test(role) || /\bbm\b/.test(role),
+      exactBranch: scopes.some(scope => key(scope) === wanted),
+      allBranches: scopes.some(scope => ['all', 'allbranches'].includes(key(scope))),
+    };
+  }).filter(row => row.email && row.isActive && row.isManager);
+  return managers.find(row => row.exactBranch)?.email
+    || managers.find(row => row.allBranches)?.email
+    || '';
+}
+
+module.exports = { branchManagerEmail, createEvent, eventFromRow, eventRecipients, listEvents, setMailStatus, updateEventStatus };

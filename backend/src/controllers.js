@@ -951,13 +951,18 @@ const getReferralBranchRecipient = async (branch, cache) => {
     return normalizePlacementText(normalizeBranch(value)) === wanted;
   });
   const recipient = referralEmailAddress(getValByHeader(branchRow, ['email', 'branch email', 'branchmail', 'mailid']))
-    || await mysqlReferralBranchManagerEmail(wanted).catch(error => {
-      console.warn(`[REFERRAL MAIL] Could not resolve the MySQL branch manager for ${branch}:`, error.message);
+    // Referral reports remain workbook-backed for students, but branch
+    // manager addresses are authoritative in the MySQL User table. Resolve
+    // that table independently of the user-management migration flag.
+    || await mysqlEvents.branchManagerEmail({ branch }).then(referralEmailAddress).catch(error => {
+      console.warn(`[REFERRAL MAIL] Could not resolve the User-table branch manager for ${branch}:`, error.message);
       return '';
     })
-    || (useMysqlTpoUserManagement()
-      ? await mysqlEvents.eventRecipients({ branch }).then(recipients => referralEmailAddress(recipients?.branchManager)).catch(() => '')
-      : '')
+    || await mysqlEvents.eventRecipients({ branch }).then(recipients => referralEmailAddress(recipients?.branchManager)).catch(() => '')
+    || await mysqlReferralBranchManagerEmail(wanted).catch(error => {
+      console.warn(`[REFERRAL MAIL] Could not resolve the normalized MySQL branch manager for ${branch}:`, error.message);
+      return '';
+    })
     || referralEmailAddress(getBranchManagerEmail(branch));
   if (recipient) referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
   return recipient;
