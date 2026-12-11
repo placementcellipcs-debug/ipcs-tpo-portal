@@ -259,6 +259,7 @@ function RoutedContent() {
         <Route path="/partners/media" element={<PublicSitePage page="partners-media" />} />
         <Route path="/updates" element={<PublicSitePage page="updates" />} />
         <Route path="/college" element={<CollegeStudentPage />} />
+        <Route path="/college/login" element={<CollegeStudentPage />} />
         <Route path="/openings" element={<PublicSitePage page="openings" />} />
         <Route path="/recruiter" element={<Navigate to="/placements#recruiter-partnerships" replace />} />
         <Route path="/dashboard" element={<TrainerDashboardRoute />} />

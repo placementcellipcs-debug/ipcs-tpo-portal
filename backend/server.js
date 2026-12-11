@@ -703,6 +703,7 @@ app.get('/api/public/team-photos', controllers.getPublicTeamPhotos);
 app.get('/api/public/team-photos/:fileId', controllers.streamPublicTeamPhoto);
 app.get('/api/public/magazines', controllers.getPublicMagazines);
 app.post('/api/public/college/register', publicInquiryRateLimit, collegeReferralControllers.register);
+app.post('/api/public/college/login', publicInquiryRateLimit, collegeReferralControllers.login);
 app.get('/api/public/college/session', collegeReferralControllers.getParticipant);
 app.get('/api/public/college/aptitude', collegeReferralControllers.getQuestions);
 app.post('/api/public/college/aptitude/submit', collegeReferralControllers.submitQuestions);

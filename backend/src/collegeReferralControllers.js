@@ -19,6 +19,13 @@ exports.register = async (req,res) => {
   } catch (error) { return safeError(res,error,'College registration could not be saved.'); }
 };
 
+exports.login = async (req,res) => {
+  try {
+    const result = await collegeService.login(req.body?.email,req.body?.password);
+    return res.json({success:true,...result});
+  } catch (error) { return safeError(res,error,'College login failed.'); }
+};
+
 exports.getParticipant = async (req,res) => {
   try {
     const student = await collegeService.resolveToken(tokenFrom(req));

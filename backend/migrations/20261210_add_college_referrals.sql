@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS college_referrals (
   course_name VARCHAR(190) NOT NULL,
   department_name VARCHAR(190) NOT NULL,
   qualification VARCHAR(60) NOT NULL,
+  password_hash VARCHAR(255) NULL,
   access_token_hash CHAR(64) NOT NULL,
   access_expires_at DATETIME NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -40,4 +41,30 @@ CREATE TABLE IF NOT EXISTS college_learning_activity (
   completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY ix_college_activity_referral (referral_id, activity_type, completed_at),
   CONSTRAINT fk_college_activity_referral FOREIGN KEY (referral_id) REFERENCES college_referrals(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Worksheet-compatible table for the College_Referrals tab in the student
+-- workbook. The registration service writes here and to the relational tables
+-- above so the portal continues to use MySQL as its live source of truth.
+CREATE TABLE IF NOT EXISTS college_referral_register (
+  Registration_ID CHAR(36) NOT NULL PRIMARY KEY,
+  Group_ID CHAR(36) NOT NULL,
+  College VARCHAR(190) NOT NULL,
+  Event_Date DATE NOT NULL,
+  Assigned_Branch VARCHAR(190) NULL,
+  Assigned_By VARCHAR(190) NULL,
+  Assigned_At DATETIME NULL,
+  Student_Name VARCHAR(190) NOT NULL,
+  Contact_Number VARCHAR(40) NOT NULL,
+  Email VARCHAR(190) NOT NULL,
+  Age TINYINT UNSIGNED NOT NULL,
+  Course VARCHAR(190) NOT NULL,
+  Department VARCHAR(190) NOT NULL,
+  Qualification VARCHAR(60) NOT NULL,
+  Access_Token_Hash CHAR(64) NOT NULL,
+  Access_Expires_At DATETIME NOT NULL,
+  Registered_At DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_college_referrals_token (Access_Token_Hash),
+  KEY ix_college_referrals_group (Group_ID, Registered_At),
+  KEY ix_college_referrals_branch_date (Assigned_Branch, Event_Date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

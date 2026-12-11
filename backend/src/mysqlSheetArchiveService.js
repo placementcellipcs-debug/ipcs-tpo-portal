@@ -18,7 +18,7 @@ function parseRange(range) {
 const makeFields = (headers, cells) => Object.fromEntries(headers.map((header, i) => [header, cells[i] ?? '']));
 
 const groupTabs = {
-  students: ['Data','Student_Diary','Leave_Applications'],
+  students: ['Data','Student_Diary','Leave_Applications','College_Referrals'],
   placements: ['NewsLetter','Clients','Event','Drive_Registration','Opening_Applied','TPO_Log','TPO_Stats','Corporate Training Inquiries','Hiring Inquiries','Placed_Students','Placed_Students_Backup','Talentino_Online_Attendance'],
   learning: ['Courses','Study_Materials','Talentino_Schedule','Talentino_Attendance','Tech_Questions','Tech_Results','Aptitude_Questions','Aptitude_Results','Talentino_Questions','Talentino_Results','Training','Batches','Topics','Sessions','Attendance','Topic_Progress','Diary','Trainer_Remarks','Assignments','Assessments','Assessment_Results','Activities','Certificate_Requests','Certificates','Attendance_Corrections','Audit_Log','Talentino_Daily_Report_Log'],
   operations: ['Contact','User','Pass','Branches','Issues','Security_Logs','Auth_Sessions','Password_Reset_Tokens','Mail','EmailQueue','EmailQuotaUsage','Trainer/TL_Log','Mail_Usage_Dashboard','Mail_Usage_History','MailDeliveryAttempts','Placement_Audit_Log','TPO_Delete_Requests','Student_Edit_Requests','Referral_Mailing_Log'],
@@ -109,7 +109,8 @@ async function tables() {
   finally { tableCachePromise = null; }
 }
 async function tableFor(tabName) {
-  const found = (await tables()).find(name => normalizeTab(name) === normalizeTab(tabName));
+  const requested = normalizeTab(tabName) === normalizeTab('College_Referrals') ? 'college_referral_register' : tabName;
+  const found = (await tables()).find(name => normalizeTab(name) === normalizeTab(requested));
   if (!found) throw new Error(`MySQL sheet table “${tabName}” is missing. The adapter will not fall back to Google Sheets.`);
   return found;
 }
@@ -387,14 +388,15 @@ async function clear(range) { const p=parseRange(range), data=await records(p.ta
 async function deleteRow(tabName, rowNumber) { const data=await records(tabName,Number(rowNumber)-2,1); if (!data.rows.length) return false; const old=data.rows[0], pred=data.headers.map(h=>`${quote(h)} <=> ?`).join(' AND '); await mysqlPool.query(`DELETE FROM ${quote(data.table)} WHERE ${pred} LIMIT 1`,old); invalidateFullRecordsCache(data.table); return true; }
 async function manifests() {
   const names=await tables();
-  const hidden = new Set(['EmailQuotaUsage_A_I','EmailQuotaUsage_J_R',...dashboardNames]);
+  const hidden = new Set(['EmailQuotaUsage_A_I','EmailQuotaUsage_J_R','college_referral_register','college_referrals',...dashboardNames]);
   const result=names.filter(n=>!hidden.has(n)).map(tab_name=>({tab_name,headers:[],headers_json:'[]',header_row_number:1,imported_record_count:0,source_key:groupFor(tab_name)||'operations'}));
   result.push({tab_name:'EmailQuotaUsage',headers:[],headers_json:'[]',header_row_number:1,imported_record_count:0,source_key:'operations'});
   result.push({tab_name:'Mail_Usage_Dashboard',headers:[],headers_json:'[]',header_row_number:1,imported_record_count:0,source_key:'operations'});
   result.push({tab_name:'Referral_Mailing_Log',headers:referralHeaders,headers_json:JSON.stringify(referralHeaders),header_row_number:1,imported_record_count:0,source_key:'operations'});
+  if (names.some(name => normalizeTab(name) === normalizeTab('college_referral_register'))) result.push(await manifest('College_Referrals'));
   return result;
 }
-async function manifest(tabName) { if(normalizeTab(tabName)===normalizeTab('Referral_Mailing_Log')){const data=await records(tabName);return{tab_name:'Referral_Mailing_Log',headers:referralHeaders,headers_json:JSON.stringify(referralHeaders),header_row_number:1,imported_record_count:data.ledgerRecords.length,source_key:'operations'};} if([normalizeTab('EmailQuotaUsage'),normalizeTab('Mail_Usage_Dashboard')].includes(normalizeTab(tabName))){const results=await Promise.all((normalizeTab(tabName)===normalizeTab('EmailQuotaUsage')?['EmailQuotaUsage_A_I','EmailQuotaUsage_J_R']:dashboardNames).map(x=>manifest(x)));const isQuota=normalizeTab(tabName)===normalizeTab('EmailQuotaUsage');return{tab_name:tabName,headers:isQuota?results.flatMap(x=>x.headers):[],headers_json:JSON.stringify(isQuota?results.flatMap(x=>x.headers):[]),header_row_number:1,imported_record_count:isQuota?Math.max(...results.map(x=>x.imported_record_count)):results.reduce((n,x)=>n+x.imported_record_count,0),source_key:'operations'};}const table=await tableFor(tabName), headers=await columnsFor(table); const [[count]]=await mysqlPool.query(`SELECT COUNT(*) AS n FROM ${quote(table)}`); return {tab_name:table,headers:isHeaderless(headers)?[]:headers,headers_json:JSON.stringify(headers),header_row_number:1,imported_record_count:Number(count.n),source_key:groupFor(table)||'operations'}; }
+async function manifest(tabName) { if(normalizeTab(tabName)===normalizeTab('Referral_Mailing_Log')){const data=await records(tabName);return{tab_name:'Referral_Mailing_Log',headers:referralHeaders,headers_json:JSON.stringify(referralHeaders),header_row_number:1,imported_record_count:data.ledgerRecords.length,source_key:'operations'};} if([normalizeTab('EmailQuotaUsage'),normalizeTab('Mail_Usage_Dashboard')].includes(normalizeTab(tabName))){const results=await Promise.all((normalizeTab(tabName)===normalizeTab('EmailQuotaUsage')?['EmailQuotaUsage_A_I','EmailQuotaUsage_J_R']:dashboardNames).map(x=>manifest(x)));const isQuota=normalizeTab(tabName)===normalizeTab('EmailQuotaUsage');return{tab_name:tabName,headers:isQuota?results.flatMap(x=>x.headers):[],headers_json:JSON.stringify(isQuota?results.flatMap(x=>x.headers):[]),header_row_number:1,imported_record_count:isQuota?Math.max(...results.map(x=>x.imported_record_count)):results.reduce((n,x)=>n+x.imported_record_count,0),source_key:'operations'};}const table=await tableFor(tabName), headers=await columnsFor(table); const [[count]]=await mysqlPool.query(`SELECT COUNT(*) AS n FROM ${quote(table)}`); return {tab_name:normalizeTab(tabName)===normalizeTab('College_Referrals')?'College_Referrals':table,headers:isHeaderless(headers)?[]:headers,headers_json:JSON.stringify(headers),header_row_number:1,imported_record_count:Number(count.n),source_key:groupFor(tabName)||'students'}; }
 async function ensureTab(title) { return manifest(title); }
 function getSourceKeyForRange(value) { const name=String(value||'').includes('!')?parseRange(value).tabName:value; const key=groupFor(name); if (!key) throw new Error(`No MySQL sheet table mapping exists for ${name}.`); return `mysql:${key}`; }
 async function updateRanges(updates) { let updatedRows=0, updatedCells=0; for (const item of updates||[]) { const result=await write(item.range,item.values||[]); updatedRows+=result.updatedRows; updatedCells+=result.updatedCells; } return {totalUpdatedRows:updatedRows,totalUpdatedCells:updatedCells}; }
@@ -415,10 +417,12 @@ function createArchiveSpreadsheet(id='mysql:all') { const s={spreadsheetId:id,_r
   if (id === 'mysql:assets' || id === 'mysql:legacy-assets') visibleNames = visibleNames.filter(name => groupFor(name) === 'assets');
   if (id === 'mysql:design') visibleNames = visibleNames.filter(name => groupFor(name) === 'design');
   const virtualNames = ['EmailQuotaUsage','Mail_Usage_Dashboard','Referral_Mailing_Log'];
+  if (id === 'mysql:all' && names.some(name => normalizeTab(name) === normalizeTab('college_referral_register'))) virtualNames.push('College_Referrals');
   if (id === 'mysql:all') visibleNames = [...visibleNames, ...virtualNames];
   await warmColumnCache(names);
   const byNormalizedName = new Map(names.map(name => [normalizeTab(name), name]));
-  const items = visibleNames.map(tab_name => {
+  const items = await Promise.all(visibleNames.map(async tab_name => {
+    if (normalizeTab(tab_name) === normalizeTab('College_Referrals')) return manifest('College_Referrals');
     if (normalizeTab(tab_name) === normalizeTab('Referral_Mailing_Log')) return { tab_name, headers: referralHeaders, imported_record_count: 0 };
     if (normalizeTab(tab_name) === normalizeTab('Mail_Usage_Dashboard')) return { tab_name, headers: [], imported_record_count: 0 };
     if (normalizeTab(tab_name) === normalizeTab('EmailQuotaUsage')) {
@@ -428,7 +432,7 @@ function createArchiveSpreadsheet(id='mysql:all') { const s={spreadsheetId:id,_r
     }
     const actual = byNormalizedName.get(normalizeTab(tab_name)) || tab_name;
     return { tab_name: actual, headers: columnCache.get(actual)?.columns || [], imported_record_count: 0 };
-  });
+  }));
   this._sheets = Object.fromEntries(items.map(info => [info.tab_name, createArchiveWorksheet(info)]));
   this._rawProperties={title:'IPCS Portal MySQL Tables'};return this;
 },async addSheet(o={}){return createArchiveWorksheet(await ensureTab(o.title));}};return s;}

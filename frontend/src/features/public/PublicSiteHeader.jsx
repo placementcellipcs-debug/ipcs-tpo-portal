@@ -38,6 +38,7 @@ export default function PublicSiteHeader() {
         <Link className="portal-hire-link" to="/placements#hire-from-us" onClick={() => setMenuOpen(false)}>Hire from us <ArrowUpRight size={16} /></Link>
       </nav>
       <div className="portal-header-actions">
+        <Link className="portal-hire-link" to="/college/login" onClick={() => setMenuOpen(false)}>College Student Login <ArrowUpRight size={16} /></Link>
         <Link className="portal-login-button" to="/login" onClick={() => setMenuOpen(false)}>Employee Login <ArrowRight size={17} weight="bold" /></Link>
       </div>
     </header>

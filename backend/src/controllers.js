@@ -1126,8 +1126,24 @@ exports.getStudentReferrals = async (req, res) => {
     }
 
     const allowedBranches = isAdmin ? null : getAssignedBranchKeys(user).filter(key => !['all', 'allbranches'].includes(key));
+    const branchData = await MysqlSheetArchiveService.records('Branches').catch(() => null);
+    const branchColumn = branchData?.headers?.findIndex(header => ['branch','branchname','name','sittingbranch'].includes(String(header || '').toLowerCase().replace(/[^a-z0-9]/g,''))) ?? -1;
+    const directoryBranches = (branchData?.rows || []).map(row => String(row[branchColumn] || '').trim()).filter(Boolean);
     const referrals = [];
     const availableMonths = new Set();
+    const countsByBranch = new Map();
+    const selectedBranch = String(req.query?.branch || '').trim();
+    const summaryOnly = String(req.query?.summary || '') === '1' || !selectedBranch;
+    const requestedYear = String(req.query?.year || '').trim();
+    const fromDate = String(req.query?.from || '').trim();
+    const toDate = String(req.query?.to || '').trim();
+    const search = String(req.query?.search || '').trim().toLowerCase();
+    const pageSize = Math.min(10000, Math.max(1, Number(req.query?.limit) || 60));
+    const page = Math.max(1, Number(req.query?.page) || 1);
+    const selectedBranchKey = normalizePlacementText(normalizeBranch(selectedBranch));
+    if (!summaryOnly && allowedBranches && !allowedBranches.includes(selectedBranchKey)) {
+      return res.status(403).json({ success: false, message: 'This branch is outside your assigned branch access.' });
+    }
     rows.forEach((row, rowIndex) => {
       const branch = String(getValByHeader(row, ['branch', 'sittingbranch']) || '').trim();
       const branchKey = normalizePlacementText(normalizeBranch(branch));
@@ -1156,16 +1172,23 @@ exports.getStudentReferrals = async (req, res) => {
       ].filter(person => person.name || person.phone);
       if (!people.length) return;
       if (month) availableMonths.add(month);
-      if (requestedMonth && month !== requestedMonth) return;
+      if (!summaryOnly && ((requestedMonth && month !== requestedMonth)
+        || (requestedYear && month.slice(0, 4) !== requestedYear)
+        || branchKey !== selectedBranchKey
+        || (fromDate && (!submittedDate || `${submittedDate.getFullYear()}-${String(submittedDate.getMonth() + 1).padStart(2, '0')}-${String(submittedDate.getDate()).padStart(2, '0')}` < fromDate))
+        || (toDate && (!submittedDate || `${submittedDate.getFullYear()}-${String(submittedDate.getMonth() + 1).padStart(2, '0')}-${String(submittedDate.getDate()).padStart(2, '0')}` > toDate)))) return;
 
-      people.forEach(person => referrals.push({
-        id: `${row.rowNumber || rowIndex + 2}-${person.number}`,
-        branch,
-        submittedAt: submittedAt || '',
-        month,
-        student,
-        referral: person,
-      }));
+      if (summaryOnly) {
+        const count = countsByBranch.get(branch) || { branch, referralCount: 0, studentCount: 0 };
+        count.referralCount += people.length;
+        count.studentCount += 1;
+        countsByBranch.set(branch, count);
+        return;
+      }
+      people.forEach(person => {
+        const referral = { id: `${row.rowNumber || rowIndex + 2}-${person.number}`, branch, submittedAt: submittedAt || '', month, student, referral: person };
+        if (!search || [branch, student.name, student.course, student.phone, student.email, person.name, person.phone].some(value => String(value || '').toLowerCase().includes(search))) referrals.push(referral);
+      });
     });
 
     referrals.sort((left, right) => {
@@ -1173,13 +1196,34 @@ exports.getStudentReferrals = async (req, res) => {
       const rightDate = safeParseDate(right.submittedAt)?.getTime() || 0;
       return rightDate - leftDate || left.branch.localeCompare(right.branch) || left.student.name.localeCompare(right.student.name);
     });
+    const branchNamesByKey = new Map();
+    [...(directoryBranches || []), ...countsByBranch.keys(), ...(allowedBranches || [])].forEach(name => {
+      const key = normalizePlacementText(normalizeBranch(name));
+      if (key && (!allowedBranches || allowedBranches.includes(key)) && !branchNamesByKey.has(key)) branchNamesByKey.set(key, String(name).trim());
+    });
+    if (summaryOnly) {
+      const countsByBranchKey = new Map([...countsByBranch.values()].map(item => [normalizePlacementText(normalizeBranch(item.branch)), item]));
+      const branchSummary = [...branchNamesByKey.entries()].map(([key, branch]) => {
+        const counts = countsByBranchKey.get(key);
+        return counts ? { ...counts, branch } : { branch, referralCount: 0, studentCount: 0 };
+      }).sort((a, b) => a.branch.localeCompare(b.branch));
+      return res.json({ success: true, source: useMysqlStudentDirectory() ? 'MySQL Data table' : 'Student Data table', availableMonths: [...availableMonths].sort().reverse(), branches: branchSummary, referralCount: branchSummary.reduce((sum, item) => sum + item.referralCount, 0) });
+    }
+    const totalCount = referrals.length;
+    const totalStudents = new Set(referrals.map(item => item.id.split('-')[0])).size;
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
     return res.json({
       success: true,
       source: useMysqlStudentDirectory() ? 'MySQL Data table' : 'Student Data table',
       month: requestedMonth || 'all',
+      branch: selectedBranch,
       availableMonths: [...availableMonths].sort().reverse(),
-      referralCount: referrals.length,
-      referrals,
+      referralCount: totalCount,
+      studentCount: totalStudents,
+      page,
+      pageSize,
+      totalPages,
+      referrals: referrals.slice((page - 1) * pageSize, page * pageSize),
     });
   } catch (error) {
     console.error('[REFERRALS] Could not load student referrals:', error.message);
