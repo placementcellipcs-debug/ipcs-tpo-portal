@@ -57,6 +57,16 @@ exports.completeActivity = async (req,res) => {
     if (!student) return res.status(401).json({ success:false,message:'This college session has expired. Register again to continue.' });
     const type = clean(req.params.type);
     if (!['gamepal','interactive'].includes(type)) return res.status(404).json({success:false,message:'Activity not found.'});
+    if (type === 'gamepal' && req.body?.gameId) {
+      const gameId = clean(req.body.gameId).slice(0,120);
+      const gameName = clean(req.body.gameName || gameId).slice(0,160);
+      const score = Number(req.body.score), accuracy = Number(req.body.accuracy), duration = Number(req.body.duration);
+      if (!gameId || !Number.isFinite(score) || score < 0 || score > 100 || (req.body.accuracy != null && (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100)) || (req.body.duration != null && (!Number.isFinite(duration) || duration < 0 || duration > 86400))) {
+        return res.status(400).json({success:false,message:'The GamePal result is invalid.'});
+      }
+      await collegeService.recordActivity(student,'gamepal',Math.round(score),100,{gameId,gameName,accuracy:Number.isFinite(accuracy)?Math.round(accuracy):null,duration:Number.isFinite(duration)?Math.round(duration):null,won:Boolean(req.body.won)});
+      return res.json({success:true,message:'Your GamePal score has been saved.'});
+    }
     const activityName = clean(req.body?.activity).slice(0,120);
     if (!activityName) return res.status(400).json({success:false,message:'Choose an activity first.'});
     const response = clean(req.body?.response).slice(0,2000);

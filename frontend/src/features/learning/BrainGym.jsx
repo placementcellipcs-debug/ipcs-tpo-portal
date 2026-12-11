@@ -100,21 +100,22 @@ function oneLetterApart(first, second) {
 }
 function clamp(value, low, high) { return Math.max(low, Math.min(high, value)); }
 
-export default function BrainGym({ academicMode = false }) {
+export default function BrainGym({ academicMode = false, embedded = false, profileId = '', onGameResult }) {
   const navigate = useNavigate();
   const portalUser = useMemo(() => {
     try { return JSON.parse(localStorage.getItem('tpoData') || '{}'); } catch { return {}; }
   }, []);
-  const staffTeamMode = !academicMode && (
+  const staffTeamMode = !embedded && !academicMode && (
     String(portalUser.email || '').trim().toLowerCase() === 'gifty@ipcsglobal.com'
     || /\bTPO\b|PLACEMENT OFFICER|ZONAL PLACEMENT HEAD/i.test(String(portalUser.role || ''))
   );
   const profileKey = useMemo(() => {
+    if (embedded) return `${STORE_KEY}:college:${normalize(profileId || 'participant')}`;
     try {
       const user = JSON.parse(localStorage.getItem('tpoData') || '{}');
       return `${STORE_KEY}:${normalize(user.email || user.loginId || user.empId || user.name || 'staff')}`;
     } catch { return `${STORE_KEY}:staff`; }
-  }, []);
+  }, [embedded, profileId]);
   const [profile, setProfile] = useState(() => loadProfile(profileKey));
   const [activeGame, setActiveGame] = useState('');
   const [circuit, setCircuit] = useState(null);
@@ -148,6 +149,9 @@ export default function BrainGym({ academicMode = false }) {
 
   const recordResult = (gameId, result) => {
     const nowKey = localDayKey();
+    if (embedded && typeof onGameResult === 'function') {
+      void onGameResult({ gameId, gameName: GAMES.find(item => item.id === gameId)?.title || gameId, ...result });
+    }
     setProfile(previous => {
       const before = previous.games[gameId] || { plays: 0, wins: 0, streak: 0, level: weekdayLevel(new Date()), best: 0, lastPlayed: '' };
       const consecutiveWins = result.won ? before.streak + 1 : 0;
@@ -187,9 +191,9 @@ export default function BrainGym({ academicMode = false }) {
 
   if (staffTeamMode && staffGameMode === 'team') return <TeamGamePal onChooseGames={() => setStaffGameMode('games')} />;
 
-  return (
-    <Layout>
-      <main className="mind-gym page-container">
+  const GymRoot = embedded ? 'section' : 'main';
+  const content = (
+      <GymRoot className="mind-gym page-container">
         {academicMode && <AcademicTopNav title="Mind Gym" subtitle="Build focus, memory, and problem-solving with a short daily practice." />}
         {staffTeamMode && <nav className="gamepal-mode-switch" aria-label="GamePal modes" role="tablist">
           <button type="button" role="tab" aria-selected="true" className="active" onClick={() => setStaffGameMode('games')}><Brain size={17} weight="fill" /> Individual Games</button>
@@ -214,11 +218,11 @@ export default function BrainGym({ academicMode = false }) {
           </section>
           <section className="mind-gym-pillar-panel"><div className="mind-gym-section-heading"><div><span>YOUR PERSONAL PROFILE</span><h3>Seven ways to train</h3></div><p>Scores are private to this device and reflect your practice here.</p></div><div className="mind-pillar-grid">{PILLARS.map((pillar, index) => { const stats = profile.pillars[pillar] || { attempts: 0, wins: 0, points: 0 }; const score = stats.attempts ? Math.round((stats.wins / stats.attempts) * 100) : 0; return <article key={pillar} className={`pillar-card pillar-${index + 1}`}><span>{String(index + 1).padStart(2, '0')} / PILLAR</span><b>{pillar}</b><div><i style={{ width: `${score}%` }} /></div><small>{stats.attempts ? `${score}% personal round success` : 'Ready to explore'}</small></article>; })}</div></section>
           <section className="mind-game-section"><div className="mind-gym-section-heading"><div><span>THE GAME LIBRARY</span><h3>Pick your next challenge</h3></div><p>{GAMES.length} games · short rounds with adjustable difficulty.</p></div><div className="mind-game-grid">{GAMES.map(item => { const stats = profile.games[item.id]; const level = clamp(Math.max(weekdayLevel(today), stats?.level || 1), 1, 5); const inCircuit = circuitGames.includes(item.id); return <button key={item.id} className={`mind-game-card game-${item.color}`} onClick={() => playGame(item.id)}><div className="mind-game-card-top"><span className="mind-game-icon">{item.libraryIcon || item.icon}</span><span className="mind-game-level">LEVEL {level}</span></div><span className="mind-game-kind">{item.kind} · {item.pillar}</span><b>{item.title}</b><p>{item.description}</p><span className="mind-game-card-bottom">{inCircuit ? 'In today’s circuit' : stats ? `${stats.plays} rounds · ${stats.wins} wins` : 'Ready when you are'}<ArrowRight size={16} /></span></button>; })}</div></section>
-          <section className="mind-gym-badge-panel"><div className="mind-badge-heading"><Trophy size={21} /><span><b>Practice badges</b><small>Milestones earned through your personal practice.</small></span></div><div className="mind-badge-list">{badges.map(badge => <div key={badge.name} className={badge.earned ? 'earned' : ''}><span>{badge.earned ? <CheckCircle size={17} weight="fill" /> : <Sparkle size={16} />}</span><b>{badge.name}</b><small>{badge.hint}</small></div>)}</div><div className="mind-badge-footer"><Lightbulb size={18} /> Your game progress stays on this device. Game levels adjust after streaks; this is a personal practice score, not a clinical assessment.<button onClick={() => navigate('/career-hub')}>News &amp; Blog <ArrowRight size={15} /></button></div></section>
+          <section className="mind-gym-badge-panel"><div className="mind-badge-heading"><Trophy size={21} /><span><b>Practice badges</b><small>Milestones earned through your personal practice.</small></span></div><div className="mind-badge-list">{badges.map(badge => <div key={badge.name} className={badge.earned ? 'earned' : ''}><span>{badge.earned ? <CheckCircle size={17} weight="fill" /> : <Sparkle size={16} />}</span><b>{badge.name}</b><small>{badge.hint}</small></div>)}</div><div className="mind-badge-footer"><Lightbulb size={18} /> Your game progress stays on this device. Game levels adjust after streaks; this is a personal practice score, not a clinical assessment.{!embedded && <button onClick={() => navigate('/career-hub')}>News &amp; Blog <ArrowRight size={15} /></button>}</div></section>
         </>}
-      </main>
-    </Layout>
+      </GymRoot>
   );
+  return embedded ? content : <Layout>{content}</Layout>;
 }
 
 function GameSession({ game, level, onExit, onResult, onNext, circuitStep, circuitTotal, elapsed }) {

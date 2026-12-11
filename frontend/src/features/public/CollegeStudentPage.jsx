@@ -2,12 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { Link } from 'react-router-dom';
 import { API_BASE } from '../../services/apiConfig';
-
-const activities = [
-  { id:'word-chain', title:'Team Word Chain', description:'Build a shared chain of words. Each word should connect to the previous one.', kind:'gamepal' },
-  { id:'quick-thinking', title:'Quick Thinking', description:'Take one minute to list practical ideas for helping a college team prepare for interviews.', kind:'interactive' },
-  { id:'team-plan', title:'Team Activity: 60-second plan', description:'Plan a short seminar or referral drive together: choose a goal, roles, and one next step.', kind:'interactive' },
-];
+import BrainGym from '../learning/BrainGym';
 const tokenKey = 'ipcs:college-session-token';
 
 export default function CollegeStudentPage() {
@@ -16,8 +11,6 @@ export default function CollegeStudentPage() {
   const [questions,setQuestions] = useState([]);
   const [answers,setAnswers] = useState({});
   const [score,setScore] = useState(null);
-  const [activeActivity,setActiveActivity] = useState('');
-  const [activityResponse,setActivityResponse] = useState('');
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState('');
   const [error,setError] = useState('');
@@ -28,7 +21,7 @@ export default function CollegeStudentPage() {
     const response = await axios.get(`${API_BASE}/api/public/college/session`,{headers:{'x-college-access-token':currentToken},timeout:20000});
     setStudent(response.data.student);
   },[]);
-  useEffect(() => { if (token) void loadStudent(token).catch(requestError => { setError(requestError.response?.data?.message || 'The session could not be loaded.'); setToken(''); sessionStorage.removeItem(tokenKey); }); },[token,loadStudent]);
+  useEffect(() => { if (token) void loadStudent(token).catch(requestError => { setError(requestError.response?.data?.message || 'The session could not be loaded. Please register again to continue.'); setStudent(null); setToken(''); sessionStorage.removeItem(tokenKey); }); },[token,loadStudent]);
 
   const register = async event => {
     event.preventDefault(); setBusy(true); setError(''); setNotice('');
@@ -41,20 +34,24 @@ export default function CollegeStudentPage() {
   const beginAptitude = async () => {
     setBusy(true); setError(''); setNotice(''); setScore(null);
     try { const response=await axios.get(`${API_BASE}/api/public/college/aptitude`,{headers,timeout:20000}); setQuestions(response.data.questions || []); if (!response.data.questions?.length) setNotice('No aptitude questions are available yet. Please contact the IPCS team.'); }
-    catch(requestError) { setError(requestError.response?.data?.message || 'Could not load the aptitude test.'); }
+    catch(requestError) { if (requestError.response?.status === 401) { sessionStorage.removeItem(tokenKey); setToken(''); setStudent(null); } setError(requestError.response?.data?.message || 'Could not load the aptitude test.'); }
     finally { setBusy(false); }
   };
   const submitAptitude = async event => {
     event.preventDefault(); setBusy(true); setError('');
     try { const response=await axios.post(`${API_BASE}/api/public/college/aptitude/submit`,{answers},{headers,timeout:20000}); setScore(response.data); setNotice('Your aptitude result has been saved.'); }
-    catch(requestError) { setError(requestError.response?.data?.message || 'Could not save your result.'); }
+    catch(requestError) { if (requestError.response?.status === 401) { sessionStorage.removeItem(tokenKey); setToken(''); setStudent(null); } setError(requestError.response?.data?.message || 'Could not save your result.'); }
     finally { setBusy(false); }
   };
-  const completeActivity = async activity => {
-    setBusy(true); setError(''); setNotice('');
-    try { const response=await axios.post(`${API_BASE}/api/public/college/activities/${activity.kind}/complete`,{activity:activity.id,response:activityResponse},{headers,timeout:20000}); setNotice(response.data.message); setActiveActivity('');setActivityResponse(''); }
-    catch(requestError) { setError(requestError.response?.data?.message || 'The activity could not be recorded.'); }
-    finally { setBusy(false); }
+  const saveGameResult = async result => {
+    setError('');
+    try {
+      const response = await axios.post(`${API_BASE}/api/public/college/activities/gamepal/complete`,result,{headers,timeout:20000});
+      setNotice(response.data.message || 'Your GamePal score has been saved.');
+    } catch (requestError) {
+      if (requestError.response?.status === 401) { sessionStorage.removeItem(tokenKey); setToken(''); setStudent(null); }
+      setError(requestError.response?.data?.message || 'Your GamePal score could not be saved.');
+    }
   };
 
   return <main className="college-page"><style>{`
@@ -71,7 +68,7 @@ export default function CollegeStudentPage() {
       <section className="college-card"><button className="college-exit" onClick={()=>{sessionStorage.removeItem(tokenKey);setToken('');setStudent(null);setQuestions([]);setScore(null);}}>Start a new registration</button><span className="college-eyebrow">YOUR COLLEGE HUB</span><h2>Welcome, {student.name}</h2><p className="college-muted">{student.college} · {student.qualification} · Your registration is ready.</p></section>
       <section className="college-card"><span className="college-eyebrow">YOUR NEXT STEPS</span><h2>Explore placement preparation</h2><p className="college-muted">IPCS visits colleges to connect students with career guidance and employment opportunities. Join seminars, aptitude practice, teamwork activities, and referral events to prepare for the next step in your career.</p><div className="college-info-grid"><article className="college-info"><h3>Placement activities</h3><p>Take part in campus placement seminars, career readiness sessions, and guidance about hiring opportunities.</p></article><article className="college-info"><h3>Aptitude practice</h3><p>Build confidence in quantitative, verbal, and logical reasoning with short practice tests.</p></article><article className="college-info"><h3>Referrals & teamwork</h3><p>Connect with the IPCS branch team and join interactive group challenges designed for collaboration.</p></article></div></section>
       <section className="college-card"><h2>Aptitude practice</h2><p className="college-muted">Take a short aptitude test. Your result is recorded for this college session.</p>{!questions.length ? <button className="college-btn" disabled={busy} onClick={beginAptitude}>{busy?'Loading…':'Open aptitude test'}</button> : <form className="college-quiz" onSubmit={submitAptitude}>{questions.map(q=><article className="college-question" key={q.id}><p>{q.question}</p>{[['A',q.optA],['B',q.optB],['C',q.optC],['D',q.optD]].filter(([,value])=>value).map(([letter,value])=><label className="college-option" key={letter}><input type="radio" name={q.id} checked={answers[q.id]===letter} onChange={()=>setAnswers({...answers,[q.id]:letter})}/>{letter}. {value}</label>)}</article>)}<button className="college-btn" disabled={busy}>{busy?'Saving…':'Submit aptitude test'}</button></form>}{score&&<p className="college-result">Score: {score.score}/{score.total} · {score.percentage}%</p>}</section>
-      <section className="college-card"><h2>GamePal and interactive sessions</h2><p className="college-muted">Short, collaborative challenges for communication, problem-solving, and teamwork. Submit your response to record participation.</p><div className="college-grid">{activities.map(activity=><article className="college-activity" key={activity.id}><span className="college-eyebrow">{activity.kind==='gamepal'?'GAMEPAL':'TEAM SESSION'}</span><h3 style={{margin:0}}>{activity.title}</h3><p>{activity.description}</p>{activeActivity===activity.id?<><textarea aria-label={`${activity.title} response`} value={activityResponse} onChange={e=>setActivityResponse(e.target.value)} placeholder="Write your idea or response…" style={{width:'100%',minHeight:82,boxSizing:'border-box',resize:'vertical',border:'1px solid #36435c',borderRadius:9,background:'#090d16',color:'#f5f7ff',padding:10,font:'inherit'}}/><button className="college-btn" disabled={busy||activityResponse.trim().length<5} onClick={()=>completeActivity(activity)}>{busy?'Saving…':'Submit response'}</button><button type="button" onClick={()=>{setActiveActivity('');setActivityResponse('');}} style={{border:0,background:'transparent',color:'#aebbd0',cursor:'pointer'}}>Cancel</button></>:<button className="college-btn" disabled={busy} onClick={()=>setActiveActivity(activity.id)}>Start activity</button>}</article>)}</div></section>
+      <section className="college-card college-gamepal"><span className="college-eyebrow">IPCS GAMEPAL</span><h2>Games, progress, and daily challenges</h2><p className="college-muted">Play the GamePal games students already know. Your scores are saved with this college registration.</p><BrainGym key={student.id} embedded profileId={student.id} onGameResult={saveGameResult}/></section>
     </>}
   </div></main>;
 }
