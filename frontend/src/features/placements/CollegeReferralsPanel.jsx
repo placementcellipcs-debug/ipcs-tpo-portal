@@ -6,8 +6,8 @@ const monthOf = date => String(date || '').slice(0,7);
 const csvCell = value => `"${String(value ?? '').replaceAll('"','""')}"`;
 const downloadRows = (rows, fileName) => {
   const content = ['IPCS GLOBAL — COMPANY PROPERTY','College referral register',
-    ['Registration Date','Branch','College','Student Name','Contact','Email','Age','Course','Department','Qualification'].map(csvCell).join(','),
-    ...rows.map(row => [row.eventDate,row.branch || 'Pending assignment',row.college,row.name,row.phone,row.email,row.age,row.course,row.department,row.qualification].map(csvCell).join(',')),
+    ['Registration Date','Branch','College','Student Name','Contact','Email','Qualification'].map(csvCell).join(','),
+    ...rows.map(row => [row.eventDate,row.branch || 'Pending assignment',row.college,row.name,row.phone,row.email,row.qualification].map(csvCell).join(',')),
     'IPCS GLOBAL — COMPANY PROPERTY'].join('\r\n');
   const link=document.createElement('a'); link.href=URL.createObjectURL(new Blob(['\uFEFF',content],{type:'text/csv;charset=utf-8'})); link.download=fileName; link.click(); URL.revokeObjectURL(link.href);
 };
@@ -26,7 +26,7 @@ export default function CollegeReferralsPanel() {
     if(branch==='Awaiting branch assignment'&&g.branch)return false;
     if(branch&&branch!=='Awaiting branch assignment'&&g.branch!==branch)return false;
     if(start&&g.eventDate<start)return false;if(end&&g.eventDate>end)return false;
-    const q=query.trim().toLowerCase();return !q||[g.college,g.branch,...(g.students||[]).flatMap(s=>[s.name,s.email,s.phone,s.course,s.department])].some(v=>String(v||'').toLowerCase().includes(q));
+    const q=query.trim().toLowerCase();return !q||[g.college,g.branch,...(g.students||[]).flatMap(s=>[s.name,s.email,s.phone,s.qualification])].some(v=>String(v||'').toLowerCase().includes(q));
   }),[groups,month,year,branch,start,end,query]);
   const visibleStudents=visibleGroups.flatMap(g=>(g.students||[]).map(s=>({...s,groupId:g.id,college:g.college,eventDate:g.eventDate,branch:g.branch||''})));
   const selectedRows=visibleStudents.filter(s=>selected.has(s.id));
@@ -52,7 +52,7 @@ export default function CollegeReferralsPanel() {
     {error&&<div role="alert" className="cr-error">{error}</div>}
     {!branch && !loading && <div className="cr-branch-grid" aria-label="Choose a referral branch">{branchTiles.map(tile=><button type="button" key={tile.name} className="cr-branch-tile" onClick={()=>setBranch(tile.name)}><strong>{tile.name}</strong><span>{tile.count} registrations</span><small>{tile.groups} college session{tile.groups===1?'':'s'}</small></button>)}</div>}
     {branch && <button type="button" className="cr-back" onClick={()=>{setBranch('');setSelected(new Set());}}>← All branches</button>}
-    {branch && <div className="cr-tools"><input type="search" placeholder="Search college, student, course…" value={query} onChange={e=>setQuery(e.target.value)}/>
+    {branch && <div className="cr-tools"><input type="search" placeholder="Search college, student, qualification…" value={query} onChange={e=>setQuery(e.target.value)}/>
       <select value={month} onChange={e=>setMonth(e.target.value)}><option value="all">All months</option>{Array.from({length:12},(_,i)=>String(i+1).padStart(2,'0')).map(m=><option key={m} value={m}>{new Date(2020,Number(m)-1,1).toLocaleString('en',{month:'long'})}</option>)}</select>
       <select value={year} onChange={e=>setYear(e.target.value)}><option value="all">All years</option>{years.map(y=><option key={y}>{y}</option>)}</select>
       <input aria-label="From date" type="date" value={start} onChange={e=>setStart(e.target.value)}/><input aria-label="To date" type="date" value={end} onChange={e=>setEnd(e.target.value)}/>
@@ -61,7 +61,7 @@ export default function CollegeReferralsPanel() {
     {branch && <label className="cr-muted"><input type="checkbox" checked={allVisible} onChange={e=>setSelected(e.target.checked?new Set(visibleStudents.map(s=>s.id)):new Set())}/> Select all visible referrals</label>}
     {loading?<div className="cr-state">Loading college referrals…</div>:branch&&!visibleGroups.length?<div className="cr-state">No college referrals match these filters. New registrations will appear here.</div>:branch&&Object.entries(groupedByBranch).map(([branchName,branchGroups])=><section key={branchName}><h3 className="cr-branch">{branchName} · {branchGroups.reduce((n,g)=>n+g.studentCount,0)} registrations</h3>{branchGroups.map(group=><article className="cr-group" key={group.id}>
       <div className="cr-group-head"><div><h3>{group.college}</h3><span className="cr-muted">{group.eventDate} · {group.studentCount} student{group.studentCount===1?'':'s'}</span></div><span className="cr-badge">{group.branch||'Unassigned'}</span></div>
-      <div className="cr-students">{group.students.map(student=><label className="cr-student" key={student.id}><input type="checkbox" checked={selected.has(student.id)} onChange={()=>toggle(student.id)}/><span><strong>{student.name}</strong><small>{student.email} · {student.phone}</small><small>{student.course} · {student.department} · {student.qualification} · age {student.age}</small></span></label>)}</div>
+      <div className="cr-students">{group.students.map(student=><label className="cr-student" key={student.id}><input type="checkbox" checked={selected.has(student.id)} onChange={()=>toggle(student.id)}/><span><strong>{student.name}</strong><small>{student.email} · {student.phone}</small><small>Qualification · {student.qualification}</small></span></label>)}</div>
       {canAssign&&!group.branch&&<div className="cr-assign"><select aria-label={`Assign ${group.college} to branch`} value={assignments[group.id]||''} onChange={e=>setAssignments({...assignments,[group.id]:e.target.value})}><option value="">Choose branch…</option>{branches.map(value=><option key={value}>{value}</option>)}</select><button type="button" disabled={!assignments[group.id]||saving===group.id} onClick={()=>assign(group.id)}>{saving===group.id?'Assigning…':'Assign to branch'}</button></div>}
     </article>)}</section>)}</div>
   </section>;

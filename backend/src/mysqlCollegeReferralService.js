@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
 const mysqlPool = require('./mysqlPool');
 const { MysqlSheetArchiveService } = require('./mysqlSheetArchiveService');
 
@@ -77,6 +76,10 @@ async function ensureSchema() {
         KEY ix_college_referrals_group (Group_ID, Registered_At),
         KEY ix_college_referrals_branch_date (Assigned_Branch, Event_Date)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+      // Older deployments made these registration fields mandatory. College
+      // sign-up now collects only name, phone, email, college, and qualification.
+      await mysqlPool.query('ALTER TABLE college_referrals MODIFY age TINYINT UNSIGNED NULL, MODIFY course_name VARCHAR(190) NULL, MODIFY department_name VARCHAR(190) NULL');
+      await mysqlPool.query('ALTER TABLE college_referral_register MODIFY Age TINYINT UNSIGNED NULL, MODIFY Course VARCHAR(190) NULL, MODIFY Department VARCHAR(190) NULL');
       return true;
     })().catch(error => { schemaPromise = null; throw error; });
   }
@@ -86,59 +89,49 @@ async function ensureSchema() {
 async function register(input) {
   await ensureSchema();
   const name = clean(input.name), contact = clean(input.contact), email = normalizeEmail(input.email);
-  const college = clean(input.college), course = clean(input.course), department = clean(input.department);
+  const college = clean(input.college);
   const qualification = clean(input.qualification);
-  const age = Number(input.age);
-  const password = String(input.password || '');
-  if (!name || !contact || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !college || !course || !department || !['Degree','Diploma','Other'].includes(qualification) || !Number.isInteger(age) || age < 15 || age > 100 || password.length < 8) {
-    const error = new Error('Complete all fields with a valid email, age from 15 to 100, and a password of at least 8 characters.'); error.status = 400; throw error;
+  if (!name || !contact || contact.length > 40 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190 || !college || college.length > 190 || !['Degree','Diploma','Other'].includes(qualification)) {
+    const error = new Error('Enter your name, contact number, valid email, college, and qualification.'); error.status = 400; throw error;
   }
   const date = new Date(Date.now() + 330 * 60 * 1000);
   const eventDate = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
   const groupId = crypto.randomUUID(), referralId = crypto.randomUUID();
   const token = crypto.randomBytes(32).toString('hex');
-  const passwordHash = await bcrypt.hash(password, 12);
+  let savedReferralId = referralId;
   try {
     await mysqlPool.withTransaction(async connection => {
       const [groups] = await connection.execute('SELECT id FROM college_referral_groups WHERE college_name = ? AND event_date = ? FOR UPDATE', [college, eventDate]);
       const actualGroupId = groups[0]?.id || groupId;
       if (!groups.length) await connection.execute('INSERT INTO college_referral_groups (id, college_name, event_date) VALUES (?, ?, ?)', [groupId, college, eventDate]);
+      const [existing] = await connection.execute('SELECT id FROM college_referrals WHERE normalized_email = ? AND group_id = ? LIMIT 1 FOR UPDATE', [email, actualGroupId]);
+      if (existing.length) {
+        savedReferralId = existing[0].id;
+        await connection.execute('UPDATE college_referrals SET full_name = ?, contact_number = ?, email = ?, qualification = ?, access_token_hash = ?, access_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR) WHERE id = ?', [name, contact, email, qualification, tokenHash(token), savedReferralId]);
+        await connection.execute('UPDATE college_referral_register SET Student_Name = ?, Contact_Number = ?, Email = ?, Qualification = ?, Access_Token_Hash = ?, Access_Expires_At = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR) WHERE Registration_ID = ?', [name, contact, email, qualification, tokenHash(token), savedReferralId]);
+        return;
+      }
       await connection.execute(`INSERT INTO college_referrals
-        (id, group_id, full_name, contact_number, email, normalized_email, age, course_name, department_name, qualification, password_hash, access_token_hash, access_expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR))`,
-        [referralId, actualGroupId, name, contact, email, email, age, course, department, qualification, passwordHash, tokenHash(token)]);
+        (id, group_id, full_name, contact_number, email, normalized_email, qualification, access_token_hash, access_expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR))`,
+        [savedReferralId, actualGroupId, name, contact, email, email, qualification, tokenHash(token)]);
       await connection.execute(`INSERT INTO college_referral_register
-        (Registration_ID, Group_ID, College, Event_Date, Student_Name, Contact_Number, Email, Age, Course, Department, Qualification, Access_Token_Hash, Access_Expires_At)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR))`,
-        [referralId, actualGroupId, college, eventDate, name, contact, email, age, course, department, qualification, tokenHash(token)]);
+        (Registration_ID, Group_ID, College, Event_Date, Student_Name, Contact_Number, Email, Qualification, Access_Token_Hash, Access_Expires_At)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR))`,
+        [savedReferralId, actualGroupId, college, eventDate, name, contact, email, qualification, tokenHash(token)]);
     });
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') { error.status = 409; error.message = 'This email is already registered for this college session.'; }
     throw error;
   }
-  return { token, student: { id: referralId, name, college, course, department, qualification } };
-}
-
-async function login(emailInput, passwordInput) {
-  await ensureSchema();
-  const email = normalizeEmail(emailInput), password = String(passwordInput || '');
-  const [rows] = await mysqlPool.query(`SELECT r.id, r.full_name, r.email, r.course_name, r.college_name, r.department_name, r.qualification, r.password_hash
-    FROM college_referrals r WHERE r.normalized_email = ? ORDER BY r.created_at DESC LIMIT 1`, [email]);
-  if (!rows.length || !rows[0].password_hash || !(await bcrypt.compare(password, rows[0].password_hash))) {
-    const error = new Error('Email or password is incorrect.'); error.status = 401; throw error;
-  }
-  const student = rows[0], token = crypto.randomBytes(32).toString('hex');
-  await mysqlPool.withTransaction(async connection => {
-    await connection.execute('UPDATE college_referrals SET access_token_hash = ?, access_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR) WHERE id = ?', [tokenHash(token), student.id]);
-    await connection.execute('UPDATE college_referral_register SET Access_Token_Hash = ?, Access_Expires_At = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 12 HOUR) WHERE Registration_ID = ?', [tokenHash(token), student.id]);
-  });
-  return { token, student: { id: student.id, name: student.full_name, college: student.college_name, course: student.course_name, department: student.department_name, qualification: student.qualification } };
+  return { token, student: { id: savedReferralId, name, contact, email, college, qualification } };
 }
 
 async function resolveToken(token) {
   await ensureSchema();
-  const [rows] = await mysqlPool.query(`SELECT r.id, r.full_name, r.email, r.course_name, r.college_name, r.department_name, r.qualification, r.access_expires_at
-    FROM college_referrals r WHERE r.access_token_hash = ? AND r.access_expires_at > UTC_TIMESTAMP() LIMIT 1`, [tokenHash(token)]);
+  const [rows] = await mysqlPool.query(`SELECT r.id, r.full_name AS name, r.contact_number AS contact, r.email, r.qualification, g.college_name AS college, r.access_expires_at
+    FROM college_referrals r JOIN college_referral_groups g ON g.id = r.group_id
+    WHERE r.access_token_hash = ? AND r.access_expires_at > UTC_TIMESTAMP() LIMIT 1`, [tokenHash(token)]);
   return rows[0] || null;
 }
 
@@ -178,10 +171,16 @@ async function assignGroup(groupId, branch, actor) {
   const [result] = await mysqlPool.query('UPDATE college_referral_groups SET assigned_branch = ?, assigned_by_email = ?, assigned_at = UTC_TIMESTAMP() WHERE id = ?', [cleanBranch, normalizeEmail(actor?.email), groupId]);
   if (!result.affectedRows) { const error = new Error('College referral group not found.'); error.status = 404; throw error; }
   await mysqlPool.query('UPDATE college_referral_register SET Assigned_Branch = ?, Assigned_By = ?, Assigned_At = UTC_TIMESTAMP() WHERE Group_ID = ?', [cleanBranch, normalizeEmail(actor?.email), groupId]);
-  const [auditUser] = await mysqlPool.query('SELECT id FROM users WHERE normalized_email = ? LIMIT 1',[normalizeEmail(actor?.email)]);
-  await mysqlPool.query(`INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, details)
-    VALUES (?, ?, 'college_referral_branch_assigned', 'college_referral_group', ?, UTC_TIMESTAMP(), ?)`,
-    [crypto.randomUUID(),auditUser[0]?.id || null,groupId,JSON.stringify({branch:cleanBranch})]);
+  // The legacy archive database may not have the canonical users/audit_events
+  // tables. Assignment itself must still succeed and remain available there.
+  try {
+    const [auditUser] = await mysqlPool.query('SELECT id FROM users WHERE normalized_email = ? LIMIT 1',[normalizeEmail(actor?.email)]);
+    await mysqlPool.query(`INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, details)
+      VALUES (?, ?, 'college_referral_branch_assigned', 'college_referral_group', ?, UTC_TIMESTAMP(), ?)`,
+      [crypto.randomUUID(),auditUser[0]?.id || null,groupId,JSON.stringify({branch:cleanBranch})]);
+  } catch (error) {
+    console.warn('[COLLEGE REFERRALS] Optional assignment audit was skipped:', error.message || error);
+  }
   return { branch: cleanBranch };
 }
 
@@ -201,4 +200,4 @@ async function recordActivity(referral, activityType, score, total, details = {}
   return { id };
 }
 
-module.exports = { ensureSchema, listBranchNames, listGroups, recordActivity, register, login, resolveToken, assignGroup };
+module.exports = { ensureSchema, listBranchNames, listGroups, recordActivity, register, resolveToken, assignGroup };
