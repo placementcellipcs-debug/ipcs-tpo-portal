@@ -12,6 +12,8 @@ export default function CollegeStudentPage() {
   const [answers,setAnswers] = useState({});
   const [score,setScore] = useState(null);
   const [busy,setBusy] = useState(false);
+  const [sessionLoading,setSessionLoading] = useState(() => Boolean(token));
+  const [sessionRetry,setSessionRetry] = useState(0);
   const [notice,setNotice] = useState('');
   const [error,setError] = useState('');
   const [form,setForm] = useState({name:'',contact:'',email:'',college:'',qualification:''});
@@ -21,7 +23,23 @@ export default function CollegeStudentPage() {
     const response = await axios.get(`${API_BASE}/api/public/college/session`,{headers:{'x-college-access-token':currentToken},timeout:20000});
     setStudent(response.data.student);
   },[]);
-  useEffect(() => { if (token) void loadStudent(token).catch(requestError => { setError(requestError.response?.data?.message || 'The session could not be loaded. Please register again to continue.'); setStudent(null); setToken(''); sessionStorage.removeItem(tokenKey); }); },[token,loadStudent]);
+  useEffect(() => {
+    if (!token) { setSessionLoading(false); return undefined; }
+    let active = true;
+    setSessionLoading(true); setError('');
+    void loadStudent(token).catch(requestError => {
+      if (!active) return;
+      setStudent(null);
+      const status = requestError.response?.status;
+      if (status === 401) {
+        setError(requestError.response?.data?.message || 'Your college session expired. Register again to continue.');
+        sessionStorage.removeItem(tokenKey); setToken('');
+      } else {
+        setError(requestError.response?.data?.message || (status ? `The college service returned an error (${status}). Retry in a moment.` : 'Could not connect to the college service. Check your connection and retry.'));
+      }
+    }).finally(() => { if (active) setSessionLoading(false); });
+    return () => { active = false; };
+  },[token,loadStudent,sessionRetry]);
 
   const register = async event => {
     event.preventDefault(); setBusy(true); setError(''); setNotice('');
@@ -60,7 +78,7 @@ export default function CollegeStudentPage() {
     <Link className="college-home-link" to="/">← Back to main page</Link>
     <header className="college-hero"><span className="college-eyebrow">IPCS GLOBAL · COLLEGE CONNECT</span><h1>College Student<br/><span style={{color:'#a99aff'}}>Learning & Placement Hub</span></h1><p>Register once to explore aptitude practice, interactive team activities, GamePal, and placement guidance for college students.</p></header>
     {(error || notice) && <div role={error?'alert':'status'} className={error?'college-error':'college-notice'}>{error || notice}</div>}
-    {!student ? <section className="college-card"><span className="college-eyebrow">QUICK REGISTRATION · NO PASSWORD</span><h2>Start your college session</h2><p className="college-muted">Enter the five details below. You’ll go straight to your college activity hub after registration.</p><form className="college-form" onSubmit={register}>
+    {sessionLoading ? <section className="college-card" role="status"><span className="college-eyebrow">RESTORING YOUR SESSION</span><h2>Connecting to your college hub…</h2><p className="college-muted">Your registration is saved. Please wait while we reconnect.</p></section> : token && !student ? <section className="college-card"><span className="college-eyebrow">COLLEGE SESSION</span><h2>We couldn’t restore your session</h2><p className="college-muted">Your registration token is still saved. Retry the connection, or start a new registration if this device has changed users.</p><div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:18}}><button type="button" className="college-btn" onClick={()=>{setError('');setSessionRetry(value=>value+1);}}>Retry connection</button><button type="button" className="college-btn" style={{background:'#1a2333',border:'1px solid #36435c'}} onClick={()=>{sessionStorage.removeItem(tokenKey);setToken('');setStudent(null);setError('');}}>Start a new registration</button></div></section> : !student ? <section className="college-card"><span className="college-eyebrow">QUICK REGISTRATION · NO PASSWORD</span><h2>Start your college session</h2><p className="college-muted">Enter the five details below. You’ll go straight to your college activity hub after registration.</p><form className="college-form" autoComplete="off" onSubmit={register}>
       {[['name','Full name','text'],['contact','Contact number','tel'],['email','Email address','email'],['college','College name','text']].map(([key,label,type])=><label className="college-field" key={key}>{label}<input required type={type} autoComplete={key==='email'?'email':'on'} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
       <label className="college-field">Qualification<select required value={form.qualification} onChange={e=>setForm({...form,qualification:e.target.value})}><option value="">Select qualification</option><option>Degree</option><option>Diploma</option><option>Other</option></select></label>
       <div className="college-field wide"><button className="college-btn" disabled={busy}>{busy?'Registering…':'Register and open college hub'}</button></div>
