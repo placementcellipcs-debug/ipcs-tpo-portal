@@ -889,34 +889,77 @@ let referralLedgerRowsCachedAt = 0;
 let referralLedgerRowsPromise = null;
 const REFERRAL_LEDGER_CACHE_MS = 15000;
 const referralRecipientCache = new Map();
+let referralMysqlStaffCache = { users: [], cachedAt: 0, pending: null };
 const referralEmailAddress = value => {
   const email = String(value || '').trim().toLowerCase();
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+};
+const mysqlReferralBranchManagerEmail = async wantedBranch => {
+  if (String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() !== 'true') return '';
+  if (Date.now() - referralMysqlStaffCache.cachedAt >= 30000 && !referralMysqlStaffCache.pending) {
+    referralMysqlStaffCache.pending = mysqlAdminUsers.listUsers({})
+      .then(users => {
+        referralMysqlStaffCache = { users, cachedAt: Date.now(), pending: null };
+        return users;
+      })
+      .catch(error => {
+        referralMysqlStaffCache = { users: [], cachedAt: 0, pending: null };
+        throw error;
+      });
+  }
+  const users = referralMysqlStaffCache.pending
+    ? await referralMysqlStaffCache.pending
+    : referralMysqlStaffCache.users;
+  const activeManagers = users.filter(user => {
+    const role = `${user.role || ''} ${user.position || ''}`.toLowerCase();
+    const status = String(user.status || '').trim().toLowerCase();
+    return (status === 'active' || !status) && (/branch\s*manager|\bbm\b/.test(role));
+  });
+  const matchesBranch = user => {
+    const scopes = mysqlAdminUsers.parseList(user.assignedBranches);
+    if (user.sittingBranch) scopes.push(user.sittingBranch);
+    return scopes.some(scope => normalizePlacementText(normalizeBranch(scope)) === wantedBranch);
+  };
+  const exactMatch = activeManagers.find(user => matchesBranch(user) && referralEmailAddress(user.email));
+  if (exactMatch) return referralEmailAddress(exactMatch.email);
+
+  // Some legacy manager profiles are assigned to every branch instead of
+  // listing their territory. Use that only when no branch-specific manager
+  // was found.
+  const allBranchManager = activeManagers.find(user => {
+    const scopes = mysqlAdminUsers.parseList(user.assignedBranches);
+    return scopes.some(scope => ['all', 'all branches'].includes(String(scope).trim().toLowerCase()))
+      && referralEmailAddress(user.email);
+  });
+  return referralEmailAddress(allBranchManager?.email);
 };
 const getReferralBranchRecipient = async (branch, cache) => {
   const wanted = normalizePlacementText(normalizeBranch(branch));
   const cached = referralRecipientCache.get(wanted);
   if (cached && Date.now() - cached.cachedAt < 60000) return cached.email;
   if (useMysqlTpoUserManagement()) {
-    const branches = await mysqlBranches.listBranches();
+    const branches = await mysqlBranches.listBranches().catch(() => []);
     const branchRow = branches.find(row => normalizePlacementText(normalizeBranch(row.branch)) === wanted);
     const configuredEmail = referralEmailAddress(branchRow?.email);
     if (configuredEmail) {
       referralRecipientCache.set(wanted, { email: configuredEmail, cachedAt: Date.now() });
       return configuredEmail;
     }
-    const recipients = await mysqlEvents.eventRecipients({ branch });
-    const recipient = referralEmailAddress(recipients?.branchManager);
-    referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
-    return recipient;
   }
   const branchRow = (cache?.branches || []).find(row => {
     const value = getValByHeader(row, ['branch', 'branchname', 'name']);
     return normalizePlacementText(normalizeBranch(value)) === wanted;
   });
   const recipient = referralEmailAddress(getValByHeader(branchRow, ['email', 'branch email', 'branchmail', 'mailid']))
+    || await mysqlReferralBranchManagerEmail(wanted).catch(error => {
+      console.warn(`[REFERRAL MAIL] Could not resolve the MySQL branch manager for ${branch}:`, error.message);
+      return '';
+    })
+    || (useMysqlTpoUserManagement()
+      ? await mysqlEvents.eventRecipients({ branch }).then(recipients => referralEmailAddress(recipients?.branchManager)).catch(() => '')
+      : '')
     || referralEmailAddress(getBranchManagerEmail(branch));
-  referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
+  if (recipient) referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
   return recipient;
 };
 const referralPeriodKey = date => {
@@ -1062,7 +1105,14 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
     const logRow = ledgerRows.find(row => (row._idempotencyKey || getValByHeader(row, ['idempotencykey'])) === idempotencyKey);
     const status = String(logRow?.Status || getValByHeader(logRow, ['status']) || '').toUpperCase();
     const referralCount = group.students.reduce((total, student) => total + Number(Boolean(student.friend1Name || student.friend1Phone)) + Number(Boolean(student.friend2Name || student.friend2Phone)), 0);
-    const cc = ['ajith@ipcsglobal.com', 'gifty@ipcsglobal.com', 'rakesh@ipcsglobal.com'].filter(email => email !== recipient);
+    const cc = [...new Set([
+      'ajith@ipcsglobal.com',
+      'gifty@ipcsglobal.com',
+      'rakesh@ipcsglobal.com',
+      'arun@ipcsglobal.com',
+      'ubaid@ipcsglobal.com',
+      'arun@ipcsglobal.com',
+    ].map(email => email.toLowerCase()))].filter(email => email !== recipient);
     const subject = `IPCS Global · Monthly referrals · ${group.branch} · ${monthLabel}`;
     const emailHtml = referralMailHtml(group.branch, monthLabel, group.students, referralCount);
     const reviewHash = createHash('sha256').update(JSON.stringify({ recipient, cc, subject, emailHtml })).digest('hex');
