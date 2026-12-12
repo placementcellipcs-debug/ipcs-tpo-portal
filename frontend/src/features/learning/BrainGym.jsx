@@ -39,6 +39,9 @@ const GAMES = [
     color: EXTRA_COLORS[index % EXTRA_COLORS.length],
   })),
 ];
+// Keep the shared-room options aligned with the game IDs accepted by the
+// college room service. The rest of the library remains available solo.
+export const GAMEPAL_GAMES = BASE_GAMES.map(({ id, title }) => ({ id, title }));
 
 const PINPOINTS = [
   { clues: ['Mercury', 'A feather', 'A sprinter', 'A courier', 'Fast'], answer: ['speed', 'fastness', 'quickness'] },
@@ -100,7 +103,7 @@ function oneLetterApart(first, second) {
 }
 function clamp(value, low, high) { return Math.max(low, Math.min(high, value)); }
 
-export default function BrainGym({ academicMode = false, embedded = false, profileId = '', onGameResult }) {
+export default function BrainGym({ academicMode = false, embedded = false, profileId = '', onGameResult, initialGameId = '' }) {
   const navigate = useNavigate();
   const portalUser = useMemo(() => {
     try { return JSON.parse(localStorage.getItem('tpoData') || '{}'); } catch { return {}; }
@@ -124,6 +127,9 @@ export default function BrainGym({ academicMode = false, embedded = false, profi
   const [notice, setNotice] = useState('');
   const [today, setToday] = useState(() => new Date());
   const [staffGameMode, setStaffGameMode] = useState('games');
+  useEffect(() => {
+    if (initialGameId && GAMES.some(item => item.id === initialGameId)) setActiveGame(initialGameId);
+  }, [initialGameId]);
   useEffect(() => { const timer = window.setInterval(() => setToday(new Date()), 60_000); return () => window.clearInterval(timer); }, []);
   const todayKey = localDayKey(today);
   const circuitGames = useMemo(() => targetCircuit(today), [today]);

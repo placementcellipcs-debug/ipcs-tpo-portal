@@ -707,6 +707,12 @@ app.get('/api/public/college/session', collegeReferralControllers.getParticipant
 app.get('/api/public/college/aptitude', collegeReferralControllers.getQuestions);
 app.post('/api/public/college/aptitude/submit', collegeReferralControllers.submitQuestions);
 app.post('/api/public/college/activities/:type/complete', collegeReferralControllers.completeActivity);
+app.get('/api/public/college/gamepal/games', collegeReferralControllers.listCollegeGames);
+app.post('/api/public/college/gamepal/rooms', collegeReferralControllers.createCollegeGameRoom);
+app.get('/api/public/college/gamepal/rooms/:code', collegeReferralControllers.getCollegeGameRoom);
+app.post('/api/public/college/gamepal/rooms/:code/join', collegeReferralControllers.joinCollegeGameRoom);
+app.post('/api/public/college/gamepal/rooms/:code/start', collegeReferralControllers.startCollegeGameRoom);
+app.post('/api/public/college/gamepal/rooms/:code/score', collegeReferralControllers.submitCollegeGameRoomScore);
 app.get('/api/tpo/clients/:id', controllers.getClientById);
 app.post('/api/tpo/clients/update', upload.single('logoFile'), controllers.updateClient);
 app.post('/api/tpo/clients/upload-signed-mou', parseSignedClientMou, controllers.uploadSignedClientMou);

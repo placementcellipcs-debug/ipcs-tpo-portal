@@ -1,5 +1,6 @@
 const collegeService = require('./mysqlCollegeReferralService');
 const assessmentService = require('./mysqlAssessmentAdminService');
+const collegeGameRooms = require('./mysqlCollegeGameRoomService');
 const { isPortalAdmin } = require('./rolePolicy');
 
 const clean = value => String(value ?? '').trim();
@@ -74,6 +75,33 @@ exports.completeActivity = async (req,res) => {
     await collegeService.recordActivity(student,type,1,1,{activity:activityName,response});
     return res.json({success:true,message:'Activity completed. Your participation has been recorded.'});
   } catch (error) { return safeError(res,error,'Activity could not be recorded.'); }
+};
+
+async function collegeGameStudent(req, res) {
+  const student = await collegeService.resolveToken(tokenFrom(req));
+  if (!student) { const error = new Error('This college session has expired. Register again to continue.'); error.status = 401; throw error; }
+  return student;
+}
+exports.listCollegeGames = async (_req,res) => res.json({success:true,games:collegeGameRooms.games});
+exports.createCollegeGameRoom = async (req,res) => {
+  try { const student=await collegeGameStudent(req,res); const room=await collegeGameRooms.createRoom(student,req.body?.gameId); return res.status(201).json({success:true,room}); }
+  catch(error) { return safeError(res,error,'Could not create the GamePal room.'); }
+};
+exports.getCollegeGameRoom = async (req,res) => {
+  try { const student=await collegeGameStudent(req,res); const room=await collegeGameRooms.getRoom(student,req.params.code); return res.json({success:true,room}); }
+  catch(error) { return safeError(res,error,'Could not load the GamePal room.'); }
+};
+exports.joinCollegeGameRoom = async (req,res) => {
+  try { const student=await collegeGameStudent(req,res); const room=await collegeGameRooms.joinRoom(student,req.params.code); return res.json({success:true,room}); }
+  catch(error) { return safeError(res,error,'Could not join the GamePal room.'); }
+};
+exports.startCollegeGameRoom = async (req,res) => {
+  try { const student=await collegeGameStudent(req,res); const room=await collegeGameRooms.startRoom(student,req.params.code); return res.json({success:true,room}); }
+  catch(error) { return safeError(res,error,'Could not start the GamePal room.'); }
+};
+exports.submitCollegeGameRoomScore = async (req,res) => {
+  try { const student=await collegeGameStudent(req,res); const room=await collegeGameRooms.submitScore(student,req.params.code,req.body || {}); return res.json({success:true,room}); }
+  catch(error) { return safeError(res,error,'Could not save this GamePal room score.'); }
 };
 
 exports.listGroups = async (req,res) => {
