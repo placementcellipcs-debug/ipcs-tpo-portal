@@ -479,7 +479,7 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
           provider,
           recipientCount,
           trackedRemaining,
-          appsScriptRemaining,
+          appsScriptRemaining: appScriptRemaining,
         });
         const snapshot = usageSnapshots.get(sender.category);
         if (snapshot) {
@@ -522,7 +522,7 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
         provider: `quota-exhausted:${provider}`,
         recipientCount: 0,
         trackedRemaining: current.trackedRemaining,
-        appsScriptRemaining,
+        appsScriptRemaining: appScriptRemaining,
       });
       if (provider === 'apps-script' && appScriptRemaining !== '' && Number.isFinite(Number(appScriptRemaining))) {
         appsScriptQuotaSnapshots.set(sender.category, {
