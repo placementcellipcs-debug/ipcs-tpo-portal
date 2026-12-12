@@ -341,6 +341,10 @@ function cleanText(value) {
   return String(value || '').trim();
 }
 
+function normalizeAttendanceStudentId(value) {
+  return cleanText(value).toLowerCase().replace(/^ipcs[\s-]*/, '').replace(/[^a-z0-9]/g, '');
+}
+
 function normalizeAttendanceBranch(value) {
   const branch = normalize(value).replace(/branch$/, '');
   return branch.includes('bangalore') ? 'bangalore' : branch;
@@ -643,7 +647,7 @@ exports.getAttendanceRegister = async (req, res) => {
     let sourceType = 'MySQL';
     const dailySheet = '';
     let monthlyRecords = [];
-    const rosterById = new Map(roster.map(student => [cleanText(student.studentId).toLowerCase(), student]));
+    const rosterById = new Map(roster.map(student => [normalizeAttendanceStudentId(student.studentId), student]));
     const attendanceByStudent = new Map();
     const markCode = value => ({
       p: 'P', present: 'P', a: 'A', absent: 'A', late: 'A',
@@ -655,7 +659,7 @@ exports.getAttendanceRegister = async (req, res) => {
         normalizeAttendanceBranch(record.branch) === normalizeAttendanceBranch(branch) &&
         (!course || standardizeAttendanceCourse(record.mainCourse) === standardizeAttendanceCourse(course)))
       .forEach(record => {
-        const student = rosterById.get(cleanText(record.studentId).toLowerCase());
+        const student = rosterById.get(normalizeAttendanceStudentId(record.studentId));
         if (!student) return;
         const day = Number(String(record.date || '').slice(8, 10)) || new Date(record.date).getDate();
         if (day < 1 || day > 31) return;
@@ -685,7 +689,7 @@ exports.getAttendanceRegister = async (req, res) => {
       else rosterByNameCourse.set(key, student);
     }
     for (const record of mysqlMarks) {
-      const student = rosterById.get(cleanText(record.studentId).toLowerCase()) ||
+      const student = rosterById.get(normalizeAttendanceStudentId(record.studentId)) ||
         rosterByNameCourse.get(studentNameCourseKey(record.studentName, record.mainCourse, record.subCourse));
       if (!student) continue;
       const dayNumber = Number(record.date.slice(8, 10));

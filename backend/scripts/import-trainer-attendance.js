@@ -5,6 +5,7 @@ const mysqlPool = require('../src/mysqlPool');
 const attendanceStore = require('../src/mysqlTrainerAttendanceService');
 
 const normalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const normalizeStudentId = value => String(value ?? '').normalize('NFKC').trim().toLowerCase().replace(/^ipcs[\s-]*/, '').replace(/[^a-z0-9]/g, '');
 const read = (row, aliases) => {
   const wanted = new Set(aliases.map(normalize));
   const key = Object.keys(row).find(header => wanted.has(normalize(header)));
@@ -55,6 +56,20 @@ async function main() {
     map.set(key, candidates);
   };
   const uniqueCandidate = candidates => candidates?.size === 1 ? [...candidates.values()][0] : null;
+  const withoutTrailingInitial = value => normalize(value).split(' ').filter(Boolean).filter((token, index, list) => !(index === list.length - 1 && token.length === 1)).join(' ');
+  const candidateByName = (map, name, family) => {
+    const exact = map.get(`${normalize(name)}|${family}`);
+    if (exact) return uniqueCandidate(exact);
+    const base = withoutTrailingInitial(name);
+    if (!base) return null;
+    const matches = new Map();
+    for (const [key, candidates] of map) {
+      const splitAt = key.lastIndexOf('|');
+      if (key.slice(splitAt + 1) !== family || withoutTrailingInitial(key.slice(0, splitAt)) !== base) continue;
+      for (const [identity, profile] of candidates) matches.set(identity, profile);
+    }
+    return uniqueCandidate(matches);
+  };
   for (const row of sourceRows) {
     const profile = {
       studentId: read(row, ['IPCS Roll Number', 'Roll Number', 'Roll No']),
@@ -66,7 +81,7 @@ async function main() {
       email: read(row, ['Email', 'Mail ID']),
       batch: read(row, ['Batch']),
     };
-    if (profile.studentId) studentsByRoll.set(normalize(profile.studentId), profile);
+    if (profile.studentId) studentsByRoll.set(normalizeStudentId(profile.studentId), profile);
     const key = `${normalize(profile.studentName)}|${courseFamily(profile.mainCourse)}`;
     addCandidate(studentsByNameCourse, key, profile);
   }
@@ -79,7 +94,7 @@ async function main() {
       subCourse: read(row, ['Sub Course']),
     };
     if (!profile.studentId || !profile.branch || !profile.mainCourse) continue;
-    const rollKey = `${normalize(profile.studentId)}|${courseFamily(profile.mainCourse)}`;
+    const rollKey = `${normalizeStudentId(profile.studentId)}|${courseFamily(profile.mainCourse)}`;
     const nameKey = `${normalize(profile.studentName)}|${courseFamily(profile.mainCourse)}`;
     addCandidate(archiveByRollCourse, rollKey, profile);
     addCandidate(archiveByNameCourse, nameKey, profile);
@@ -99,13 +114,17 @@ async function main() {
     const course = read(source, ['Course', 'Sub Course']);
     const monthKey = parseMonth(read(source, ['Month & Year', 'Month and Year', 'Month']));
     const family = courseFamily(masterCourse);
-    const dataByRoll = roll && studentsByRoll.get(normalize(roll));
-    const dataByName = uniqueCandidate(studentsByNameCourse.get(`${normalize(name)}|${family}`));
-    const archivedByRoll = roll && uniqueCandidate(archiveByRollCourse.get(`${normalize(roll)}|${family}`));
-    const archivedByName = uniqueCandidate(archiveByNameCourse.get(`${normalize(name)}|${family}`));
+    const dataByRoll = roll && studentsByRoll.get(normalizeStudentId(roll));
+    const dataByName = candidateByName(studentsByNameCourse, name, family);
+    const archivedByRoll = roll && uniqueCandidate(archiveByRollCourse.get(`${normalizeStudentId(roll)}|${family}`));
+    const archivedByName = candidateByName(archiveByNameCourse, name, family);
     const profile = (dataByRoll && (!family || courseFamily(dataByRoll.mainCourse) === family) ? dataByRoll : null)
       || dataByName || archivedByRoll || archivedByName;
-    if (!monthKey || !name || !profile?.branch) { skippedRows++; continue; }
+    if (!monthKey || !name || !profile?.branch) {
+      skippedRows++;
+      if (roll && family && studentsByRoll.get(normalizeStudentId(roll))) ambiguousRows++;
+      continue;
+    }
     if (dataByRoll === profile || dataByName === profile) matchedDataRows++;
     else matchedArchiveRows++;
     const [year, month] = monthKey.split('-').map(Number);

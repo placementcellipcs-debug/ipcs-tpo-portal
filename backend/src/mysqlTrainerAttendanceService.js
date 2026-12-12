@@ -3,6 +3,15 @@ const mysqlPool = require('./mysqlPool');
 
 const text = value => String(value ?? '').normalize('NFKC').trim();
 const normalized = value => text(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const courseFamily = value => {
+  const course = normalized(value);
+  if (course.includes('bms') || course.includes('cctv')) return 'bms and cctv';
+  if (course.includes('automation') || course.includes('plc') || course.includes('scada')) return 'industrial automation';
+  if (course.includes('embed') || course.includes('iot')) return 'embedded and iot';
+  if (course.includes('digital') || course.includes('marketing') || course === 'dm' || course.includes('accdm')) return 'digital marketing';
+  if (course.includes('information technology') || course.includes('python') || course.includes('software') || course.includes('data') || course === 'it') return 'information technology';
+  return course;
+};
 const statusLabels = { P: 'Present', A: 'Absent', H: 'Holiday / leave', HH: 'Half holiday', S: 'Sunday', X: 'No class', AA: 'Approved absence' };
 let readyPromise;
 
@@ -53,7 +62,7 @@ async function listMonth({ branch, course, from, to }) {
             attendance_status, marking_method, verified, verified_by, remarks
      FROM trainer_attendance_records WHERE ${filters.join(' AND ')} ORDER BY attendance_date, student_name`, values,
   );
-  return rows.filter(row => !text(course) || normalized(row.main_course) === normalized(course)).map(row => ({
+  return rows.filter(row => !text(course) || courseFamily(row.main_course) === courseFamily(course)).map(row => ({
     attendanceId: row.attendance_hash,
     studentId: text(row.student_id), studentName: text(row.student_name),
     mainCourse: text(row.main_course), subCourse: text(row.sub_course), branch: text(row.branch),
