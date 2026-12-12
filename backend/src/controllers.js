@@ -504,6 +504,41 @@ const getTpoEmailByName = (tpoName) => {
   return '';
 };
 
+const getResumeTpoEmailByName = async (tpoName) => {
+  const cachedEmail = getTpoEmailByName(tpoName).trim();
+  if (cachedEmail) return cachedEmail;
+  if (!usesSheetTables()) return '';
+
+  const normalizeDirectoryValue = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const targetName = normalizeDirectoryValue(tpoName);
+  if (!targetName) return '';
+
+  for (const tableName of ['Contact', 'User']) {
+    try {
+      const directory = await MysqlSheetArchiveService.records(tableName);
+      const nameIndex = directory.headers.findIndex(header =>
+        ['tponame', 'name', 'placementofficer', 'fullname', 'username'].includes(normalizeDirectoryValue(header))
+      );
+      const emailIndex = directory.headers.findIndex(header =>
+        ['email', 'mailid', 'emailaddress', 'workemail'].includes(normalizeDirectoryValue(header))
+      );
+      if (nameIndex < 0 || emailIndex < 0) continue;
+
+      const matches = [...new Set(directory.rows
+        .filter(row => normalizeDirectoryValue(row[nameIndex]) === targetName)
+        .map(row => String(row[emailIndex] || '').trim())
+        .filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
+      if (matches.length === 1) return matches[0];
+      if (matches.length > 1) {
+        console.warn(`[RESUME DELIVERY] More than one ${tableName} email matched placement officer ${String(tpoName).slice(0, 120)}; checking the next directory.`);
+      }
+    } catch (error) {
+      console.warn(`[RESUME DELIVERY] Could not resolve placement officer from MySQL ${tableName}:`, error.message);
+    }
+  }
+  return '';
+};
+
 const getAssignedTpoEmail = (branch) => {
   return getAssignedTpoEmails(branch)[0] || '';
 };
@@ -8901,7 +8936,10 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
 
     resumeDeliveryMemory.set(getResumeDeliveryReference(jobId), { status: 'sending', at: Date.now() });
 
-    const tpoEmail = getTpoEmailByName(tpoName);
+    const tpoEmail = await getResumeTpoEmailByName(tpoName);
+    if (tpoName && !tpoEmail) {
+      console.warn(`[RESUME DELIVERY] No TPO CC address could be resolved for ${tpoName} (${jobId}).`);
+    }
 
     let tableRows = ''; let attachments = [];
     applicants.forEach((appRow, index) => {
