@@ -48,6 +48,7 @@
 .attendance-source-strip > b { color:#c4d1e4; font-size:.54rem; }
 .attendance-source-strip > i { color:#73849b; font-size:.52rem; font-style:normal; font-weight:500; }.attendance-source-strip > small { margin-left:auto; color:#9daec2; font-size:.52rem; letter-spacing:.08em; }
 .attendance-source-strip > a { display:inline-flex; align-items:center; gap:3px; color:#83dfce; font-size:.52rem; font-weight:800; text-decoration:none; }.attendance-source-strip > a:hover { color:#b3ffec; }
+.attendance-source-empty .attendance-source-led { background:#f3bd72; box-shadow:0 0 11px rgba(243,189,114,.4); }.attendance-source-empty > b { color:#f2c889; }
 .attendance-feedback { display:flex; align-items:center; gap:8px; margin:12px 17px 0; padding:9px 11px; border:1px solid; border-radius:10px; font-size:.65rem; }
 .attendance-feedback.error { border-color:rgba(240,119,131,.28); color:#ffb8bf; background:rgba(111,38,54,.2); }.attendance-feedback.success { border-color:rgba(93,205,151,.26); color:#9de8bb; background:rgba(34,115,73,.17); }
 .attendance-loading,.attendance-empty { display:flex; min-height:220px; flex-direction:column; align-items:center; justify-content:center; gap:11px; color:#91a1b7; font-size:.68rem; }

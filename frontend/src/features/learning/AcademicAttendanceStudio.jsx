@@ -177,7 +177,7 @@ export default function AcademicAttendanceStudio() {
         <AcademicTopNav title="Attendance & progress" subtitle="Mark a day, follow each learner’s syllabus, and review the monthly register in one connected workspace." statLabel="Assigned learners" statValue={register?.students?.length || 0} />
 
         <section className="attendance-command-bar">
-          <div className="attendance-command-copy"><span><CalendarCheck size={15} weight="fill" /> TRAINER REGISTER</span><h2>{register?.monthLabel || MONTHS[month - 1]} <em>{year}</em></h2><p>{branch || 'Branch'} <i /> {course || 'Course'} <i /> Attendance marks are saved in the portal’s MySQL database.</p></div>
+          <div className="attendance-command-copy"><span><CalendarCheck size={15} weight="fill" /> TRAINER REGISTER</span><h2>{MONTHS[month - 1]} <em>{year}</em></h2><p>{branch || 'Branch'} <i /> {course || 'Course'} <i /> {register?.markCount ? `${register.markCount.toLocaleString()} attendance marks saved in MySQL.` : 'No attendance marks have been saved for this month yet.'}</p></div>
           <div className="attendance-command-filters">
             <label><small>BRANCH</small><select value={branch} onChange={event => setBranch(event.target.value)}>{branchOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>
             <label><small>COURSE</small><select value={course} onChange={event => setCourse(event.target.value)}>{courseOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>
@@ -208,7 +208,7 @@ export default function AcademicAttendanceStudio() {
             </div>
           </div>
 
-          <div className="attendance-source-strip"><span className="attendance-source-led" /><span>DATABASE</span><b>MySQL · trainer attendance</b><small>{selectedDate}</small></div>
+          <div className={`attendance-source-strip${register?.markCount ? '' : ' attendance-source-empty'}`}><span className="attendance-source-led" /><span>DATABASE</span><b>{register?.markCount ? `MySQL · ${register.markCount.toLocaleString()} saved marks` : 'No MySQL attendance marks for this month'}</b><small>{selectedDate}</small></div>
           {error && <div className="attendance-feedback error" role="alert">{error}</div>}
           {notice && <div className="attendance-feedback success" role="status"><CheckCircle size={16} />{notice}</div>}
 
@@ -238,7 +238,7 @@ export default function AcademicAttendanceStudio() {
             </tbody></table></div>
           )}
 
-          <footer className="attendance-ledger-foot"><div className="attendance-legend">{MARKS.map(item => <span key={item.code}><i className={`mark-${item.tone}`}>{item.code}</i>{item.label}</span>)}</div><small>{register?.students?.length || 0} learners · {register?.monthLabel || MONTHS[month - 1]} {year}</small></footer>
+          <footer className="attendance-ledger-foot"><div className="attendance-legend">{MARKS.map(item => <span key={item.code}><i className={`mark-${item.tone}`}>{item.code}</i>{item.label}</span>)}</div><small>{register?.students?.length || 0} learners · {MONTHS[month - 1]} {year}</small></footer>
         </section>
       </main>
 

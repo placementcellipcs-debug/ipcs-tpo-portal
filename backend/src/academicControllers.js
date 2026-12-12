@@ -727,11 +727,12 @@ exports.getAttendanceRegister = async (req, res) => {
       standardizeAttendanceCourse(topic.mainCourse) === standardizeAttendanceCourse(course || req.portalUser?.assignedCourse || req.portalUser?.department) &&
       (!topic.branch || normalizeAttendanceBranch(topic.branch) === normalizeAttendanceBranch(branch))
     );
+    const markCount = monthlyRecords.reduce((count, record) => count + Object.values(record.dayMarks || {}).filter(Boolean).length, 0);
     res.json({
       success: true, branch, course, month: String(month).padStart(2, '0'), year, monthKey: requestedKey,
       monthLabel: monthYearLabel(requestedKey), daysInMonth,
       sourceSheet, dailySheet, sourceWorkbookTitle, sourceType, sourceUrl: '',
-      canMark: true, students, topics,
+      canMark: true, students, topics, markCount,
       summary: {
         total: students.length,
         present: students.reduce((sum, student) => sum + (student.monthlyAttendance?.present || 0), 0),

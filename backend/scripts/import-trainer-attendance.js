@@ -16,6 +16,15 @@ const parseMonth = value => {
   if (Number.isNaN(date.getTime())) return '';
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 };
+const courseFamily = value => {
+  const text = normalize(value);
+  if (text.includes('embedded') || text === 'esiot') return 'embedded';
+  if (text.includes('industrial automation') || text === 'ia') return 'automation';
+  if (text.includes('bms') || text.includes('cctv')) return 'bms';
+  if (text.includes('digital marketing')) return 'marketing';
+  if (text === 'it' || text.includes('information technology')) return 'it';
+  return '';
+};
 
 async function main() {
   const sourcePath = process.argv[2];
@@ -34,28 +43,54 @@ async function main() {
   });
 
   const [sourceRows] = await mysqlPool.query('SELECT * FROM `Data`');
+  const [archiveRows] = await mysqlPool.query('SELECT `Student ID`, `Student Name`, `Main Course`, `Sub Course`, `Branch` FROM `Attendance` WHERE `Student ID` IS NOT NULL AND `Student Name` IS NOT NULL');
   const studentsByRoll = new Map();
   const studentsByNameCourse = new Map();
+  const archiveByRollCourse = new Map();
+  const archiveByNameCourse = new Map();
+  const addCandidate = (map, key, profile) => {
+    if (!key) return;
+    const candidates = map.get(key) || new Map();
+    candidates.set(`${normalize(profile.studentId)}|${normalize(profile.branch)}|${normalize(profile.mainCourse)}`, profile);
+    map.set(key, candidates);
+  };
+  const uniqueCandidate = candidates => candidates?.size === 1 ? [...candidates.values()][0] : null;
   for (const row of sourceRows) {
     const profile = {
       studentId: read(row, ['IPCS Roll Number', 'Roll Number', 'Roll No']),
       studentName: read(row, ['Student Name', 'Name']),
       branch: read(row, ['Branch', 'Sitting Branch']),
-      mainCourse: read(row, ['Master Course', 'Main Course', 'Department', 'Course']),
-      subCourse: read(row, ['Course', 'Sub Course', 'Specialization']),
+      mainCourse: read(row, ['Master Course', 'Main Course', 'Department']) || read(row, ['Course']),
+      subCourse: read(row, ['Sub Course', 'Specialization']),
       phone: read(row, ['Phone', 'Mobile Number']),
       email: read(row, ['Email', 'Mail ID']),
       batch: read(row, ['Batch']),
     };
     if (profile.studentId) studentsByRoll.set(normalize(profile.studentId), profile);
-    const nameCourse = `${normalize(profile.studentName)}|${normalize(profile.mainCourse)}|${normalize(profile.subCourse)}`;
-    if (profile.studentName && !studentsByNameCourse.has(nameCourse)) studentsByNameCourse.set(nameCourse, profile);
-    else if (profile.studentName) studentsByNameCourse.set(nameCourse, null);
+    const key = `${normalize(profile.studentName)}|${courseFamily(profile.mainCourse)}`;
+    addCandidate(studentsByNameCourse, key, profile);
+  }
+  for (const row of archiveRows) {
+    const profile = {
+      studentId: read(row, ['Student ID']),
+      studentName: read(row, ['Student Name']),
+      branch: read(row, ['Branch']),
+      mainCourse: read(row, ['Main Course']),
+      subCourse: read(row, ['Sub Course']),
+    };
+    if (!profile.studentId || !profile.branch || !profile.mainCourse) continue;
+    const rollKey = `${normalize(profile.studentId)}|${courseFamily(profile.mainCourse)}`;
+    const nameKey = `${normalize(profile.studentName)}|${courseFamily(profile.mainCourse)}`;
+    addCandidate(archiveByRollCourse, rollKey, profile);
+    addCandidate(archiveByNameCourse, nameKey, profile);
   }
 
   const payload = [];
   let skippedRows = 0;
   let skippedMarks = 0;
+  let matchedDataRows = 0;
+  let matchedArchiveRows = 0;
+  let ambiguousRows = 0;
   const allowed = new Set(['P', 'A', 'H', 'HH', 'S', 'X', 'AA']);
   for (const source of dataRows) {
     const roll = read(source, ['IPCS Roll Number', 'Roll Number', 'Roll No']);
@@ -63,8 +98,16 @@ async function main() {
     const masterCourse = read(source, ['Master Course', 'Main Course']);
     const course = read(source, ['Course', 'Sub Course']);
     const monthKey = parseMonth(read(source, ['Month & Year', 'Month and Year', 'Month']));
-    const profile = (roll && studentsByRoll.get(normalize(roll))) || studentsByNameCourse.get(`${normalize(name)}|${normalize(masterCourse)}|${normalize(course)}`);
+    const family = courseFamily(masterCourse);
+    const dataByRoll = roll && studentsByRoll.get(normalize(roll));
+    const dataByName = uniqueCandidate(studentsByNameCourse.get(`${normalize(name)}|${family}`));
+    const archivedByRoll = roll && uniqueCandidate(archiveByRollCourse.get(`${normalize(roll)}|${family}`));
+    const archivedByName = uniqueCandidate(archiveByNameCourse.get(`${normalize(name)}|${family}`));
+    const profile = (dataByRoll && (!family || courseFamily(dataByRoll.mainCourse) === family) ? dataByRoll : null)
+      || dataByName || archivedByRoll || archivedByName;
     if (!monthKey || !name || !profile?.branch) { skippedRows++; continue; }
+    if (dataByRoll === profile || dataByName === profile) matchedDataRows++;
+    else matchedArchiveRows++;
     const [year, month] = monthKey.split('-').map(Number);
     const dayCount = new Date(year, month, 0).getDate();
     for (let day = 1; day <= dayCount; day++) {
@@ -76,7 +119,7 @@ async function main() {
       payload.push({
         studentId: roll || profile.studentId || `${name}:${masterCourse}:${course}`,
         studentName: name,
-        mainCourse: masterCourse || profile.mainCourse,
+        mainCourse: profile.mainCourse || masterCourse,
         subCourse: course || profile.subCourse,
         branch: profile.branch,
         date,
@@ -98,10 +141,13 @@ async function main() {
 
   const batchSize = 500;
   let imported = 0;
-  for (let start = 0; start < payload.length; start += batchSize) {
-    imported += await attendanceStore.importRecords(payload.slice(start, start + batchSize));
+  const dryRun = process.argv.includes('--dry-run');
+  if (!dryRun) {
+    for (let start = 0; start < payload.length; start += batchSize) {
+      imported += await attendanceStore.importRecords(payload.slice(start, start + batchSize));
+    }
   }
-  console.log(JSON.stringify({ sourceRows: dataRows.length, importedMarks: imported, skippedRows, skippedMarks }, null, 2));
+  console.log(JSON.stringify({ sourceRows: dataRows.length, matchedDataRows, matchedArchiveRows, eligibleMarks: payload.length, importedMarks: imported, skippedRows, ambiguousRows, skippedMarks, dryRun }, null, 2));
 }
 
 main().catch(error => {
