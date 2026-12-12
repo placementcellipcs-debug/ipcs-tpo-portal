@@ -9,9 +9,6 @@ const tokenKey = 'ipcs:college-session-token';
 export default function CollegeStudentPage() {
   const [token,setToken] = useState(() => { try { return sessionStorage.getItem(tokenKey) || ''; } catch { return ''; } });
   const [student,setStudent] = useState(null);
-  const [questions,setQuestions] = useState([]);
-  const [answers,setAnswers] = useState({});
-  const [score,setScore] = useState(null);
   const [busy,setBusy] = useState(false);
   const [sessionLoading,setSessionLoading] = useState(() => Boolean(token));
   const [sessionRetry,setSessionRetry] = useState(0);
@@ -50,18 +47,6 @@ export default function CollegeStudentPage() {
     } catch (requestError) { setError(requestError.response?.data?.message || 'Registration could not be saved. Try again.'); }
     finally { setBusy(false); }
   };
-  const beginAptitude = async () => {
-    setBusy(true); setError(''); setNotice(''); setScore(null);
-    try { const response=await axios.get(`${API_BASE}/api/public/college/aptitude`,{headers,timeout:20000}); setQuestions(response.data.questions || []); if (!response.data.questions?.length) setNotice('No aptitude questions are available yet. Please contact the IPCS team.'); }
-    catch(requestError) { if (requestError.response?.status === 401) { sessionStorage.removeItem(tokenKey); setToken(''); setStudent(null); } setError(requestError.response?.data?.message || 'Could not load the aptitude test.'); }
-    finally { setBusy(false); }
-  };
-  const submitAptitude = async event => {
-    event.preventDefault(); setBusy(true); setError('');
-    try { const response=await axios.post(`${API_BASE}/api/public/college/aptitude/submit`,{answers},{headers,timeout:20000}); setScore(response.data); setNotice('Your aptitude result has been saved.'); }
-    catch(requestError) { if (requestError.response?.status === 401) { sessionStorage.removeItem(tokenKey); setToken(''); setStudent(null); } setError(requestError.response?.data?.message || 'Could not save your result.'); }
-    finally { setBusy(false); }
-  };
   const saveGameResult = async result => {
     setError('');
     try {
@@ -84,9 +69,9 @@ export default function CollegeStudentPage() {
       <label className="college-field">Qualification<select required value={form.qualification} onChange={e=>setForm({...form,qualification:e.target.value})}><option value="">Select qualification</option><option>Degree</option><option>Diploma</option><option>Other</option></select></label>
       <div className="college-field wide"><button className="college-btn" disabled={busy}>{busy?'Registering…':'Register and open college hub'}</button></div>
     </form></section> : <>
-      <section className="college-card"><button className="college-exit" onClick={()=>{sessionStorage.removeItem(tokenKey);setToken('');setStudent(null);setQuestions([]);setScore(null);}}>Start a new registration</button><span className="college-eyebrow">YOUR COLLEGE HUB</span><h2>Welcome, {student.name}</h2><p className="college-muted">{student.college} · {student.qualification} · Your registration is ready.</p></section>
+      <section className="college-card"><button className="college-exit" onClick={()=>{sessionStorage.removeItem(tokenKey);setToken('');setStudent(null);}}>Start a new registration</button><span className="college-eyebrow">YOUR COLLEGE HUB</span><h2>Welcome, {student.name}</h2><p className="college-muted">{student.college} · {student.qualification} · Your registration is ready.</p></section>
       <section className="college-card"><span className="college-eyebrow">YOUR NEXT STEPS</span><h2>Explore placement preparation</h2><p className="college-muted">IPCS visits colleges to connect students with career guidance and employment opportunities. Join seminars, aptitude practice, teamwork activities, and referral events to prepare for the next step in your career.</p><div className="college-info-grid"><article className="college-info"><h3>Placement activities</h3><p>Take part in campus placement seminars, career readiness sessions, and guidance about hiring opportunities.</p></article><article className="college-info"><h3>Aptitude practice</h3><p>Build confidence in quantitative, verbal, and logical reasoning with short practice tests.</p></article><article className="college-info"><h3>Referrals & teamwork</h3><p>Connect with the IPCS branch team and join interactive group challenges designed for collaboration.</p></article></div></section>
-      <section className="college-card"><h2>Aptitude practice</h2><p className="college-muted">Take a short aptitude test. Your result is recorded for this college session.</p>{!questions.length ? <button className="college-btn" disabled={busy} onClick={beginAptitude}>{busy?'Loading…':'Open aptitude test'}</button> : <form className="college-quiz" onSubmit={submitAptitude}>{questions.map(q=><article className="college-question" key={q.id}><p>{q.question}</p>{[['A',q.optA],['B',q.optB],['C',q.optC],['D',q.optD]].filter(([,value])=>value).map(([letter,value])=><label className="college-option" key={letter}><input type="radio" name={q.id} checked={answers[q.id]===letter} onChange={()=>setAnswers({...answers,[q.id]:letter})}/>{letter}. {value}</label>)}</article>)}<button className="college-btn" disabled={busy}>{busy?'Saving…':'Submit aptitude test'}</button></form>}{score&&<p className="college-result">Score: {score.score}/{score.total} · {score.percentage}%</p>}</section>
+      <section className="college-card"><span className="college-eyebrow">READY WHEN YOU ARE</span><h2>Aptitude practice</h2><p className="college-muted">Take the test in a focused space with one clear question at a time. Your result is saved with this college registration.</p><Link className="college-btn college-aptitude-link" style={{display:'inline-flex',alignItems:'center',gap:8,textDecoration:'none',marginTop:10}} to="/college/aptitude">Start aptitude test <span aria-hidden="true">→</span></Link></section>
       <section className="college-card college-gamepal"><span className="college-eyebrow">IPCS GAMEPAL</span><h2>Games, progress, and daily challenges</h2><p className="college-muted">Play the GamePal games students already know. Your scores are saved with this college registration.</p><BrainGym key={student.id} embedded profileId={student.id} onGameResult={saveGameResult}/></section>
       <CollegeGameRooms student={student}/>
     </>}

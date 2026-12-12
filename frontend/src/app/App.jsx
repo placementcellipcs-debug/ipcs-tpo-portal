@@ -61,6 +61,7 @@ const HiringInquiries = lazyRoute(() => import('../features/admin/HiringInquirie
 const CorporateMailbox = lazyRoute(() => import('../features/admin/CorporateMailbox'));
 const PublicSitePage = lazyRoute(() => import('../features/public/PublicSitePage'));
 const CollegeStudentPage = lazyRoute(() => import('../features/public/CollegeStudentPage'));
+const CollegeAptitudePage = lazyRoute(() => import('../features/public/CollegeAptitudePage'));
 
 // Standalone Asset Management workspace
 const AssetList = lazyRoute(() => import('../features/assets/AssetList'));
@@ -260,6 +261,7 @@ function RoutedContent() {
         <Route path="/updates" element={<PublicSitePage page="updates" />} />
         <Route path="/college" element={<CollegeStudentPage />} />
         <Route path="/college/login" element={<CollegeStudentPage />} />
+        <Route path="/college/aptitude" element={<CollegeAptitudePage />} />
         <Route path="/openings" element={<PublicSitePage page="openings" />} />
         <Route path="/recruiter" element={<Navigate to="/placements#recruiter-partnerships" replace />} />
         <Route path="/dashboard" element={<TrainerDashboardRoute />} />
