@@ -22,7 +22,7 @@ import StudentLookupStatus, { useStudentLookup } from './StudentLookup';
 
 const TILE_COLORS = ['#3b82f6', 'var(--accent-primary)', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#0ea5e9', '#f43f5e'];
 const MANUAL_PLACEMENT_STUDENT_FIELDS = {
-  name: 'name', roll: 'roll', email: 'email', phone: 'phone', course: 'course', branch: 'branch'
+  name: 'name', roll: 'roll', email: 'email', phone: 'phone', course: 'course', branch: 'branch', resume: 'resume'
 };
 
 const readTpoData = () => {
@@ -157,9 +157,14 @@ export default function PlacedStudents() {
   const [editForm, setEditForm] = useState({});
   const [editClassificationSuggestion, setEditClassificationSuggestion] = useState(null);
   const [addClassificationSuggestion, setAddClassificationSuggestion] = useState(null);
+  const [placementBranches, setPlacementBranches] = useState([]);
+  const [placementCcOptions, setPlacementCcOptions] = useState([]);
+  const [placementCcManager, setPlacementCcManager] = useState('');
+  const [placementCcLoading, setPlacementCcLoading] = useState(false);
   const [addForm, setAddForm] = useState({ 
     name: '', phone: '', email: '', roll: '', course: 'Industrial Automation', branch: '', 
-    company: '', position: '', placementLocation: '', status: 'Placed', remarks: '',
+    company: '', position: '', placementLocation: '', status: 'Placed', remarks: '', resume: '',
+    branchManagerCcBranch: '', selectedCcEmails: [],
     datePlaced: getTodayPortalDateInput(), packageLpa: '', joiningStatus: 'Joined', offerLetterFile: null
   });
   const studentLookup = useStudentLookup({
@@ -168,6 +173,24 @@ export default function PlacedStudents() {
     fields: MANUAL_PLACEMENT_STUDENT_FIELDS,
     transformStudent: normalizePlacementLookupStudent
   });
+  useEffect(() => {
+    if (!isAddModalOpen || !canEditPlacement) return;
+    axios.get(`${API_BASE}/api/tpo/interview-recipients`).then(response => {
+      if (response.data?.success) setPlacementBranches(Array.isArray(response.data.branches) ? response.data.branches : []);
+    }).catch(() => setPlacementBranches([]));
+  }, [isAddModalOpen, canEditPlacement]);
+  const loadPlacementCc = branch => {
+    setAddForm(current => ({ ...current, branchManagerCcBranch: branch, selectedCcEmails: [] }));
+    setPlacementCcOptions([]);
+    setPlacementCcManager('');
+    if (!branch) return;
+    setPlacementCcLoading(true);
+    axios.get(`${API_BASE}/api/tpo/interview-recipients`, { params: { branch } }).then(response => {
+      if (!response.data?.success) throw new Error(response.data?.message || 'Could not load staff CC choices.');
+      setPlacementCcOptions(Array.isArray(response.data.recipients) ? response.data.recipients : []);
+      setPlacementCcManager(String(response.data.managerEmail || ''));
+    }).catch(() => setPlacementCcOptions([])).finally(() => setPlacementCcLoading(false));
+  };
 
   useEffect(() => {
     if (!isEditModalOpen && !isAddModalOpen) return undefined;
@@ -530,6 +553,7 @@ export default function PlacedStudents() {
         name: addForm.name,
         phone: addForm.phone,
         email: addForm.email,
+        resume: addForm.resume,
         roll: addForm.roll,
         course: addForm.course,
         branch: addForm.branch,
@@ -541,7 +565,10 @@ export default function PlacedStudents() {
         datePlaced: addForm.datePlaced,
         packageLpa: addForm.packageLpa,
         joiningStatus: addForm.joiningStatus,
-        ...(selectedInternationalChoice === undefined ? {} : { isInternationalPlacement: selectedInternationalChoice })
+        ...(selectedInternationalChoice === undefined ? {} : { isInternationalPlacement: selectedInternationalChoice }),
+        selectedCcEmails: addForm.selectedCcEmails || [],
+        branchManagerCcBranch: addForm.branchManagerCcBranch || '',
+        currentUserEmail: tpoData?.email || ''
       };
       formData.append('appData', JSON.stringify(appData));
       if (addForm.offerLetterFile) formData.append('offerLetterFile', addForm.offerLetterFile);
@@ -549,7 +576,7 @@ export default function PlacedStudents() {
       const response = await axios.post(`${API_BASE}/api/tpo/applications/add`, formData, { headers: { 'Content-Type': 'multipart/form-data' }});
       if (!response.data?.success) throw new Error(response.data?.message || 'The placement could not be added.');
       setIsAddModalOpen(false);
-      setAddForm({ name: '', phone: '', email: '', roll: '', course: 'Industrial Automation', branch: '', company: '', position: '', placementLocation: '', status: 'Placed', remarks: '', datePlaced: getTodayPortalDateInput(), packageLpa: '', joiningStatus: 'Joined', offerLetterFile: null });
+      setAddForm({ name: '', phone: '', email: '', roll: '', course: 'Industrial Automation', branch: '', company: '', position: '', placementLocation: '', status: 'Placed', remarks: '', resume: '', branchManagerCcBranch: '', selectedCcEmails: [], datePlaced: getTodayPortalDateInput(), packageLpa: '', joiningStatus: 'Joined', offerLetterFile: null });
       if (response.data.warning) alert(`Placement added. ${response.data.warning}`);
       fetchData();
     } catch (error) {
@@ -906,6 +933,7 @@ export default function PlacedStudents() {
                 </select>
               </div>
               <div><label className="data-label">Branch</label><input type="text" className="sleek-input" style={{ width: '100%' }} value={addForm.branch} onChange={e=>setAddForm({...addForm, branch: e.target.value})} /></div>
+              <div style={{ gridColumn: '1 / -1' }}><label className="data-label">Resume link</label><input type="url" className="sleek-input" style={{ width: '100%' }} placeholder="Filled from the MySQL student register when available" value={addForm.resume || ''} onChange={e=>setAddForm({...addForm, resume: e.target.value})} /></div>
             </div>
             <StudentLookupStatus lookup={studentLookup.lookup} onSelect={studentLookup.selectStudent} />
 
@@ -929,6 +957,13 @@ export default function PlacedStudents() {
               <div><label className="data-label">Upload Offer Letter</label><input type="file" className="sleek-input" style={{ width: '100%', padding: '6px' }} onChange={e=>setAddForm({...addForm, offerLetterFile: e.target.files[0]})} /></div>
             </div>
             <PlacementClassificationGuide suggestion={addClassificationSuggestion} selectedStatus={addForm.joiningStatus} />
+
+            <section style={{ margin: '18px 0', padding: '14px', border: '1px solid rgba(56,189,248,.22)', borderRadius: '12px', background: 'rgba(8,18,33,.55)' }}>
+              <strong style={{ display: 'block', color: '#a5f3fc', marginBottom: 8 }}>Email CC recipients</strong>
+              <label className="data-label" style={{ display: 'block' }}>Branch manager<select className="sleek-select" style={{ display: 'block', width: '100%', marginTop: 5 }} value={addForm.branchManagerCcBranch || ''} onChange={event => loadPlacementCc(event.target.value)}><option value="">No branch manager CC</option>{placementBranches.map(option => <option key={option.branch} value={option.branch}>{option.branch}</option>)}</select></label>
+              <small style={{ display: 'block', color: '#94a3b8', margin: '7px 0' }}>{placementCcLoading ? 'Loading MySQL staff list…' : placementCcManager ? `Branch manager CC: ${placementCcManager}` : addForm.branchManagerCcBranch ? 'No manager email was found for this branch.' : 'Choose the branch whose manager should receive a copy.'}</small>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 7 }}>{placementCcOptions.filter(option => !/branch manager/i.test(option.role)).map(option => <label key={option.email} style={{ display: 'flex', alignItems: 'flex-start', gap: 7, padding: 8, border: '1px solid rgba(148,163,184,.16)', borderRadius: 8, cursor: 'pointer' }}><input type="checkbox" checked={(addForm.selectedCcEmails || []).includes(option.email)} onChange={event => setAddForm(current => ({ ...current, selectedCcEmails: event.target.checked ? [...(current.selectedCcEmails || []), option.email] : (current.selectedCcEmails || []).filter(email => email !== option.email) }))} /><span>{option.name}<small style={{ display: 'block', color: '#94a3b8', overflowWrap: 'anywhere' }}>{option.email}</small></span></label>)}</div>
+            </section>
 
             <div style={{ marginBottom: '1.5rem' }}>
               <label className="data-label">Remarks</label>

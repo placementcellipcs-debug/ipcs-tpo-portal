@@ -6,21 +6,11 @@ import {
   Trophy, UserList, Clock, MapPin, CalendarBlank, WarningCircle, WhatsappLogo, FilePdf
 } from '@phosphor-icons/react';
 import Layout from '../../layouts/Layout';
-import InternationalPlacementPrompt from '../../components/InternationalPlacementPrompt';
-import { PortalToast } from '../../components/PortalFeedback';
 import { API_BASE } from '../../services/apiConfig';
 import { formatPortalDate, parsePortalDateTime } from '../../utils/dateFormat';
 
 const parseDate = dStr => parsePortalDateTime(dStr)?.getTime() || 0;
-const isPlacedDriveStatus = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '').startsWith('placed');
-
 export default function PlacementDrives() {
-  const tpoDataStr = localStorage.getItem('tpoData');
-  const tpoData = tpoDataStr ? JSON.parse(tpoDataStr) : null;
-  const userRole = String(tpoData?.role || '').toUpperCase();
-  const isSuperAdmin = tpoData?.accessType === 'superadmin' || userRole.includes('ADMIN') || ['GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(userRole);
-  const isBranchManager = userRole === 'BM' || userRole.includes('BRANCH MANAGER');
-
   const [drives, setDrives] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedDrive, setSelectedDrive] = useState(null);
@@ -29,10 +19,6 @@ export default function PlacementDrives() {
   const [activeMasterTab, setActiveMasterTab] = useState('upcoming'); 
   const [activeInterestTab, setActiveInterestTab] = useState('interested'); 
   
-  const [savingRow, setSavingRow] = useState(null);
-  const [internationalPrompt, setInternationalPrompt] = useState(null);
-  const [toast, setToast] = useState(null);
-
   const fetchDrives = async () => {
     try {
       setLoading(true);
@@ -45,49 +31,6 @@ export default function PlacementDrives() {
   };
 
   useEffect(() => { fetchDrives(); }, []);
-
-  const canEditDrive = (drive) => {
-    if (isSuperAdmin) return true;
-    if (isBranchManager) return true;
-    if (!tpoData || !tpoData.name) return false;
-    if (!drive.driveTpo) return false;
-    
-    const myName = String(tpoData.name).toLowerCase().trim();
-    const driveOwner = String(drive.driveTpo).toLowerCase().trim();
-    return myName !== '' && myName === driveOwner;
-  };
-
-  const updateStudentStatus = async (student, newStatus, internationalChoice) => {
-    const rowNumber = student.rowNumber;
-    const hasSavedInternationalChoice = ['yes', 'no'].includes(String(student.isInternationalPlacement || '').trim().toLowerCase());
-    if (isPlacedDriveStatus(newStatus) && internationalChoice === undefined
-      && (!isPlacedDriveStatus(student.studentStatus) || !hasSavedInternationalChoice)) {
-      setInternationalPrompt({ student, newStatus });
-      return;
-    }
-    setSavingRow(rowNumber);
-    try {
-      const res = await axios.post(`${API_BASE}/api/tpo/drives/update`, { rowNumber, studentStatus: newStatus, isInternationalPlacement: internationalChoice });
-      if (!res.data?.success) throw new Error(res.data?.message || 'The drive status could not be saved.');
-      setDrives(previous => previous.map(d => d.rowNumber === rowNumber ? { ...d, studentStatus: newStatus, ...(internationalChoice === undefined ? {} : { isInternationalPlacement: internationalChoice ? 'Yes' : 'No' }) } : d));
-      if (selectedDrive) {
-        setSelectedDrive(prev => ({
-          ...prev,
-          applicants: prev.applicants.map(a => a.rowNumber === rowNumber ? { ...a, studentStatus: newStatus, ...(internationalChoice === undefined ? {} : { isInternationalPlacement: internationalChoice ? 'Yes' : 'No' }) } : a)
-        }));
-      }
-      setToast({
-        type: res.data.warning ? 'info' : 'success',
-        title: isPlacedDriveStatus(newStatus) ? 'Placement status saved' : 'Drive status saved',
-        message: res.data.warning || (isPlacedDriveStatus(newStatus)
-          ? 'Placement was synced to the TPO log, student directory, and placed-student register.'
-          : 'The student’s placement-drive status was saved.')
-      });
-    } catch (error) {
-      setToast({ type: 'error', title: 'Status could not be saved', message: error.response?.data?.message || error.message || 'Failed to update status.' });
-    }
-    finally { setSavingRow(null); }
-  };
 
   // Group and sort drives
   const groupedDrives = {};
@@ -168,7 +111,7 @@ export default function PlacementDrives() {
                 <h1 style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <IdentificationCard color="var(--accent-primary)" weight="fill" /> Placement Drives Master
                 </h1>
-                <p>Select an active drive below to track applicant attendance, update outcomes, and view analytics.</p>
+                <p>Select a drive to view its applicants, attendance details, outcomes, and analytics.</p>
               </div>
             </div>
 
@@ -392,54 +335,7 @@ export default function PlacementDrives() {
                           )}
                         </div>
 
-                        {savingRow === app.rowNumber ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-primary)', fontWeight: 'bold' }}>
-                            <CircleNotch size={24} className="ph-spin" /> Updating...
-                          </div>
-                        ) : (
-                          <>
-                          <select 
-                            className="premium-select" 
-                            style={{ 
-                              width: '100%', 
-                              maxWidth: '220px',
-                              background: bgAlpha,
-                              color: statColor,
-                              border: `1px solid ${statColor}`,
-                              fontWeight: 'bold',
-                              opacity: canEditDrive(selectedDrive) ? 1 : 0.6,
-                              cursor: canEditDrive(selectedDrive) ? 'pointer' : 'not-allowed'
-                            }} 
-                            value={currStat} 
-                            onChange={(e) => updateStudentStatus(app, e.target.value)}
-                            disabled={!canEditDrive(selectedDrive)}
-                          >
-                            <option style={{ color: '#fff' }} value="Pending / Unknown">Pending / Unknown</option>
-                            <option style={{ color: '#fff' }} value="Interview Attended">Interview Attended</option>
-                            <option style={{ color: '#fff' }} value="Interview Not Attended">Interview Not Attended</option>
-                            <option style={{ color: '#fff' }} value="Placed / Got Offer">Placed / Got Offer</option>
-                            <option style={{ color: '#fff' }} value="Offer Rejected">Offer Rejected</option>
-                            <option style={{ color: '#fff' }} value="Not Interested">Not Interested</option>
-                          </select>
-                          {isPlacedDriveStatus(currStat) && canEditDrive(selectedDrive) && (
-                            <button
-                              type="button"
-                              className="premium-btn secondary"
-                              onClick={() => updateStudentStatus(app, currStat)}
-                              style={{
-                                width: '100%',
-                                maxWidth: '220px',
-                                border: '1px solid rgba(45, 212, 191, .55)',
-                                color: '#99f6e4',
-                                background: 'rgba(13, 148, 136, .12)',
-                                cursor: 'pointer',
-                                fontWeight: 700
-                              }}
-                              title="Retry syncing this already placed drive entry to the placement register"
-                            >Sync placement record</button>
-                          )}
-                          </>
-                        )}
+                        <span aria-label={`Student status: ${currStat}`} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '100%', maxWidth: '220px', minHeight: '40px', boxSizing: 'border-box', padding: '8px 12px', borderRadius: '10px', background: bgAlpha, color: statColor, border: `1px solid ${statColor}`, fontWeight: 'bold', textAlign: 'center' }}>{currStat}</span>
                       </div>
 
                     </div>
@@ -451,17 +347,6 @@ export default function PlacementDrives() {
         )}
       </div>
 
-      <InternationalPlacementPrompt
-        open={Boolean(internationalPrompt)}
-        studentName={internationalPrompt?.student?.name}
-        onCancel={() => setInternationalPrompt(null)}
-        onChoose={choice => {
-          const pending = internationalPrompt;
-          setInternationalPrompt(null);
-          if (pending) void updateStudentStatus(pending.student, pending.newStatus, choice);
-        }}
-      />
-      <PortalToast toast={toast} onDismiss={() => setToast(null)} />
       <style>{`
         .pd-wrapper { font-family: 'Inter', sans-serif; color: #f8fafc; }
         .glass-panel { background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.05); }

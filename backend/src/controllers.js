@@ -582,9 +582,7 @@ const getBranchManagerEmail = (branch) => {
   return '';
 };
 
-const getInterviewCcOptionsForBranch = branch => {
-  const cache = getCache();
-  const wantedBranch = normalizePlacementText(normalizeBranch(branch));
+const getInterviewCcOptionsForBranch = async branch => {
   const recipients = new Map();
   const add = (emailValue, name, role) => {
     const email = referralEmailAddress(emailValue);
@@ -592,25 +590,19 @@ const getInterviewCcOptionsForBranch = branch => {
     const current = recipients.get(email);
     recipients.set(email, current || { email, name: String(name || email).trim(), role: String(role || 'IPCS team').trim() });
   };
-  const qualifyingRole = role => {
-    const normalized = String(role || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
-    const tokens = new Set(normalized.split(/\s+/));
-    return normalized.includes('BRANCH MANAGER')
-      || /(?:TECHNICAL|TECH) (?:LEAD|HEAD)/.test(normalized)
-      || /(?:REGIONAL|TERRITORY) TECHNICAL HEAD/.test(normalized)
-      || /(?:TEAM LEAD|TRAINING HEAD|TRAINING MANAGER|REGIONAL MANAGER|TERRITORY MANAGER|RELATIONSHIP MANAGER)/.test(normalized)
-      || ['TL', 'RTH', 'TTH', 'TH', 'TM', 'RM'].some(token => tokens.has(token));
-  };
-  (cache?.users || []).forEach(row => {
-    const role = getValByHeader(row, ['role', 'accountrole']);
-    const status = getValByHeader(row, ['status', 'accountstatus']).toLowerCase();
-    if (!qualifyingRole(role) || /inactive|disabled|terminated|resigned|removed|left/.test(status)) return;
-    const rowBranches = branchScopeKeys([
-      getValByHeader(row, ['sittingbranch']),
-      getValByHeader(row, ['assignedbranches'])
-    ]);
-    if (wantedBranch && !rowBranches.includes('all') && !rowBranches.includes('allbranches') && !rowBranches.includes(wantedBranch)) return;
-    add(getValByHeader(row, ['email', 'mailid']), getValByHeader(row, ['fullname', 'username', 'name']), role);
+  let staff = [];
+  try {
+    // Use the synchronized MySQL user directory, not the sometimes-stale portal cache.
+    staff = await mysqlAdminUsers.listUsers({});
+  } catch (error) {
+    console.warn('[PLACEMENT CC] MySQL staff list unavailable; using cached user directory:', error.message);
+    staff = getCache()?.users || [];
+  }
+  (staff || []).forEach(row => {
+    const role = row.role || getValByHeader(row, ['role', 'accountrole']);
+    const status = String(row.status || getValByHeader(row, ['status', 'accountstatus']) || '').toLowerCase();
+    if (/inactive|disabled|terminated|resigned|removed|left/.test(status)) return;
+    add(row.email || getValByHeader(row, ['email', 'mailid']), row.userName || row.full_name || getValByHeader(row, ['fullname', 'username', 'name']), role);
   });
   // Keep the two requested administrators selectable even when legacy User
   // rows contain a display label or another non-email value in the email cell.
@@ -983,6 +975,21 @@ const getReferralBranchRecipient = async branch => {
   });
   if (recipient) referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
   return recipient;
+};
+const resolvePlacementBranchManagerCc = async (branch, portalUser) => {
+  const cleanBranch = String(branch || '').trim();
+  if (!cleanBranch) return '';
+  if (portalUser) {
+    if (!isPlacementTrackerAdmin(portalUser) && !isPlacementOfficer(portalUser)) {
+      throw Object.assign(new Error('Only placement staff can select a branch manager for CC.'), { status: 403 });
+    }
+    const branchRows = useMysqlTpoUserManagement()
+      ? await mysqlBranches.listBranches()
+      : (getCache()?.branches || []).map(row => ({ branch: getValByHeader(row, ['branch', 'branchname', 'branchlocation']) }));
+    const knownBranch = branchRows.some(row => normalizePlacementText(normalizeBranch(row.branch)) === normalizePlacementText(normalizeBranch(cleanBranch)));
+    if (!knownBranch) throw Object.assign(new Error('Choose a branch from the configured branch list.'), { status: 400 });
+  }
+  return await getReferralBranchRecipient(cleanBranch) || getBranchManagerEmail(cleanBranch);
 };
 const referralPeriodKey = date => {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(date);
@@ -1523,24 +1530,29 @@ const checkAndSendStudentMails = async (studentData, newStatus, interviewDetails
   const scheduledTpoEmail = getTpoEmailByName(studentData.tpoName);
   const bmEmail = getBranchManagerEmail(studentData.branch);
   const giftyEmail = getUserEmailById('U003');
+  const selectedCcBranch = String(interviewDetails.branchManagerCcBranch || '').trim();
+  const branchManagerCc = await resolvePlacementBranchManagerCc(
+    selectedCcBranch || studentData.branch,
+    selectedCcBranch ? interviewDetails.portalUser : undefined,
+  );
+  const availableStaffCc = new Set((await getInterviewCcOptionsForBranch(studentData.branch)).map(item => item.email));
+  const requestedStaffCc = (Array.isArray(interviewDetails.selectedCcEmails) ? interviewDetails.selectedCcEmails : [])
+    .map(value => String(value || '').trim().toLowerCase())
+    .filter(email => availableStaffCc.has(email));
 
   let ccArray = [];
 
   if (status === 'interview scheduled') {
-    const allowedCc = new Set(getInterviewCcOptionsForBranch(studentData.branch).map(item => item.email));
-    const requestedCc = (Array.isArray(interviewDetails.selectedCcEmails) ? interviewDetails.selectedCcEmails : [])
-      .map(value => String(value || '').trim().toLowerCase())
-      .filter(email => allowedCc.has(email));
-    ccArray = [scheduledTpoEmail, assignedTpoEmail, ...requestedCc];
+    ccArray = [scheduledTpoEmail, assignedTpoEmail, ...requestedStaffCc, branchManagerCc];
   } else if (status === 'interview not attended' || status.includes('student rejected') || status.includes('offer rejected')) {
     if ((status === 'interview not attended' && noAttendCount >= 3) || 
         ((status.includes('student rejected') || status.includes('offer rejected')) && rejectCount >= 3)) {
-      ccArray = [scheduledTpoEmail, assignedTpoEmail, giftyEmail, bmEmail];
+      ccArray = [scheduledTpoEmail, assignedTpoEmail, giftyEmail, bmEmail, ...requestedStaffCc, branchManagerCc];
     } else {
-      ccArray = [assignedTpoEmail];
+      ccArray = [assignedTpoEmail, ...requestedStaffCc, branchManagerCc];
     }
   } else {
-    ccArray = [currentUserEmail, assignedTpoEmail];
+    ccArray = [currentUserEmail, assignedTpoEmail, ...requestedStaffCc, branchManagerCc];
   }
 
   const ccList = [...new Set(ccArray.map(value => String(value || '').trim().toLowerCase()).filter(Boolean))].join(',');
@@ -2609,13 +2621,20 @@ exports.lookupTpoStudent = async (req, res) => {
   }
 
   try {
-    let cache = getCache();
-    if (!cache) {
-      await refreshCache();
-      cache = getCache();
-    }
-    if (!cache || cache.cacheSheetHealth?.students !== true) {
-      return res.status(503).json({ success: false, message: 'The student register is syncing. You can enter the details manually or retry the lookup shortly.' });
+    let studentRows = [];
+    if (useMysqlStudentDirectory()) {
+      const directory = await mysqlStudentDirectory.loadDirectoryRows({ skipCache: true });
+      studentRows = directory?.students || [];
+    } else {
+      let cache = getCache();
+      if (!cache) {
+        await refreshCache();
+        cache = getCache();
+      }
+      if (cache?.cacheSheetHealth?.students !== true) {
+        return res.status(503).json({ success: false, message: 'The student register is syncing. You can enter the details manually or retry the lookup shortly.' });
+      }
+      studentRows = cache?.students || [];
     }
 
     const cleanValue = value => {
@@ -2629,7 +2648,7 @@ exports.lookupTpoStudent = async (req, res) => {
         candidateDigits.slice(-10) === phoneDigits.slice(-10)
       ));
     };
-    const matches = (cache.students || []).filter(row => {
+    const matches = studentRows.filter(row => {
       const rowEmail = String(getValByHeader(row, ['mailid', 'email', 'studentemail']) || '').trim().toLowerCase();
       const rowPhone = getValByHeader(row, ['phone', 'contact', 'mobilenumber']);
       const matchesIdentifier = email ? rowEmail === email : matchesPhone(rowPhone);
@@ -2643,7 +2662,8 @@ exports.lookupTpoStudent = async (req, res) => {
       phone: cleanValue(getValByHeader(row, ['phone', 'contact', 'mobilenumber'])),
       roll: cleanValue(getValByHeader(row, ['ipcsrollnumber', 'rollnumber', 'rollno', 'roll'])),
       course: cleanValue(getValByHeader(row, ['course', 'program'])),
-      branch: cleanValue(getValByHeader(row, ['branch', 'sittingbranch']))
+      branch: cleanValue(getValByHeader(row, ['branch', 'sittingbranch'])),
+      resume: cleanValue(getValByHeader(row, ['resumelink', 'resumeurl', 'cvlink', 'resume', 'cv']))
     }));
 
     return res.json({ success: true, matches: matches.slice(0, 10), totalMatches: matches.length });
@@ -3710,18 +3730,50 @@ exports.getApplications = async (req, res) => {
 exports.updateApplication = async (req, res) => {
   if (useMysqlPlacementTracker()) {
     try {
+      const user = req.portalUser;
+      const beforeRows = await mysqlPlacementTracker.listApplications({
+        user,
+        isAdmin: isPlacementTrackerAdmin(user || {}),
+        isTpo: isPlacementTrackerTpo(user || {}),
+      });
+      const before = beforeRows.find(row => String(row.recordId || '') === String(req.body?.recordId || ''));
+      if (!before) return res.status(404).json({ success: false, message: 'The application was not found or is outside your placement scope.' });
       let offerLetter = req.body.offerLetter || '';
       if (req.file) offerLetter = await uploadToDrive(req.file, FOLDER_OFFER_LETTERS);
       const result = await mysqlPlacementTracker.updateApplication({
-        user: req.portalUser,
-        isAdmin: isPlacementTrackerAdmin(req.portalUser || {}),
-        isTpo: isPlacementTrackerTpo(req.portalUser || {}),
+        user,
+        isAdmin: isPlacementTrackerAdmin(user || {}),
+        isTpo: isPlacementTrackerTpo(user || {}),
         body: { ...req.body, offerLetter },
       });
+      let emailWarning = '';
+      const statusChanged = String(before.status || '').toLowerCase() !== String(result.status || '').toLowerCase();
+      const interviewChanged = String(result.status || '').toLowerCase() === 'interview scheduled'
+        && (String(before.interviewDate || '') !== String(req.body.interviewDate || '')
+          || String(before.interviewTime || '') !== String(req.body.interviewTime || '')
+          || String(before.interviewVenue || '') !== String(req.body.interviewVenue || ''));
+      if (statusChanged || interviewChanged) {
+        if (!before.email) emailWarning = 'The placement update was saved, but the student has no email address on this application.';
+        else {
+          try {
+            await checkAndSendStudentMails({
+              name: before.name, roll: before.roll, email: before.email, company: before.company,
+              position: before.position, tpoName: before.tpoName, branch: before.branch, jobId: before.jobId,
+            }, result.status, {
+              date: req.body.interviewDate ?? before.interviewDate,
+              time: req.body.interviewTime ?? before.interviewTime,
+              venue: req.body.interviewVenue ?? before.interviewVenue,
+              selectedCcEmails: req.body.selectedCcEmails,
+              branchManagerCcBranch: req.body.branchManagerCcBranch,
+              portalUser: user,
+            }, user?.email || '');
+          } catch (error) { emailWarning = `The placement update was saved, but the student email could not be sent: ${error.message}`; }
+        }
+      }
       return res.json({
         success: true,
         message: 'Application update saved to MySQL.',
-          warning: 'Student status emails, placement outcome sync, and external placement projections are not migrated yet.',
+        warning: [emailWarning, 'External placement projections are not migrated yet.'].filter(Boolean).join(' '),
         ...result,
       });
     } catch (error) {
@@ -3730,7 +3782,7 @@ exports.updateApplication = async (req, res) => {
     }
   }
   const rowNumber = parseInt(req.body.rowNumber);
-  const { status, remarks, datePlaced, packageLpa, joiningStatus, currentUserEmail, interviewDate, interviewTime, interviewVenue, selectedCcEmails } = req.body;
+  const { status, remarks, datePlaced, packageLpa, joiningStatus, currentUserEmail, interviewDate, interviewTime, interviewVenue, selectedCcEmails, branchManagerCcBranch } = req.body;
   
   let fullApp = {};
   if (typeof req.body.fullApp === 'string') {
@@ -4001,7 +4053,7 @@ exports.updateApplication = async (req, res) => {
           await checkAndSendStudentMails({
             name: sName, roll: sRoll, email: sMail, company: sCompany,
             position: sPosition, tpoName: sTpo, branch: sBranch, jobId: sJobId
-          }, nextStatus, { date: nextInterviewDate, time: nextInterviewTime, venue: nextInterviewVenue, selectedCcEmails }, currentUserEmail);
+          }, nextStatus, { date: nextInterviewDate, time: nextInterviewTime, venue: nextInterviewVenue, selectedCcEmails, branchManagerCcBranch, portalUser: user }, currentUserEmail);
         } catch (error) {
           emailWarning = `The placement update was saved, but the student email could not be sent: ${error.message}`;
         }
@@ -4356,7 +4408,7 @@ exports.addApplication = async (req, res) => {
           statusHistory: initialHistory,
         },
       });
-      checkAndSendStudentMails({ ...appData, tpoName }, appData.status || 'Placed', {}, req.body.currentUserEmail)
+      checkAndSendStudentMails({ ...appData, tpoName }, appData.status || 'Placed', { selectedCcEmails: appData.selectedCcEmails, branchManagerCcBranch: appData.branchManagerCcBranch, portalUser: user }, req.body.currentUserEmail || user?.email || '')
         .catch(error => console.error('MySQL manual placement email failed:', error.message));
       let designTaskWarning = '';
       try { await autoCreateDesignTask({ ...appData, status: appData.status || 'Placed' }); }
@@ -4455,7 +4507,7 @@ exports.addApplication = async (req, res) => {
       placementAuditWarning = `The placement was saved, but its change history could not be recorded: ${error.message}`;
     }
     
-    checkAndSendStudentMails({ ...appData, tpoName: tpoName }, appData.status || 'Placed', {}, req.body.currentUserEmail)
+    checkAndSendStudentMails({ ...appData, tpoName: tpoName }, appData.status || 'Placed', { selectedCcEmails: appData.selectedCcEmails, branchManagerCcBranch: appData.branchManagerCcBranch, portalUser: user }, req.body.currentUserEmail || user?.email || '')
       .catch(error => console.error('Manual placement email failed:', error.message));
 
     // 🚨 DESIGN PORTAL AUTO-TRIGGER: Sends the manual addition to the Media Team
@@ -4496,7 +4548,7 @@ const escapePlacementMailHtml = value => String(value || '').replace(/[&<>"']/g,
 
 exports.addDirectInterview = async (req, res) => {
   const user = req.portalUser;
-  const { candidateName, candidateEmail, candidatePhone, candidateRoll, candidateBranch, candidateCourse, candidateResume, company, position, interviewDate, interviewTime, interviewVenue, remarks, selectedCcEmails } = req.body || {};
+  const { candidateName, candidateEmail, candidatePhone, candidateRoll, candidateBranch, candidateCourse, candidateResume, company, position, interviewDate, interviewTime, interviewVenue, remarks, selectedCcEmails, branchManagerCcBranch } = req.body || {};
   if (!isPlacementOfficer(user)) return res.status(403).json({ success: false, message: 'Only a placement officer can create a direct interview referral.' });
   if (!String(candidateName || '').trim() || !String(candidateEmail || '').trim() || !String(company || '').trim() || !String(position || '').trim() || !interviewDate || !interviewTime || !String(interviewVenue || '').trim()) {
     return res.status(400).json({ success: false, message: 'Enter the candidate name and email, then complete the company, position, interview date, time, and venue.' });
@@ -4560,7 +4612,7 @@ exports.addDirectInterview = async (req, res) => {
       let emailWarning = '';
       if (studentData.email) {
         try {
-          const mailResult = await checkAndSendStudentMails({ ...studentData, company: String(company).trim(), position: String(position).trim(), jobId: resolvedJobId, tpoName }, 'Interview Scheduled', { date: cleanInterviewDate, time: cleanInterviewTime, venue: interviewVenue, selectedCcEmails }, user?.email || '');
+          const mailResult = await checkAndSendStudentMails({ ...studentData, company: String(company).trim(), position: String(position).trim(), jobId: resolvedJobId, tpoName }, 'Interview Scheduled', { date: cleanInterviewDate, time: cleanInterviewTime, venue: interviewVenue, selectedCcEmails, branchManagerCcBranch, portalUser: user }, user?.email || '');
           emailQueued = Boolean(mailResult?.queued);
           emailSent = !emailQueued;
           if (emailQueued) emailWarning = 'Interview recorded in MySQL; the invitation email is queued for delivery.';
@@ -4616,7 +4668,7 @@ exports.addDirectInterview = async (req, res) => {
     let emailWarning = '';
     if (studentData.email) {
       try {
-        const mailResult = await checkAndSendStudentMails({ ...studentData, company: String(company).trim(), position: String(position).trim(), jobId: resolvedJobId, tpoName }, 'Interview Scheduled', { date: cleanInterviewDate, time: cleanInterviewTime, venue: interviewVenue, selectedCcEmails }, user?.email || '');
+        const mailResult = await checkAndSendStudentMails({ ...studentData, company: String(company).trim(), position: String(position).trim(), jobId: resolvedJobId, tpoName }, 'Interview Scheduled', { date: cleanInterviewDate, time: cleanInterviewTime, venue: interviewVenue, selectedCcEmails, branchManagerCcBranch, portalUser: user }, user?.email || '');
         emailQueued = Boolean(mailResult?.queued);
         emailSent = !emailQueued;
         if (emailQueued) emailWarning = 'Interview recorded; the invitation email is queued for delivery.';
@@ -4646,7 +4698,7 @@ exports.addDirectInterview = async (req, res) => {
 
 exports.emailStudent = async (req, res) => {
   const user = req.portalUser;
-  const { roll, rowNumber, recordId, sourceType, subject, message } = req.body || {};
+  const { roll, rowNumber, recordId, sourceType, subject, message, branchManagerCcBranch, selectedCcEmails } = req.body || {};
   if (!isPlacementOfficer(user)) return res.status(403).json({ success: false, message: 'Only a placement officer can send a student email from this workspace.' });
   const requestedRow = Number(rowNumber);
   const hasRecordRow = Number.isInteger(requestedRow) && requestedRow >= 2;
@@ -4667,11 +4719,17 @@ exports.emailStudent = async (req, res) => {
         return res.status(422).json({ success: false, message: 'A valid candidate email address is not available on this record.' });
       }
       const name = String(record.name || 'Student').trim();
+      const branchManagerCc = await resolvePlacementBranchManagerCc(branchManagerCcBranch, user);
+      const allowedCc = new Set((await getInterviewCcOptionsForBranch(record.branch)).map(item => item.email));
+      const requestedCc = (Array.isArray(selectedCcEmails) ? selectedCcEmails : [])
+        .map(value => String(value || '').trim().toLowerCase())
+        .filter(emailAddress => allowedCc.has(emailAddress));
       const safeMessage = escapePlacementMailHtml(message).replace(/\r?\n/g, '<br>');
       const html = `<div style="margin:0 auto;max-width:640px;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#334155;background:#fff"><div style="padding:22px 28px;background:#0f172a;border-bottom:4px solid #7c3aed"><div style="font-size:12px;letter-spacing:.16em;color:#93c5fd;font-weight:700">IPCS GLOBAL • PLACEMENT CELL</div><h1 style="margin:10px 0 0;color:#fff;font-size:21px">Placement update</h1></div><div style="padding:26px 28px;font-size:15px;line-height:1.7"><p>Dear ${escapePlacementMailHtml(name)},</p><p>${safeMessage}</p><div style="margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;color:#475569">Regards,<br><strong style="color:#0f172a">${escapePlacementMailHtml(user?.name || 'Placement Officer')}</strong><br>IPCS Global Placement Cell</div></div></div>`;
       const delivery = await sendIPCSMail({
         from: { name: 'IPCS Placement Cell' },
         to: email,
+        cc: [...new Set([...requestedCc, branchManagerCc].filter(Boolean))].join(',') || undefined,
         subject: String(subject).trim(),
         text: String(message).trim(),
         html,
@@ -4733,8 +4791,14 @@ exports.emailStudent = async (req, res) => {
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(422).json({ success: false, message: 'A valid candidate email address is not available on this record.' });
     const safeMessage = escapePlacementMailHtml(message).replace(/\r?\n/g, '<br>');
+    const branchManagerCc = await resolvePlacementBranchManagerCc(branchManagerCcBranch, user);
+    const allowedCc = new Set((await getInterviewCcOptionsForBranch('')).map(item => item.email));
+    const requestedCc = (Array.isArray(selectedCcEmails) ? selectedCcEmails : [])
+      .map(value => String(value || '').trim().toLowerCase())
+      .filter(emailAddress => allowedCc.has(emailAddress));
     const html = `<div style="margin:0 auto;max-width:640px;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#334155;background:#fff"><div style="padding:22px 28px;background:#0f172a;border-bottom:4px solid #7c3aed"><div style="font-size:12px;letter-spacing:.16em;color:#93c5fd;font-weight:700">IPCS GLOBAL • PLACEMENT CELL</div><h1 style="margin:10px 0 0;color:#fff;font-size:21px">Placement update</h1></div><div style="padding:26px 28px;font-size:15px;line-height:1.7"><p>Dear ${escapePlacementMailHtml(name)},</p><p>${safeMessage}</p><div style="margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;color:#475569">Regards,<br><strong style="color:#0f172a">${escapePlacementMailHtml(user?.name || 'Placement Officer')}</strong><br>IPCS Global Placement Cell</div></div></div>`;
-    const mailResult = await sendMailAndLog({ from: `"IPCS Placement Cell" <${process.env.EMAIL_USER}>`, to: email, subject: String(subject).trim(), html }, { name, email, type: 'TPO Student Email', category: 'placement' });
+    const cc = [...new Set([...requestedCc, branchManagerCc].filter(Boolean))].join(',');
+    const mailResult = await sendMailAndLog({ from: `"IPCS Placement Cell" <${process.env.EMAIL_USER}>`, to: email, cc: cc || undefined, subject: String(subject).trim(), html }, { name, email, type: 'TPO Student Email', category: 'placement' });
     return res.json({ success: true, queued: Boolean(mailResult?.queued), message: mailResult?.queued ? `Email to ${name} was queued for delivery.` : `Email sent to ${name}.` });
   } catch (error) {
     console.error('TPO student email failed:', error);
@@ -12785,7 +12849,7 @@ exports.getDrives = async (req, res) => {
 };
 
 exports.updateDriveStatus = async (req, res) => {
-  const { rowNumber, studentStatus, remarks, interviewDate, interviewTime, interviewVenue, selectedCcEmails } = req.body;
+  const { rowNumber, studentStatus, remarks, interviewDate, interviewTime, interviewVenue, selectedCcEmails, branchManagerCcBranch } = req.body;
   try {
     const numericRow = Number(rowNumber);
     const requestedDriveId = normalizePlacementText(req.body.driveId);
@@ -13028,7 +13092,7 @@ exports.updateDriveStatus = async (req, res) => {
       const studentEmail = getValByHeader(current, ['mailid', 'email']) || getValByHeader(student, ['mailid', 'email']) || '';
       if (studentEmail) {
         try {
-          await checkAndSendStudentMails({ name: studentName || getValByHeader(student, ['name', 'studentname']), roll: studentRoll, email: studentEmail, company: getValByHeader(current, ['companyname', 'company', 'driveid']) || 'Placement Drive', position: getValByHeader(current, ['position', 'role']) || 'Placement Drive', jobId: getValByHeader(current, ['jobid', 'driveid']), branch: getValByHeader(current, ['branch', 'sittingbranch']), tpoName: getValByHeader(current, ['placementofficer', 'tpo']) || user?.name }, nextStatus, { date: nextInterviewDate, time: nextInterviewTime, venue: nextInterviewVenue, selectedCcEmails }, user?.email || '');
+          await checkAndSendStudentMails({ name: studentName || getValByHeader(student, ['name', 'studentname']), roll: studentRoll, email: studentEmail, company: getValByHeader(current, ['companyname', 'company', 'driveid']) || 'Placement Drive', position: getValByHeader(current, ['position', 'role']) || 'Placement Drive', jobId: getValByHeader(current, ['jobid', 'driveid']), branch: getValByHeader(current, ['branch', 'sittingbranch']), tpoName: getValByHeader(current, ['placementofficer', 'tpo']) || user?.name }, nextStatus, { date: nextInterviewDate, time: nextInterviewTime, venue: nextInterviewVenue, selectedCcEmails, branchManagerCcBranch, portalUser: user }, user?.email || '');
         } catch (error) { emailWarning = `Saved, but the student email could not be sent: ${error.message}`; }
       } else if (String(nextStatus || '').toLowerCase() === 'interview scheduled') emailWarning = 'Interview details were saved, but this student has no email address on file.';
     }
@@ -13088,21 +13152,32 @@ exports.getBranches = async (req, res) => {
 exports.getInterviewCcOptions = async (req, res) => {
   const user = req.portalUser || {};
   const branch = String(req.query?.branch || '').trim();
-  if (!branch) return res.status(400).json({ success: false, message: 'Choose the student branch before loading CC recipients.' });
   if (!isPlacementTrackerAdmin(user) && !isPlacementOfficer(user)) {
     return res.status(403).json({ success: false, message: 'Interview CC choices are available to placement staff only.' });
   }
-  if (!isPlacementTrackerAdmin(user) && !userHasBranch(user, branch)) {
-    return res.status(403).json({ success: false, message: 'This branch is outside your assigned access.' });
-  }
   try {
+    if (!branch) {
+      const branchRows = useMysqlTpoUserManagement()
+        ? await mysqlBranches.listBranches()
+        : (getCache()?.branches || []).map((row, index) => ({
+          no: index + 1,
+          branch: getValByHeader(row, ['branch', 'branchname', 'branchlocation']),
+          region: getValByHeader(row, ['region', 'state']),
+        })).filter(item => item.branch);
+      const visibleBranches = branchRows.map(item => ({ branch: item.branch, region: item.region || '' }));
+      return res.json({ success: true, branches: visibleBranches });
+    }
     let cache = getCache();
-    if (!cache?.users) {
+    if (!cache?.users && !useMysqlTpoUserManagement()) {
       await refreshCache();
       cache = getCache();
     }
-    if (!cache?.users) return res.status(503).json({ success: false, message: 'Staff contact data is still syncing. Please try again shortly.' });
-    return res.json({ success: true, branch, recipients: getInterviewCcOptionsForBranch(branch) });
+    const recipients = await getInterviewCcOptionsForBranch(branch);
+    const managerEmail = await resolvePlacementBranchManagerCc(branch, user);
+    if (managerEmail && !recipients.some(item => item.email === managerEmail)) {
+      recipients.unshift({ email: managerEmail, name: 'Branch Manager', role: 'Branch Manager' });
+    }
+    return res.json({ success: true, branch, managerEmail, recipients });
   } catch (error) {
     return res.status(503).json({ success: false, message: `Interview CC choices could not be loaded: ${String(error.message || error).slice(0, 220)}` });
   }

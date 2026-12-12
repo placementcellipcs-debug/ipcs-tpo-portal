@@ -16,7 +16,7 @@ export function useStudentLookup({ enabled, setForm, fields, transformStudent })
   const selectStudent = useCallback(student => {
     const selectedStudent = transformStudent ? transformStudent(student) : student;
     const nextValues = Object.fromEntries(
-      ['name', 'roll', 'email', 'phone', 'course', 'branch']
+      ['name', 'roll', 'email', 'phone', 'course', 'branch', 'resume']
         .filter(key => stableFields[key])
         .map(key => [stableFields[key], selectedStudent[key] || ''])
     );
