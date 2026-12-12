@@ -159,7 +159,7 @@ app.use(cors({
     }
   },
   credentials: true,
-  allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'x-ipcs-email', 'x-ipcs-session-token', 'x-portal-visitor-id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'x-ipcs-email', 'x-ipcs-session-token', 'x-portal-visitor-id', 'x-college-access-token'],
   exposedHeaders: ['Accept-Ranges', 'Content-Range', 'Content-Length']
 }));
 
