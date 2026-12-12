@@ -1114,8 +1114,22 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
     const mysqlPool = require('./mysqlPool');
     try {
       await require('./mysqlEmailStore').ensureEmailOutboxSchema();
-      const [rows] = await mysqlPool.query('SELECT idempotency_key, status FROM email_outbox WHERE idempotency_key LIKE ?', [`referral-monthly:${period}:%`]);
-      ledgerRows = rows.map(row => ({ _idempotencyKey: row.idempotency_key, Status: row.status }));
+      const [rows] = await mysqlPool.query(
+        `SELECT id, idempotency_key, status, attempts, last_error, available_at, updated_at, sent_at
+           FROM email_outbox
+          WHERE idempotency_key LIKE ?`,
+        [`referral-monthly:${period}:%`],
+      );
+      ledgerRows = rows.map(row => ({
+        _idempotencyKey: row.idempotency_key,
+        Status: row.status,
+        QueueId: row.id,
+        Attempts: Number(row.attempts || 0),
+        LastError: row.last_error || '',
+        AvailableAt: row.available_at || null,
+        UpdatedAt: row.updated_at || null,
+        SentAt: row.sent_at || null,
+      }));
     } catch (error) {
       mailLedgerError = String(error.message || error).slice(0, 300);
     }
@@ -1150,6 +1164,14 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
       emailHtml,
       emailText: referralMailText(branch, monthLabel, students, referralCount),
       status: !students.length ? 'NO_REFERRALS' : status || (mailLedgerError ? 'EMAIL_STORE_UNAVAILABLE' : recipient ? 'READY' : 'NO_RECIPIENT'), idempotencyKey,
+      deliveryDetails: logRow ? {
+        queueId: String(logRow.QueueId || ''),
+        attempts: Number(logRow.Attempts || 0),
+        lastError: String(logRow.LastError || '').slice(0, 500),
+        availableAt: logRow.AvailableAt || null,
+        updatedAt: logRow.UpdatedAt || null,
+        sentAt: logRow.SentAt || null,
+      } : null,
       reviewHash,
       sendBlocked: !students.length || Boolean(mailLedgerError) || ['SENDING', 'SENT', 'QUEUED', 'REVIEW', 'PENDING'].includes(status),
       mailLedgerError,

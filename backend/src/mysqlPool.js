@@ -22,7 +22,9 @@ const getPool = () => {
     if (!pool) {
         const sslEnabled = String(process.env.MYSQL_SSL || '').trim().toLowerCase() === 'true';
         const configuredLimit = Number(process.env.MYSQL_POOL_SIZE);
-        const connectionLimit = Math.max(1, Math.min(4, Number.isFinite(configuredLimit) && configuredLimit > 0 ? configuredLimit : 4));
+        // Hostinger limits new connections per hour, not query volume. Keep a
+        // small pool warm so idle churn does not exhaust that account limit.
+        const connectionLimit = Math.max(1, Math.min(4, Number.isFinite(configuredLimit) && configuredLimit > 0 ? configuredLimit : 2));
         const configuredMaxIdle = Number(process.env.MYSQL_POOL_MAX_IDLE);
         const maxIdle = Math.max(1, Math.min(connectionLimit, Number.isFinite(configuredMaxIdle) && configuredMaxIdle > 0 ? configuredMaxIdle : connectionLimit));
         const configuredIdleTimeout = Number(process.env.MYSQL_POOL_IDLE_TIMEOUT_MS);
@@ -41,7 +43,7 @@ const getPool = () => {
             // cache cycles while staying below the shared account limit.
             connectionLimit,
             maxIdle,
-            idleTimeout: Math.max(240_000, Number.isFinite(configuredIdleTimeout) && configuredIdleTimeout > 0 ? configuredIdleTimeout : 240_000),
+            idleTimeout: Math.max(240_000, Number.isFinite(configuredIdleTimeout) && configuredIdleTimeout > 0 ? configuredIdleTimeout : 3_600_000),
             queueLimit: 0,
             connectTimeout: 10000,
             enableKeepAlive: true,

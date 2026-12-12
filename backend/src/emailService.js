@@ -249,6 +249,11 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
   const isRetryable = error => {
     if (error?.retryable === true) return true;
     if (error?.retryable === false) return false;
+    // Hostinger's MySQL account can temporarily reject new connections after
+    // its hourly connection allowance is exhausted. Keep the email in the
+    // outbox for retry instead of marking it permanently failed.
+    if (String(error?.code || '').toUpperCase() === 'ER_USER_LIMIT_REACHED'
+      || /max_connections_per_hour|exceeded the .* resource/i.test(String(error?.message || ''))) return true;
     if (isQuotaError(error)) return true;
     if ([408, 425, 429].includes(Number(error?.response?.status))) return true;
     if (Number(error?.response?.status) >= 500) return true;
