@@ -3076,16 +3076,42 @@ const updateCachedSheetRow = async (sheet, row, updates) => {
   const headers = sheet.headerValues || [];
   if (!Number.isInteger(rowNumber) || rowNumber < 2 || !headers.length) throw new Error('The cached sheet row is not ready for an update. Refresh the portal and try again.');
   if (usesSheetTables()) {
+    let writableRow = row;
+    if (typeof writableRow.save !== 'function') {
+      if (typeof sheet.getRows !== 'function') throw new Error(`The MySQL row for ${sheet.title} cannot be reloaded for saving.`);
+      const liveRows = await sheet.getRows({ offset: rowNumber - 2, limit: 1 });
+      writableRow = liveRows.find(item => Number(item?.rowNumber) === rowNumber) || liveRows[0];
+      if (!writableRow || typeof writableRow.save !== 'function') throw new Error(`The MySQL row for ${sheet.title} cannot be reloaded for saving.`);
+
+      if (normalizePlacementHeader(sheet.title) === 'data') {
+        const sameField = aliases => {
+          const cachedValue = normalizePlacementText(getValByHeader(row, aliases));
+          const liveValue = normalizePlacementText(getValByHeader(writableRow, aliases));
+          return cachedValue && liveValue ? cachedValue === liveValue : null;
+        };
+        const identityChecks = [
+          ['ipcsrollnumber', 'rollnumber', 'rollno', 'roll'],
+          ['mailid', 'email', 'studentemail'],
+          ['contact', 'phone', 'phoneno', 'phonenumber', 'mobile', 'mobileno', 'mobilenumber', 'studentphone']
+        ].map(sameField).filter(result => result !== null);
+        const identityMatches = identityChecks.length
+          ? identityChecks.includes(true)
+          : sameField(['name', 'studentname', 'nameofstudent']) === true
+            && (sameField(['branch', 'branchname', 'sittingbranch']) !== false);
+        if (!identityMatches) throw new Error('The student row changed while the directory was open. Refresh the directory and try again.');
+      }
+    }
+
     let updated = 0;
     Object.entries(updates).forEach(([key, value]) => {
       const index = headers.findIndex(header => normalizePlacementHeader(header) === normalizePlacementHeader(key));
       if (index < 0) return;
-      row._rawData[index] = String(value ?? '');
+      writableRow._rawData[index] = String(value ?? '');
       updated += 1;
     });
     if (!updated) throw new Error(`No matching columns were found to update in MySQL table ${sheet.title}.`);
-    if (typeof row.save !== 'function') throw new Error(`The MySQL row for ${sheet.title} cannot be saved.`);
-    await row.save();
+    await writableRow.save();
+    if (writableRow !== row && Array.isArray(writableRow._rawData)) row._rawData = [...writableRow._rawData];
     return row;
   }
   const data = Object.entries(updates).flatMap(([key, value]) => {
