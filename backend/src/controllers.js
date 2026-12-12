@@ -1113,6 +1113,7 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
   if (mysqlEmailPersistence) {
     const mysqlPool = require('./mysqlPool');
     try {
+      await require('./mysqlEmailStore').ensureEmailOutboxSchema();
       const [rows] = await mysqlPool.query('SELECT idempotency_key, status FROM email_outbox WHERE idempotency_key LIKE ?', [`referral-monthly:${period}:%`]);
       ledgerRows = rows.map(row => ({ _idempotencyKey: row.idempotency_key, Status: row.status }));
     } catch (error) {
@@ -3017,6 +3018,19 @@ const updateCachedSheetRow = async (sheet, row, updates) => {
   const rowNumber = Number(row?.rowNumber);
   const headers = sheet.headerValues || [];
   if (!Number.isInteger(rowNumber) || rowNumber < 2 || !headers.length) throw new Error('The cached sheet row is not ready for an update. Refresh the portal and try again.');
+  if (usesSheetTables()) {
+    let updated = 0;
+    Object.entries(updates).forEach(([key, value]) => {
+      const index = headers.findIndex(header => normalizePlacementHeader(header) === normalizePlacementHeader(key));
+      if (index < 0) return;
+      row._rawData[index] = String(value ?? '');
+      updated += 1;
+    });
+    if (!updated) throw new Error(`No matching columns were found to update in MySQL table ${sheet.title}.`);
+    if (typeof row.save !== 'function') throw new Error(`The MySQL row for ${sheet.title} cannot be saved.`);
+    await row.save();
+    return row;
+  }
   const data = Object.entries(updates).flatMap(([key, value]) => {
     const index = headers.findIndex(header => normalizePlacementHeader(header) === normalizePlacementHeader(key));
     return index < 0 ? [] : [{
@@ -11777,17 +11791,18 @@ exports.updateAdminUser = async (req, res) => {
         return res.status(403).json({ success: false, message: 'Only a Super Admin can reset another staff member’s password.' });
       }
     }
-    const cache = getCache();
+    const cache = usesSheetTables() ? await loadStaffAuthCache() : getCache();
+    const accountRows = cleanSheet === 'Contact' ? (cache?.contacts || []) : (cache?.users || []);
+    const accountRow = accountRows.find(row => Number(row?.rowNumber) === numericRowNumber)
+      || accountRows.find(row => getValByHeader(row, ['email', 'mailid', 'mail']).toLowerCase() === cleanEmail);
+    if (!accountRow) return res.status(404).json({ success: false, message: "User row not found" });
+    const selectedRowNumber = Number(accountRow.rowNumber);
     const duplicateEmail = [...(cache?.contacts || []), ...(cache?.users || [])].some(row => {
       const rowSheet = row._worksheet?.title;
-      return !(rowSheet === cleanSheet && Number(row.rowNumber) === numericRowNumber)
+      return !(rowSheet === cleanSheet && Number(row.rowNumber) === selectedRowNumber)
         && getValByHeader(row, ['email', 'mailid', 'mail']).toLowerCase() === cleanEmail;
     });
     if (duplicateEmail) return res.status(409).json({ success: false, message: 'Another account already uses this email address.' });
-
-    const accountRows = cleanSheet === 'Contact' ? (cache?.contacts || []) : (cache?.users || []);
-    const accountRow = accountRows.find(row => Number(row?.rowNumber) === numericRowNumber);
-    if (!accountRow) return res.status(404).json({ success: false, message: "User row not found" });
     let s = accountRow._worksheet;
     if (!s) {
       await loadDocInfo();
@@ -11859,7 +11874,7 @@ exports.updateAdminUser = async (req, res) => {
         const hUserId = getSafeH(['user_id', 'userid']);
         const requestedId = String(req.body.directoryId || '').trim();
         if (hUserId && requestedId) {
-          const duplicateId = (cache?.users || []).some(row => Number(row.rowNumber) !== numericRowNumber
+          const duplicateId = (cache?.users || []).some(row => Number(row.rowNumber) !== selectedRowNumber
             && String(getValByHeader(row, ['user_id', 'userid']) || '').trim().toLowerCase() === requestedId.toLowerCase());
           if (duplicateId) return res.status(409).json({ success: false, message: 'That User ID is already in use.' });
           updateObj[hUserId] = requestedId;
