@@ -8,8 +8,9 @@ let emailOutboxSchemaReady = null;
 
 async function ensureEmailOutboxSchema() {
   if (!emailOutboxSchemaReady) {
-    emailOutboxSchemaReady = mysqlPool.query(
-      `CREATE TABLE IF NOT EXISTS email_outbox (
+    emailOutboxSchemaReady = (async () => {
+      await mysqlPool.query(
+        `CREATE TABLE IF NOT EXISTS email_outbox (
         id CHAR(36) NOT NULL PRIMARY KEY,
         idempotency_key VARCHAR(190) NOT NULL,
         sender_key VARCHAR(40) NOT NULL,
@@ -28,8 +29,26 @@ async function ensureEmailOutboxSchema() {
         UNIQUE KEY uq_email_idempotency (idempotency_key),
         KEY ix_email_queue (status, available_at, sender_key),
         KEY ix_email_related (related_entity_type, related_entity_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-    ).then(() => true).catch(error => {
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      );
+      await mysqlPool.query(
+        `CREATE TABLE IF NOT EXISTS email_quota_usage (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          sender_key VARCHAR(40) NOT NULL,
+          email_category VARCHAR(80) NOT NULL,
+          sender_email VARCHAR(254) NOT NULL,
+          provider VARCHAR(120) NOT NULL,
+          recipient_count INT UNSIGNED NOT NULL DEFAULT 0,
+          tracked_remaining INT UNSIGNED NOT NULL DEFAULT 0,
+          apps_script_remaining INT UNSIGNED NULL,
+          sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          metadata JSON NULL,
+          KEY ix_email_quota_sender_time (sender_key, sent_at),
+          KEY ix_email_quota_sent_at (sent_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      );
+      return true;
+    })().catch(error => {
       emailOutboxSchemaReady = null;
       throw error;
     });
