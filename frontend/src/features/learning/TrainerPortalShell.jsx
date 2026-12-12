@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, BookOpen, Buildings, Brain, CalendarCheck, CaretLeft, CaretRight, ChalkboardTeacher, ClipboardText, GraduationCap, Notebook, SignOut, SquaresFour, UsersFour } from '@phosphor-icons/react';
 import { getTrainerAssignments } from './academicScope';
@@ -35,6 +35,12 @@ export default function TrainerPortalShell({ user, children }) {
   const photo = photoUrl(user?.photo);
   const localDate = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }).format(new Date());
 
+  useEffect(() => {
+    if (!activeTab || !sliderRef.current) return;
+    const activeButton = sliderRef.current.querySelector('.trainer-tool-tab.active');
+    activeButton?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  }, [activeTab?.path]);
+
   const logout = () => {
     localStorage.removeItem('tpoData');
     navigate('/', { replace: true });
@@ -43,7 +49,7 @@ export default function TrainerPortalShell({ user, children }) {
   return (
     <div className="trainer-portal-shell">
       <aside className="trainer-portal-sidebar">
-        <div className="trainer-brand-lockup"><span className="trainer-brand-mark"><GraduationCap size={23} weight="duotone" /></span><span><b>IPCS</b><small>LEARNING STUDIO</small></span></div>
+        <div className="trainer-brand-lockup"><span className="trainer-brand-mark"><StudioMark /></span><span><b>IPCS</b><small>YOUR TRAINING STUDIO</small></span></div>
         <div className="trainer-side-kicker">TRAINER PORTAL</div>
         <section className="trainer-profile-card"><div className="trainer-profile-avatar">{photo ? <img src={photo} alt="" /> : initials(user?.name)}</div><div className="trainer-profile-copy"><span>WELCOME BACK</span><b>{user?.name || 'Trainer'}</b><small>{user?.role || 'Academic trainer'}</small></div><i title="Signed in" /></section>
 
@@ -59,7 +65,7 @@ export default function TrainerPortalShell({ user, children }) {
       <div className="trainer-portal-main">
         <header className="trainer-portal-topbar"><div className="trainer-breadcrumb"><span className="trainer-topbar-mark"><GraduationCap size={17} /></span><span>IPCS LEARNING</span><i>/</i><b>{activeTab?.name || 'Workspace'}</b></div><div className="trainer-topbar-user"><span><i /> ONLINE</span><b>{initials(user?.name)}</b></div></header>
 
-        <div className="trainer-tools-heading"><div><span>YOUR TEACHING DESK</span><h2>One space for every learner.</h2></div><div className="trainer-slider-controls"><button type="button" aria-label="Scroll tools left" onClick={() => sliderRef.current?.scrollBy({ left: -360, behavior: 'smooth' })}><CaretLeft size={17} /></button><button type="button" aria-label="Scroll tools right" onClick={() => sliderRef.current?.scrollBy({ left: 360, behavior: 'smooth' })}><CaretRight size={17} /></button></div></div>
+        <div className="trainer-tools-heading"><div><span>YOUR TRAINING STUDIO</span><h2>One space for every learner.</h2></div><div className="trainer-slider-controls"><button type="button" aria-label="Scroll tools left" onClick={() => sliderRef.current?.scrollBy({ left: -360, behavior: 'smooth' })}><CaretLeft size={17} /></button><button type="button" aria-label="Scroll tools right" onClick={() => sliderRef.current?.scrollBy({ left: 360, behavior: 'smooth' })}><CaretRight size={17} /></button></div></div>
         <nav className="trainer-tools-slider" ref={sliderRef} aria-label="Trainer portal tools">
           {tabs.map((tab, index) => {
             const Icon = tab.icon;
@@ -79,4 +85,8 @@ export default function TrainerPortalShell({ user, children }) {
 
 function SparkleMark() {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.7 14.1 9.9 21.3 12l-7.2 2.1L12 21.3l-2.1-7.2L2.7 12l7.2-2.1L12 2.7Z" fill="currentColor" /></svg>;
+}
+
+function StudioMark() {
+  return <svg className="trainer-studio-svg" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M5 13.2 16 7l11 6.2L16 19.5 5 13.2Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><path d="M9.3 15.8v5.1c3.8 3.2 9.6 3.2 13.4 0v-5.1M27 13.5v7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><path d="M13 23.7h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="27" cy="21.8" r="1.3" fill="currentColor"/></svg>;
 }

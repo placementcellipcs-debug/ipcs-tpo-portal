@@ -12,6 +12,8 @@ const MARKS = [
   { code: 'P', label: 'Present', tone: 'present' },
   { code: 'A', label: 'Absent', tone: 'absent' },
   { code: 'H', label: 'Holiday / leave', tone: 'holiday' },
+  { code: 'HH', label: 'Half holiday', tone: 'holiday' },
+  { code: 'AA', label: 'Approved absence', tone: 'absent' },
   { code: 'S', label: 'Sunday', tone: 'sunday' },
   { code: 'X', label: 'No class', tone: 'noclass' },
 ];
@@ -99,7 +101,7 @@ export default function AcademicAttendanceStudio() {
   const filteredStudents = useMemo(() => (register?.students || []).filter(student => !search || `${student.studentName} ${student.studentId} ${student.subCourse} ${student.batch}`.toLowerCase().includes(search.trim().toLowerCase())), [register, search]);
   const markedCount = Object.values(draft).filter(Boolean).length;
   const presentToday = filteredStudents.filter(student => (draft[String(student.studentId)] || student.monthlyAttendance?.dayMarks?.[day]) === 'P').length;
-  const absentToday = filteredStudents.filter(student => (draft[String(student.studentId)] || student.monthlyAttendance?.dayMarks?.[day]) === 'A').length;
+  const absentToday = filteredStudents.filter(student => ['A', 'AA'].includes(draft[String(student.studentId)] || student.monthlyAttendance?.dayMarks?.[day])).length;
   const completedTopics = topics.filter(topic => selectedStudent?.topicProgress?.some(progress => progress.topicId === topic.topicId && String(progress.completed).toLowerCase() === 'yes')).length;
 
   const reloadRegister = async () => {
@@ -175,7 +177,7 @@ export default function AcademicAttendanceStudio() {
         <AcademicTopNav title="Attendance & progress" subtitle="Mark a day, follow each learner’s syllabus, and review the monthly register in one connected workspace." statLabel="Assigned learners" statValue={register?.students?.length || 0} />
 
         <section className="attendance-command-bar">
-          <div className="attendance-command-copy"><span><CalendarCheck size={15} weight="fill" /> TRAINER REGISTER</span><h2>{register?.monthLabel || MONTHS[month - 1]} <em>{year}</em></h2><p>{branch || 'Branch'} <i /> {course || 'Course'} <i /> Daily marks and imported history are stored together in the portal attendance register.</p></div>
+          <div className="attendance-command-copy"><span><CalendarCheck size={15} weight="fill" /> TRAINER REGISTER</span><h2>{register?.monthLabel || MONTHS[month - 1]} <em>{year}</em></h2><p>{branch || 'Branch'} <i /> {course || 'Course'} <i /> Attendance marks are saved in the portal’s MySQL database.</p></div>
           <div className="attendance-command-filters">
             <label><small>BRANCH</small><select value={branch} onChange={event => setBranch(event.target.value)}>{branchOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>
             <label><small>COURSE</small><select value={course} onChange={event => setCourse(event.target.value)}>{courseOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>
@@ -206,7 +208,7 @@ export default function AcademicAttendanceStudio() {
             </div>
           </div>
 
-          <div className="attendance-source-strip"><span className="attendance-source-led" /><span>SAVED TO</span><b>{register?.sourceSheet || 'Loading register'}</b>{register?.dailySheet && <i>· selected-date roster: {register.dailySheet}</i>}{register?.sourceWorkbookTitle && <i>· {register.sourceWorkbookTitle}</i>}{register?.sourceUrl && <a href={register.sourceUrl} target="_blank" rel="noreferrer">Open workbook <ArrowUpRight size={12} /></a>}<small>{selectedDate}</small></div>
+          <div className="attendance-source-strip"><span className="attendance-source-led" /><span>DATABASE</span><b>MySQL · trainer attendance</b><small>{selectedDate}</small></div>
           {error && <div className="attendance-feedback error" role="alert">{error}</div>}
           {notice && <div className="attendance-feedback success" role="status"><CheckCircle size={16} />{notice}</div>}
 

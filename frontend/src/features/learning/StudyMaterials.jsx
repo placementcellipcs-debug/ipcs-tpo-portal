@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { 
   CircleNotch, BookOpenText, Plus, CaretLeft,
@@ -365,9 +366,8 @@ export default function StudyMaterials() {
         </div>
       )}
 
-      {isModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(2,6,23,.78)', backdropFilter: 'blur(18px) saturate(145%)', zIndex: 99999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 'clamp(8px, 2vw, 24px)' }} onClick={event => { if (event.target === event.currentTarget) setIsModalOpen(false); }}>
-          <div className="modal-card" style={{ maxWidth: '600px', maxHeight: '92dvh', overflowY: 'auto', width: '100%', background: 'rgba(15,23,42,.94)', border: '1px solid rgba(255,255,255,.18)', borderRadius: '20px', padding: 'clamp(16px, 3vw, 30px)', backdropFilter: 'blur(26px) saturate(155%)' }}>
+      {isModalOpen && createPortal(<div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(2,6,23,.78)', backdropFilter: 'blur(18px) saturate(145%)', zIndex: 99999, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', overflowY: 'auto', overscrollBehavior: 'contain', padding: 'max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom))', boxSizing: 'border-box' }} onClick={event => { if (event.target === event.currentTarget) setIsModalOpen(false); }}>
+          <div className="modal-card" style={{ maxWidth: '600px', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto', width: '100%', margin: 'auto', boxSizing: 'border-box', background: 'rgba(15,23,42,.94)', border: '1px solid rgba(255,255,255,.18)', borderRadius: '20px', padding: 'clamp(16px, 3vw, 30px)', backdropFilter: 'blur(26px) saturate(155%)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #1e293b', paddingBottom: '1rem', marginBottom: '1.5rem' }}>
               <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}><BookOpenText color="var(--accent-primary)" /> {isEditMode ? 'Edit Study Material' : 'Upload Study Material'}</h2>
               <X size={24} style={{ cursor: 'pointer', color: 'var(--text-muted)' }} onClick={() => setIsModalOpen(false)} />
@@ -392,8 +392,7 @@ export default function StudyMaterials() {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        </div>, document.body)}
     </Layout>
   );
 }

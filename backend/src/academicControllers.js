@@ -3,6 +3,7 @@ const { GoogleSpreadsheet } = require('google-spreadsheet');
 const { formatIndiaTimestamp } = require('./utils/dateTime');
 const { createHash } = require('crypto');
 const mysqlAcademicLeave = require('./mysqlAcademicLeaveService');
+const mysqlTrainerAttendance = require('./mysqlTrainerAttendanceService');
 const { guardGoogleSpreadsheet } = require('./mysqlSheetsWriteGuard');
 const { isMysqlFeatureEnabled } = require('./mysqlFeatureFlags');
 
@@ -637,16 +638,16 @@ exports.getAttendanceRegister = async (req, res) => {
     if (!year || month < 1 || month > 12) return res.status(400).json({ success: false, message: 'Choose a valid month and year.' });
 
     let roster = scopedData.students.filter(student => normalizeAttendanceBranch(student.branch) === normalizeAttendanceBranch(branch));
-    const sourceSheet = findSheet('attendance')?.title || '05_Attendance';
-    const sourceWorkbookTitle = academicDoc.title || '';
-    let sourceType = 'portal';
+    const sourceSheet = 'trainer_attendance_records';
+    const sourceWorkbookTitle = '';
+    let sourceType = 'MySQL';
     const dailySheet = '';
     let monthlyRecords = [];
     const rosterById = new Map(roster.map(student => [cleanText(student.studentId).toLowerCase(), student]));
     const attendanceByStudent = new Map();
     const markCode = value => ({
       p: 'P', present: 'P', a: 'A', absent: 'A', late: 'A',
-      h: 'H', leave: 'H', holiday: 'H', holidayleave: 'H', s: 'S', sunday: 'S',
+      h: 'H', leave: 'H', holiday: 'H', holidayleave: 'H', hh: 'HH', halfholiday: 'HH', s: 'S', sunday: 'S',
       x: 'X', 'no class': 'X', noclass: 'X',
     })[normalize(value)] || '';
     scopedData.attendance
@@ -669,6 +670,41 @@ exports.getAttendanceRegister = async (req, res) => {
         monthly.present = Object.values(monthly.dayMarks).filter(mark => mark === 'P').length;
         monthly.absent = Object.values(monthly.dayMarks).filter(mark => mark === 'A').length;
       });
+    monthlyRecords = [...attendanceByStudent.values()];
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const mysqlMarks = await mysqlTrainerAttendance.listMonth({
+      branch, course,
+      from: `${requestedKey}-01`,
+      to: `${requestedKey}-${String(daysInMonth).padStart(2, '0')}`,
+    });
+    const studentNameCourseKey = (name, mainCourse, subCourse) => [normalize(name), standardizeAttendanceCourse(mainCourse), normalizeAttendanceBranch(subCourse)].join('|');
+    const rosterByNameCourse = new Map();
+    for (const student of roster) {
+      const key = studentNameCourseKey(student.studentName, student.mainCourse, student.subCourse);
+      if (rosterByNameCourse.has(key)) rosterByNameCourse.set(key, null);
+      else rosterByNameCourse.set(key, student);
+    }
+    for (const record of mysqlMarks) {
+      const student = rosterById.get(cleanText(record.studentId).toLowerCase()) ||
+        rosterByNameCourse.get(studentNameCourseKey(record.studentName, record.mainCourse, record.subCourse));
+      if (!student) continue;
+      const dayNumber = Number(record.date.slice(8, 10));
+      if (dayNumber < 1 || dayNumber > daysInMonth) continue;
+      const studentKey = cleanText(student.studentId).toLowerCase();
+      if (!attendanceByStudent.has(studentKey)) attendanceByStudent.set(studentKey, {
+        studentId: student.studentId, studentName: student.studentName, mainCourse: student.mainCourse,
+        subCourse: student.subCourse || '', month: requestedKey, monthLabel: monthYearLabel(requestedKey),
+        dayMarks: {}, present: 0, absent: 0,
+      });
+      const monthly = attendanceByStudent.get(studentKey);
+        monthly.dayMarks[dayNumber] = ({
+        p: 'P', present: 'P', a: 'A', absent: 'A', late: 'A',
+        h: 'H', holiday: 'H', halfholiday: 'HH', hh: 'HH', leave: 'H', holidayleave: 'H',
+        aa: 'AA', approvedabsence: 'AA', s: 'S', sunday: 'S', x: 'X', noclass: 'X',
+      })[normalize(record.statusCode || record.attendanceStatus)] || '';
+      monthly.present = Object.values(monthly.dayMarks).filter(mark => mark === 'P').length;
+      monthly.absent = Object.values(monthly.dayMarks).filter(mark => mark === 'A' || mark === 'AA').length;
+    }
     monthlyRecords = [...attendanceByStudent.values()];
 
     if (course) roster = roster.filter(student => standardizeAttendanceCourse(student.mainCourse) === standardizeAttendanceCourse(course));
@@ -693,7 +729,7 @@ exports.getAttendanceRegister = async (req, res) => {
     );
     res.json({
       success: true, branch, course, month: String(month).padStart(2, '0'), year, monthKey: requestedKey,
-      monthLabel: monthYearLabel(requestedKey), daysInMonth: new Date(year, month, 0).getDate(),
+      monthLabel: monthYearLabel(requestedKey), daysInMonth,
       sourceSheet, dailySheet, sourceWorkbookTitle, sourceType, sourceUrl: '',
       canMark: true, students, topics,
       summary: {
@@ -832,8 +868,8 @@ exports.markDailyAttendance = async (req, res) => {
     if (new Date(Date.UTC(dateYear, dateMonth - 1, dateDay)).toISOString().slice(0, 10) !== date) return res.status(400).json({ success: false, message: 'Choose a valid attendance date.' });
     if (date > indiaTodayKey()) return res.status(400).json({ success: false, message: 'Attendance cannot be recorded for a future date.' });
     if (!canAccessAcademicRecord(req.portalUser, { branch, mainCourse: course })) return res.status(403).json({ success: false, message: 'That branch or course is outside your trainer assignment.' });
-    const allowedMarks = new Set(['', 'P', 'A', 'H', 'S', 'X']);
-    if (marks.some(item => !item || !allowedMarks.has(cleanText(item.status).toUpperCase()))) return res.status(400).json({ success: false, message: 'Attendance marks must be P, A, H, S, X, or blank.' });
+    const allowedMarks = new Set(['', 'P', 'A', 'H', 'HH', 'S', 'X', 'AA']);
+    if (marks.some(item => !item || !allowedMarks.has(cleanText(item.status).toUpperCase()))) return res.status(400).json({ success: false, message: 'Attendance marks must be P, A, H, HH, S, X, AA, or blank.' });
 
     const scopedData = scopeAcademicData(await readAllAcademicData(), req.portalUser);
     const allowedStudents = new Map(scopedData.students
@@ -845,67 +881,32 @@ exports.markDailyAttendance = async (req, res) => {
       const student = allowedStudents.get(studentId);
       if (!student || !canAccessAcademicRecord(req.portalUser, { branch, mainCourse: student.mainCourse })) return res.status(403).json({ success: false, message: 'One or more learners are outside your assigned scope.' });
       if (marksById.has(studentId)) return res.status(400).json({ success: false, message: 'A learner can only have one attendance mark per save.' });
-      marksById.set(studentId, cleanText(item.status).toUpperCase());
+      marksById.set(studentId, { status: cleanText(item.status).toUpperCase(), remarks: cleanText(item.remarks) });
     }
     if (!allowedStudents.size) return res.status(400).json({ success: false, message: 'No assigned learners are available for this course.' });
     const isSunday = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay)).getUTCDay() === 0;
     const roster = [...allowedStudents.values()].map(student => ({
       ...student,
-      status: marksById.get(cleanText(student.studentId).toLowerCase()) || '',
+      status: marksById.get(cleanText(student.studentId).toLowerCase())?.status || '',
     }));
-    if (isSunday) roster.forEach(student => { if (!student.status) student.status = 'S'; });
-    if (!roster.some(student => student.status)) return res.status(400).json({ success: false, message: 'Choose at least one attendance mark before saving.' });
-
-    const sheet = requireSheet('attendance', res);
-    if (!sheet) return;
-    const attendanceRows = await readRows(sheet);
-    const statusLabels = { P: 'Present', A: 'Absent', H: 'Holiday', S: 'Sunday', X: 'No Class' };
-    const attendanceKey = (studentId, attendanceDate, attendanceBranch, attendanceCourse) => [
-      cleanText(studentId).toLowerCase(), attendanceDateKey(attendanceDate),
-      normalizeAttendanceBranch(attendanceBranch), standardizeAttendanceCourse(attendanceCourse),
-    ].join('|');
-    const existingByKey = new Map();
-    for (const row of attendanceRows) {
-      const key = attendanceKey(readField(row, 'studentId'), readField(row, 'date'), readField(row, 'branch'), readField(row, 'mainCourse'));
-      if (!existingByKey.has(key)) existingByKey.set(key, row);
-    }
-    const newRows = [];
-    let saved = 0;
-    for (const student of roster) {
-      if (!student.status) continue;
-      const studentId = cleanText(student.studentId).toLowerCase();
-      const key = attendanceKey(student.studentId, date, branch, course);
-      const existing = existingByKey.get(key);
-      const values = makeRow(sheet, {
-        attendanceId: existing ? readField(existing, 'attendanceId') : nextId('ATT'),
-        studentId: student.studentId,
-        studentName: student.studentName,
-        mainCourse: student.mainCourse,
-        subCourse: student.subCourse,
-        branch,
-        date,
-        attendanceStatus: statusLabels[student.status],
-        markingMethod: 'Trainer',
-        verified: 'Yes',
-        verifiedBy: cleanText(req.portalUser?.name),
-        remarks: cleanText(marks.find(item => cleanText(item.studentId).toLowerCase() === studentId)?.remarks),
-      });
-      if (existing) {
-        existing.assign(values);
-        await existing.save();
-      } else {
-        newRows.push(values);
+    if (isSunday) roster.forEach(student => {
+      if (!student.status) {
+        student.status = 'S';
+        marksById.set(cleanText(student.studentId).toLowerCase(), { status: 'S', remarks: '' });
       }
-      saved += 1;
-    }
-    if (newRows.length) await sheet.addRows(newRows);
-    const destination = sheet.title || 'Attendance';
+    });
+    if (!roster.some(student => student.status)) return res.status(400).json({ success: false, message: 'Choose at least one attendance mark before saving.' });
+    const saved = await mysqlTrainerAttendance.saveMarks({
+      date, branch, course, students: roster, marksById,
+      actor: req.portalUser?.name || req.portalUser?.email,
+    });
+    const destination = 'trainer_attendance_records (MySQL)';
 
     invalidateAcademicCache();
-    return res.json({ success: true, saved, date, branch, course, destination, message: `${saved} attendance marks saved to ${destination}.` });
+    return res.json({ success: true, saved, date, branch, course, destination, message: `${saved} attendance marks saved to MySQL.` });
   } catch (error) {
-    console.error('Daily attendance save failed:', error.message);
-    return res.status(503).json({ success: false, message: 'Could not save attendance to the portal Attendance sheet.' });
+    console.error('Daily attendance MySQL save failed:', error.message);
+    return res.status(503).json({ success: false, message: 'Could not save attendance to MySQL. Check the database connection and trainer attendance table migration.' });
   }
 };
 
