@@ -7,6 +7,9 @@ require('dns').setDefaultResultOrder('ipv4first');
 const mysql = require('mysql2/promise');
 
 let pool;
+let quotaBlockedUntil = 0;
+let quotaBackoffMs = 60_000;
+let lastQuotaErrorAt = 0;
 
 const isEnabled = () => String(process.env.MYSQL_ENABLED || '').trim().toLowerCase() === 'true';
 
@@ -69,10 +72,24 @@ const isReadOnlyStatement = sql => /^\s*(SELECT|SHOW|DESCRIBE|EXPLAIN)\b/i.test(
 // never retried because their commit status may be uncertain after a reset.
 const query = async (sql, values = []) => {
     const readOnly = isReadOnlyStatement(sql);
+    if (Date.now() < quotaBlockedUntil) {
+        const error = new Error('The shared MySQL account has reached its hourly connection allowance. The portal is waiting before retrying.');
+        error.code = 'MYSQL_CONNECTION_QUOTA_COOLDOWN';
+        throw error;
+    }
     for (let attempt = 0; ; attempt += 1) {
         try {
-            return await getPool().execute(sql, values);
+            const result = await getPool().execute(sql, values);
+            if (Date.now() - lastQuotaErrorAt >= 60 * 60 * 1000) quotaBackoffMs = 60_000;
+            return result;
         } catch (error) {
+            if (/max_connections_per_hour|exceeded the .*resource/i.test(String(error?.message || ''))) {
+                lastQuotaErrorAt = Date.now();
+                quotaBlockedUntil = lastQuotaErrorAt + quotaBackoffMs;
+                quotaBackoffMs = Math.min(quotaBackoffMs * 2, 15 * 60 * 1000);
+                console.error(`[MYSQL] Hourly connection allowance reached; pausing archive reads for ${Math.ceil((quotaBlockedUntil - Date.now()) / 1000)} seconds.`);
+                throw error;
+            }
             if (!readOnly || attempt >= 2 || !RETRYABLE_CONNECTION_ERRORS.has(error?.code)) throw error;
             console.warn(`[MYSQL] Retrying a read after ${error.code} (attempt ${attempt + 1}/2).`);
             await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
