@@ -1,6 +1,7 @@
 // Sheet-compatible access to the 99 imported MySQL tables.  This adapter
 // intentionally does not create tables or helper/archive tables at runtime.
 const mysqlPool = require('./mysqlPool');
+const bcrypt = require('bcryptjs');
 
 const quote = value => `\`${String(value).replace(/`/g, '``')}\``;
 const normalizeTab = value => String(value || '').trim().replace(/^'+|'+$/g, '').replace(/''/g, "'").toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -277,6 +278,57 @@ async function replaceDashboardSections(matrix) {
   } finally { connection.release(); }
   return { updatedRows: totalRows, updatedCells: totalRows, updatedRange: 'Mail_Usage_Dashboard!A1:ZZ100', operation: 'refresh' };
 }
+async function resetStudentPassword(email, password) {
+  const normalizedEmail = String(email || '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
+  const clearPassword = String(password || '');
+  if (!normalizedEmail || !clearPassword || Buffer.byteLength(clearPassword, 'utf8') > 72) {
+    throw Object.assign(new Error('A valid student email and temporary password are required.'), { status: 400 });
+  }
+  const connection = await mysqlPool.getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [students] = await connection.execute(
+      'SELECT `Mail ID` FROM `Data` WHERE LOWER(TRIM(`Mail ID`)) = ? LIMIT 2 FOR UPDATE',
+      [normalizedEmail],
+    );
+    if (!students.length) throw Object.assign(new Error('Student register row was not found for this email.'), { status: 404 });
+    if (students.length > 1) throw Object.assign(new Error('More than one student register row uses this email. Correct the duplicate before resetting.'), { status: 409 });
+
+    const passwordHash = await bcrypt.hash(clearPassword, 10);
+    const [updated] = await connection.execute(
+      'UPDATE `Data` SET `Password` = ? WHERE LOWER(TRIM(`Mail ID`)) = ? LIMIT 2',
+      [passwordHash, normalizedEmail],
+    );
+    if (updated.affectedRows !== 1) throw Object.assign(new Error('MySQL did not update the student password.'), { status: 503 });
+
+    const [sessions] = await connection.execute(
+      'SELECT `Email`, `Session Version` FROM `Auth_Sessions` WHERE LOWER(TRIM(`Email`)) = ? LIMIT 2 FOR UPDATE',
+      [normalizedEmail],
+    );
+    if (sessions.length > 1) throw Object.assign(new Error('More than one student session record uses this email. Correct the duplicate before resetting.'), { status: 409 });
+    const nextVersion = String((Number(sessions[0]?.['Session Version']) || 0) + 1);
+    const updatedAt = new Date().toISOString();
+    if (sessions.length) {
+      await connection.execute(
+        'UPDATE `Auth_Sessions` SET `Session Version` = ?, `Updated At` = ? WHERE LOWER(TRIM(`Email`)) = ? LIMIT 2',
+        [nextVersion, updatedAt, normalizedEmail],
+      );
+    } else {
+      await connection.execute(
+        'INSERT INTO `Auth_Sessions` (`Email`, `Session Version`, `Updated At`) VALUES (?, ?, ?)',
+        [normalizedEmail, nextVersion, updatedAt],
+      );
+    }
+    await connection.commit();
+    invalidateFullRecordsCache('Data');
+    invalidateFullRecordsCache('Auth_Sessions');
+    return { updated: true };
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally { connection.release(); }
+}
+
 async function write(range, matrix, operation = 'update') {
   const result = await writeRaw(range, matrix, operation);
   const tabName = parseRange(range).tabName;
@@ -402,7 +454,7 @@ function getSourceKeyForRange(value) { const name=String(value||'').includes('!'
 async function updateRanges(updates) { let updatedRows=0, updatedCells=0; for (const item of updates||[]) { const result=await write(item.range,item.values||[]); updatedRows+=result.updatedRows; updatedCells+=result.updatedCells; } return {totalUpdatedRows:updatedRows,totalUpdatedCells:updatedCells}; }
 
 class MysqlSheetArchiveService {
-  static getSourceKeyForRange(v){return getSourceKeyForRange(v)} static manifests(){return manifests()} static manifest(n){return manifest(n)} static records(n,o,l){return records(n,o,l)} static ensureTab(n,h){return ensureTab(n,h)} static updateHeaders(){throw new Error('MySQL table headers are the imported sheet headers and cannot be renamed at runtime.')} static getValues(r){return values(r)} static values(r){return values(r)} static appendRow(r,row){return append(r,row)} static appendRows(t,rows){return appendRows(t,rows)} static updateRange(r,row){return write(r,row)} static updateRanges(u){return updateRanges(u)} static write(r,v,op){return write(r,v,op)} static writeMatrix(r,v,op){return write(r,v,op)} static deleteRow(t,r){return deleteRow(t,r)} static clear(r){return clear(r)} static append(r,v){return append(r,v)}
+  static getSourceKeyForRange(v){return getSourceKeyForRange(v)} static manifests(){return manifests()} static manifest(n){return manifest(n)} static records(n,o,l){return records(n,o,l)} static ensureTab(n,h){return ensureTab(n,h)} static updateHeaders(){throw new Error('MySQL table headers are the imported sheet headers and cannot be renamed at runtime.')} static getValues(r){return values(r)} static values(r){return values(r)} static appendRow(r,row){return append(r,row)} static appendRows(t,rows){return appendRows(t,rows)} static updateRange(r,row){return write(r,row)} static updateRanges(u){return updateRanges(u)} static write(r,v,op){return write(r,v,op)} static writeMatrix(r,v,op){return write(r,v,op)} static deleteRow(t,r){return deleteRow(t,r)} static clear(r){return clear(r)} static append(r,v){return append(r,v)} static resetStudentPassword(email,password){return resetStudentPassword(email,password)}
 }
 function makeSheet(info) { const sheet={ title:info.tab_name, sheetId:Math.abs([...info.tab_name].reduce((s,c)=>((s*31)+c.charCodeAt(0))|0,7)), headerValues:info.headers||[], _headerValues:info.headers||[], rowCount:info.imported_record_count+10, columnCount:(info.headers||[]).length, async loadHeaderRow(){const m=await manifest(this.title);this.headerValues=m.headers;this._headerValues=m.headers;return this.headerValues;}, async setHeaderRow(){throw new Error('MySQL table headers are fixed to source sheet headers.');}, async resize(){return this;}, async getRows(opts={}){const {headers,rows}=await records(this.title,Number(opts.offset)||0,opts.limit?Number(opts.limit):1000000);return rows.map((cells,i)=>makeRow(this,Number(opts.offset||0)+i+2,headers,cells));}, async addRow(v){return (await this.addRows([v]))[0];}, async addRows(vals){const data=(vals||[]).map(v=>Array.isArray(v)?v:this.headerValues.map(h=>v?.[h]??''));const x=await appendRows(this.title,data);return data.map((cells,i)=>makeRow(this,x.firstRow+i,this.headerValues,cells));}}; return sheet; }
 function makeRow(sheet,rowNumber,headers,cells){const row={_worksheet:sheet,_rawData:cells,rowNumber,get(k){return cells[headers.indexOf(k)]},assign(o){for(const[k,v]of Object.entries(o||{})){const i=headers.indexOf(k);if(i>=0)cells[i]=v??'';}return this;},toObject(){return makeFields(headers,cells)},async save(){await write(`${sheet.title}!A${rowNumber}`,cells);return this;},async delete(){return deleteRow(sheet.title,rowNumber);}};headers.forEach((h,i)=>{if(!h)return;Object.defineProperty(row,h,{enumerable:true,configurable:true,get(){return cells[i]??''},set(v){cells[i]=v??''}})});return row;}

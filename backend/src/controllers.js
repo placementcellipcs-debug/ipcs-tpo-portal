@@ -2568,9 +2568,12 @@ exports.resetStudentPassword = async (req, res) => {
     if (!mysqlPool.isEnabled()) {
       return res.status(503).json({ success: false, message: 'Student password reset requires the shared MySQL account database.' });
     }
-    // Student sign-in reads users.password_hash. Resolve the canonical
-    // student_profiles row even when the portal's table adapter is in archive
-    // mode; never treat Data.Password as the login credential.
+    if (usesSheetTables()) {
+      await MysqlSheetArchiveService.resetStudentPassword(email, temporaryPassword);
+      return res.json({ success: true, message: 'Password reset to STUDENT@IPCS. Ask the student to sign in and change it in Settings.' });
+    }
+    // In normalized MySQL mode, resolve the same canonical account used by
+    // student sign-in. Archive mode uses Data.Password above.
     const linkedStudents = await mysqlStudentDirectory.lookupStudent({ email });
     if (linkedStudents.length !== 1) {
       return res.status(409).json({
