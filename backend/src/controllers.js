@@ -663,8 +663,11 @@ const logMailToSheet = async (receiverName, receiverMail, mailType, subject, sta
 
 const resumeDeliveryMemory = new Map();
 const companyOpeningReportMemory = new Map();
-const RESUME_CACHE_RETRY_DELAY_MS = 75_000;
-const MAX_RESUME_CACHE_RETRIES = 8;
+// MySQL providers can block new connections for close to an hour after a
+// per-hour connection quota is reached. Keep retrying the safety reads during
+// the delivery day so a short outage does not require an administrator run.
+const RESUME_CACHE_RETRY_DELAY_MS = 10 * 60 * 1000;
+const MAX_RESUME_CACHE_RETRIES = 96;
 const RESUME_CACHE_MAX_AGE_MS = 3 * 60 * 1000;
 let resumeMailCacheRetry = { reportDate: '', attempts: 0, timer: null };
 const getResumeDeliveryReference = jobId => String(jobId || '').trim().toLowerCase();

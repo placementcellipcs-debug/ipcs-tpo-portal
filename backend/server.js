@@ -886,6 +886,37 @@ app.post('/api/academic/diary/add', academicControllers.addDiaryEntry);
 // SERVER INITIALIZATION & SCHEDULED AUTOMATIONS
 // ---------------------------------------------------------
 
+let resumeDeliveryRetryTimer = null;
+let resumeDeliveryRetryAttempt = 0;
+const MAX_RESUME_DELIVERY_RETRIES = 48;
+const scheduleResumeDeliveryRetry = reason => {
+  if (!runsBackgroundJobs || resumeDeliveryRetryTimer || resumeDeliveryRetryAttempt >= MAX_RESUME_DELIVERY_RETRIES) return;
+  resumeDeliveryRetryAttempt += 1;
+  const delayMs = Math.min(30 * 60 * 1000, 5 * 60 * 1000 * (2 ** Math.min(resumeDeliveryRetryAttempt - 1, 3)));
+  console.warn(`[RESUME DELIVERY] Retry ${resumeDeliveryRetryAttempt}/${MAX_RESUME_DELIVERY_RETRIES} scheduled in ${Math.round(delayMs / 60000)} minutes after ${reason}.`);
+  resumeDeliveryRetryTimer = setTimeout(async () => {
+    resumeDeliveryRetryTimer = null;
+    const requestId = randomUUID();
+    try {
+      const result = await controllers.runDailyCron({ resumeOnly: true });
+      const report = result?.resumes || {};
+      if (report.blocked) {
+        // runDailyCron already owns a slower, bounded retry for its safety
+        // cache. Avoid creating a second retry loop for the same outage.
+        resumeDeliveryRetryAttempt = 0;
+        return;
+      }
+      resumeDeliveryRetryAttempt = 0;
+      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Resume delivery recovery completed', resource: 'Resume delivery', result: 'Success', details: { sent: report.sent || 0, queued: report.queued || 0, alreadyHandled: report.alreadyHandled || 0 } });
+      console.log('[RESUME DELIVERY] Recovery run complete:', JSON.stringify(report));
+    } catch (error) {
+      console.error('[RESUME DELIVERY] Recovery run failed:', error.message);
+      scheduleResumeDeliveryRetry(error.message || 'a temporary error');
+    }
+  }, delayMs);
+  if (typeof resumeDeliveryRetryTimer.unref === 'function') resumeDeliveryRetryTimer.unref();
+};
+
 if (runsBackgroundJobs) {
   // ⏰ AUTOMATED CRON: Triggers every day at 8:00 AM IST
   cron.schedule('00 08 * * *', async () => {
@@ -897,7 +928,8 @@ if (runsBackgroundJobs) {
       logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Daily scheduled tasks completed', resource: 'Daily job', result: 'Success', details: { completed: true, summary: result?.summary || '' } });
     } catch (error) {
       logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Daily scheduled tasks failed', resource: 'Daily job', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
-      throw error;
+      console.error('[DAILY JOB] Scheduled run failed:', error.message);
+      scheduleResumeDeliveryRetry(error.message || 'the scheduled daily run failed');
     }
   }, {
     scheduled: true,
@@ -982,16 +1014,22 @@ const httpServer = app.listen(PORT, () => {
   logPortalAuditEvent({ actorType: 'Bot', source: 'Automation', action: 'Portal backend started', resource: 'Portal backend', result: 'Success', details: { serviceRole: portalServiceRole, backendInstanceId, processId: process.pid, environment: process.env.NODE_ENV || 'development' } });
   if (runsBackgroundJobs) {
     startEmailWorker();
-    // A restart must never send company resumes at its boot time (which can be
-    // overnight on Render). Defer the safety catch-up to the next morning slot.
+    // Avoid overnight catch-up on boot. Before the morning slot, wait until
+    // 08:15 IST. After the slot, retry within five minutes instead of waiting
+    // until the following day.
     const now = new Date();
     const indiaDate = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
     }).format(now);
-    let catchUpAt = new Date(`${indiaDate}T08:15:00+05:30`);
-    if (catchUpAt <= now) catchUpAt = new Date(catchUpAt.getTime() + 24 * 60 * 60 * 1000);
+    const indiaTime = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).formatToParts(now).map(part => [part.type, part.value]));
+    const beforeCatchUpSlot = Number(indiaTime.hour) < 8 || (Number(indiaTime.hour) === 8 && Number(indiaTime.minute) < 15);
+    const catchUpAt = beforeCatchUpSlot
+      ? new Date(`${indiaDate}T08:15:00+05:30`)
+      : new Date(now.getTime() + 5 * 60 * 1000);
     const catchUpDelayMs = catchUpAt.getTime() - now.getTime();
-    console.log(`[RESUME DELIVERY] Startup catch-up deferred until ${catchUpAt.toISOString()} (08:15 Asia/Kolkata).`);
+    console.log(`[RESUME DELIVERY] Startup catch-up scheduled for ${catchUpAt.toISOString()} (${beforeCatchUpSlot ? '08:15 Asia/Kolkata' : 'five minutes after startup'}).`);
     const startupCatchUpTimer = setTimeout(() => {
       const requestId = randomUUID();
       logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Resume delivery startup catch-up started', resource: 'Resume delivery', result: 'Started' });
@@ -1003,6 +1041,7 @@ const httpServer = app.listen(PORT, () => {
         .catch(error => {
           console.error('[RESUME DELIVERY] Startup catch-up could not run:', error.message);
           logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Resume delivery startup catch-up failed', resource: 'Resume delivery', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
+          scheduleResumeDeliveryRetry(error.message || 'startup catch-up failed');
         });
     }, catchUpDelayMs);
     if (typeof startupCatchUpTimer.unref === 'function') startupCatchUpTimer.unref();
