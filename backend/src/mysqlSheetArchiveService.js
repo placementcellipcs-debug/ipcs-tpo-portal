@@ -448,7 +448,29 @@ async function appendRows(tabName, inputRows) {
   if (normalizeTab(table) === normalizeTab('Placement_Audit_Log')) {
     const values = rows.map(row => headers.map((_, index) => String(row?.[index] ?? '')));
     const sql = `INSERT INTO ${quote(table)} (${headers.map(quote).join(',')}) VALUES ${values.map(() => `(${headers.map(() => '?').join(',')})`).join(',')}`;
-    await mysqlPool.query(sql, values.flat());
+    const idColumn = headers[0];
+    const eventIds = [...new Set(values.map(row => row[0]).filter(Boolean))];
+    const allEventsPersisted = async () => {
+      if (!idColumn || eventIds.length !== values.length) return false;
+      const placeholders = eventIds.map(() => '?').join(',');
+      const [saved] = await mysqlPool.query(`SELECT ${quote(idColumn)} FROM ${quote(table)} WHERE ${quote(idColumn)} IN (${placeholders})`, eventIds);
+      return new Set(saved.map(row => String(row[idColumn] ?? ''))).size === eventIds.length;
+    };
+    const retryable = error => new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'PROTOCOL_CONNECTION_LOST', 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR']).has(error?.code);
+    try {
+      await mysqlPool.query(sql, values.flat());
+    } catch (error) {
+      if (!retryable(error)) throw error;
+      if (await allEventsPersisted()) {
+        invalidateFullRecordsCache('Placement_Audit_Log');
+        return { firstRow: 0, count: values.length };
+      }
+      try {
+        await mysqlPool.query(sql, values.flat());
+      } catch (retryError) {
+        if (!retryable(retryError) || !await allEventsPersisted()) throw retryError;
+      }
+    }
     invalidateFullRecordsCache('Placement_Audit_Log');
     return { firstRow: 0, count: values.length };
   }
