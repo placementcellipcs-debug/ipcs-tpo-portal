@@ -670,6 +670,20 @@ const logMailToSheet = async (receiverName, receiverMail, mailType, subject, sta
 
 const resumeDeliveryMemory = new Map();
 const companyOpeningReportMemory = new Map();
+const normalizeResumeMailRecipients = value => {
+  const isValidAddress = address => {
+    const at = address.indexOf('@');
+    if (at < 1 || at !== address.lastIndexOf('@')) return false;
+    const local = address.slice(0, at);
+    const domain = address.slice(at + 1);
+    if (!/^[A-Z0-9.!#$%&'*+/=?^`{|}~-]+$/i.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+    const labels = domain.split('.');
+    return labels.length > 1 && labels.every(label => /^[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?$/i.test(label));
+  };
+  return [...new Set(String(value || '').split(/[;,]+/)
+    .map(address => address.trim().replace(/[\s.,;]+$/, ''))
+    .filter(isValidAddress))].join(',');
+};
 // MySQL providers can block new connections for close to an hour after a
 // per-hour connection quota is reached. Keep retrying the safety reads during
 // the delivery day so a short outage does not require an administrator run.
@@ -8986,7 +9000,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
 
   for (let job of pendingExpiredJobs) {
     const jobId = getValByHeader(job, ['jobid', 'id']) || '';
-    const companyEmail = getValByHeader(job, ['companymailid', 'companyemail']) || ''; 
+    const companyEmail = normalizeResumeMailRecipients(getValByHeader(job, ['companymailid', 'companyemail']));
     const companyName = getValByHeader(job, ['companyname', 'company']) || '';
     const position = getValByHeader(job, ['position', 'role']) || '';
     const lastDate = getValByHeader(job, ['lastdate', 'applicationdeadline']) || '';
@@ -9020,7 +9034,7 @@ const runDailyCronTasks = async ({ resumeOnly = false, companyReportOnly = false
       resumeSummary.alreadyHandled += 1;
       continue;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(companyEmail)) {
+    if (!companyEmail) {
       reportRow.deliveryStatus = 'Skipped — missing or invalid company email';
       resumeSummary.skipped.push({ jobId, company: companyName || 'Unknown company', reason: 'Company email is missing or invalid.' });
       continue;
