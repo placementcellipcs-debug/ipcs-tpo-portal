@@ -390,8 +390,38 @@ async function writeRaw(range, matrix, operation = 'update') {
     }
     const next = headers.map((h,j) => j >= p.startColumn && j < p.startColumn + rows[i].length ? String(rows[i][j-p.startColumn] ?? '') : String(old[h] ?? ''));
     const predicates = headers.map(h => `${quote(h)} <=> ?`).join(' AND ');
-    const [result] = await mysqlPool.query(`UPDATE ${quote(table)} SET ${headers.map(h=>`${quote(h)} = ?`).join(',')} WHERE ${predicates} LIMIT 1`, [...next, ...headers.map(h=>old[h])]);
-    changed += Number(result.affectedRows || 0);
+    const updateSql = `UPDATE ${quote(table)} SET ${headers.map(h=>`${quote(h)} = ?`).join(',')} WHERE ${predicates} LIMIT 1`;
+    const updateValues = [...next, ...headers.map(h=>old[h])];
+    const matches = (record, expected) => Boolean(record) && headers.every((header, index) => String(record[header] ?? '') === String(expected[index] ?? ''));
+    const readCurrent = async () => {
+      const [currentRows] = await mysqlPool.query(`SELECT * FROM ${quote(table)} LIMIT 1 OFFSET ?`, [dataOffset]);
+      return currentRows[0] || null;
+    };
+    try {
+      const [result] = await mysqlPool.query(updateSql, updateValues);
+      changed += Number(result.affectedRows || 0);
+    } catch (error) {
+      // A reset can happen after MySQL committed but before the client got its
+      // acknowledgement. Read back the row before deciding whether to retry.
+      const retryable = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'PROTOCOL_CONNECTION_LOST', 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR']);
+      if (!retryable.has(error?.code)) throw error;
+      let current = await readCurrent();
+      if (matches(current, next)) {
+        changed += 1;
+        continue;
+      }
+      const previous = headers.map(header => String(old[header] ?? ''));
+      if (!matches(current, previous)) throw error;
+      try {
+        const [result] = await mysqlPool.query(updateSql, updateValues);
+        changed += Number(result.affectedRows || 0);
+      } catch (retryError) {
+        if (!retryable.has(retryError?.code)) throw retryError;
+        current = await readCurrent();
+        if (!matches(current, next)) throw retryError;
+        changed += 1;
+      }
+    }
   }
   return { updatedCells: rows.reduce((n,row)=>n+row.length,0), updatedRows: changed, updatedRange: range, operation };
 }
