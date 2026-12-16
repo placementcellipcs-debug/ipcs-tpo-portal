@@ -592,10 +592,17 @@ const getInterviewCcOptionsForBranch = async branch => {
   };
   let staff = [];
   try {
-    // Use the synchronized MySQL user directory, not the sometimes-stale portal cache.
-    staff = await mysqlAdminUsers.listUsers({});
+    // Archive mode exposes the original `User` table through the worksheet
+    // adapter; the normalized admin service queries a `users` table that is
+    // not present in this database.
+    if (usesSheetTables()) {
+      const directory = await loadStaffAuthCache();
+      staff = directory?.users || [];
+    } else {
+      staff = await mysqlAdminUsers.listUsers({});
+    }
   } catch (error) {
-    console.warn('[PLACEMENT CC] MySQL staff list unavailable; using cached user directory:', error.message);
+    console.warn('[PLACEMENT CC] Staff directory unavailable; using cached user directory:', error.message);
     staff = getCache()?.users || [];
   }
   (staff || []).forEach(row => {
