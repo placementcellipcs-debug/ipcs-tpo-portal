@@ -496,7 +496,7 @@ const getTpoEmailByName = (tpoName, contactRows = getCache()?.contacts || []) =>
   for (const row of contactRows || []) {
     const name = normalizePlacementText(getValByHeader(row, ['tponame', 'placementofficer', 'fullname', 'name']));
     const email = String(getValByHeader(row, ['mailid', 'email', 'emailaddress', 'workemail']) || '').trim();
-    if (name === searchName && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return email;
+    if (name === searchName && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return email;
   }
   return '';
 };
@@ -553,7 +553,7 @@ const getAssignedTpoEmails = (branch, contactRows = getCache()?.contacts || []) 
     ]);
     return branchKeys.some(key => key === 'all' || key === 'allbranches' || key === searchBranch);
   });
-  return [...new Set(matching.map(row => String(getValByHeader(row, ['mailid', 'email', 'emailaddress', 'workemail']) || '').trim().toLowerCase()).filter(email => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)))];
+  return [...new Set(matching.map(row => String(getValByHeader(row, ['mailid', 'email', 'emailaddress', 'workemail']) || '').trim().toLowerCase()).filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
 };
 
 const getBranchManagerEmail = (branch) => {
