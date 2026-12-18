@@ -489,17 +489,14 @@ const getUserEmailById = (userId) => {
   return '';
 };
 
-const getTpoEmailByName = (tpoName) => {
-  const cache = getCache();
-  if (!cache || !cache.contacts) return '';
-  const searchName = (tpoName || '').toLowerCase().replace(/\s/g, '');
+const getTpoEmailByName = (tpoName, contactRows = getCache()?.contacts || []) => {
+  const searchName = normalizePlacementText(tpoName);
   if (!searchName) return '';
-  
-  for (let row of cache.contacts) {
-    const name = getValByHeader(row, ['tponame', 'name']).toLowerCase().replace(/\s/g, '');
-    if (name === searchName) {
-      return getValByHeader(row, ['mailid', 'email']);
-    }
+
+  for (const row of contactRows || []) {
+    const name = normalizePlacementText(getValByHeader(row, ['tponame', 'placementofficer', 'fullname', 'name']));
+    const email = String(getValByHeader(row, ['mailid', 'email', 'emailaddress', 'workemail']) || '').trim();
+    if (name === searchName && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return email;
   }
   return '';
 };
@@ -543,20 +540,20 @@ const getAssignedTpoEmail = (branch) => {
   return getAssignedTpoEmails(branch)[0] || '';
 };
 
-const getAssignedTpoEmails = (branch) => {
-  const cache = getCache();
-  if (!cache || !cache.contacts) return [];
-  const searchBranch = normalizeBranch(branch);
+const getAssignedTpoEmails = (branch, contactRows = getCache()?.contacts || []) => {
+  const searchBranch = normalizePlacementText(normalizeBranch(branch));
   if (!searchBranch) return [];
 
-  const matching = cache.contacts.filter(row => {
+  const matching = (contactRows || []).filter(row => {
+    const status = String(getValByHeader(row, ['status', 'accountstatus']) || '').trim().toLowerCase();
+    if (/inactive|disabled|terminated|resigned|removed|left/.test(status)) return false;
     const branchKeys = branchScopeKeys([
-      getValByHeader(row, ['assignedbranches']),
-      getValByHeader(row, ['sittingbranch'])
+      getValByHeader(row, ['assignedbranches', 'assignedbranch', 'branchassignment']),
+      getValByHeader(row, ['sittingbranch', 'branch'])
     ]);
-    return branchKeys.some(key => key === 'all' || key === 'allbranches' || key === normalizePlacementText(searchBranch));
+    return branchKeys.some(key => key === 'all' || key === 'allbranches' || key === searchBranch);
   });
-  return [...new Set(matching.map(row => getValByHeader(row, ['mailid', 'email']).trim()).filter(Boolean))];
+  return [...new Set(matching.map(row => String(getValByHeader(row, ['mailid', 'email', 'emailaddress', 'workemail']) || '').trim().toLowerCase()).filter(email => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)))];
 };
 
 const getBranchManagerEmail = (branch) => {
@@ -1550,8 +1547,19 @@ const checkAndSendStudentMails = async (studentData, newStatus, interviewDetails
   const noAttendCount = noAttendJobs.size;
   const rejectCount = rejectedJobs.size;
 
-  const assignedTpoEmail = getAssignedTpoEmail(studentData.branch);
-  const scheduledTpoEmail = getTpoEmailByName(studentData.tpoName);
+  // In MySQL archive mode use the current Contact table as the source of truth.
+  // The general portal cache can be stale or omit Contact rows, which previously
+  // left interview invitations with only the branch mailbox in CC.
+  let placementContacts = getCache()?.contacts || [];
+  if (usesSheetTables()) {
+    try {
+      placementContacts = (await loadStaffAuthCache()).contacts || placementContacts;
+    } catch (error) {
+      console.warn('[PLACEMENT CC] Could not load MySQL TPO assignments; using cached contacts:', error.message);
+    }
+  }
+  const assignedTpoEmails = getAssignedTpoEmails(studentData.branch, placementContacts);
+  const scheduledTpoEmail = getTpoEmailByName(studentData.tpoName, placementContacts);
   const bmEmail = getBranchManagerEmail(studentData.branch);
   const giftyEmail = getUserEmailById('U003');
   const selectedCcBranch = String(interviewDetails.branchManagerCcBranch || '').trim();
@@ -1567,16 +1575,16 @@ const checkAndSendStudentMails = async (studentData, newStatus, interviewDetails
   let ccArray = [];
 
   if (status === 'interview scheduled') {
-    ccArray = [scheduledTpoEmail, assignedTpoEmail, ...requestedStaffCc, branchManagerCc];
+    ccArray = [scheduledTpoEmail, ...assignedTpoEmails, ...requestedStaffCc, branchManagerCc];
   } else if (status === 'interview not attended' || status.includes('student rejected') || status.includes('offer rejected')) {
     if ((status === 'interview not attended' && noAttendCount >= 3) || 
         ((status.includes('student rejected') || status.includes('offer rejected')) && rejectCount >= 3)) {
-      ccArray = [scheduledTpoEmail, assignedTpoEmail, giftyEmail, bmEmail, ...requestedStaffCc, branchManagerCc];
+      ccArray = [scheduledTpoEmail, ...assignedTpoEmails, giftyEmail, bmEmail, ...requestedStaffCc, branchManagerCc];
     } else {
-      ccArray = [assignedTpoEmail, ...requestedStaffCc, branchManagerCc];
+      ccArray = [...assignedTpoEmails, ...requestedStaffCc, branchManagerCc];
     }
   } else {
-    ccArray = [currentUserEmail, assignedTpoEmail, ...requestedStaffCc, branchManagerCc];
+    ccArray = [currentUserEmail, ...assignedTpoEmails, ...requestedStaffCc, branchManagerCc];
   }
 
   const ccList = [...new Set(ccArray.map(value => String(value || '').trim().toLowerCase()).filter(Boolean))].join(',');
