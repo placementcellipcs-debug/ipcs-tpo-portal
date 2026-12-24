@@ -155,8 +155,8 @@ export default function CertificateSign() {
   };
 
   const generatePdfPreview = async () => {
-    if (!logoPreview || !sigPreview || !employerName || !employerDesig || !companyAddress) {
-      return alert("Please complete all required fields (Address, Logo, Signature, Name, and Designation) before submitting.");
+    if (!companyAddress.trim() || !gstin.trim() || !logoPreview || !sigPreview || !employerName.trim() || !employerDesig.trim()) {
+      return alert("Please complete all required fields (Address, GSTIN, Logo, Signature, Name, and Designation) before submitting.");
     }
 
     setIsSubmitting(true);
@@ -297,10 +297,13 @@ export default function CertificateSign() {
           currentDate={currentDate}
           isPreparing={isSubmitting}
           employerName={employerName}
+          setEmployerName={setEmployerName}
           employerDesig={employerDesig}
+          setEmployerDesig={setEmployerDesig}
           companyAddress={companyAddress}
           setCompanyAddress={setCompanyAddress}
           gstin={gstin}
+          setGstin={setGstin}
           logoPreview={logoPreview}
           sigPreview={sigPreview}
           inputStyle={inputStyle}

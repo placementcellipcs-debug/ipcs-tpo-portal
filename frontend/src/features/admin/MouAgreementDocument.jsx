@@ -46,10 +46,13 @@ export default function MouAgreementDocument({
   isPreparing = false,
   downloadMode = false,
   employerName = '',
+  setEmployerName,
   employerDesig = '',
+  setEmployerDesig,
   companyAddress = '',
   setCompanyAddress,
   gstin = '',
+  setGstin,
   logoPreview = '',
   sigPreview = '',
   inputStyle = {},
@@ -75,9 +78,9 @@ export default function MouAgreementDocument({
           ) : (
             <textarea placeholder="[Enter Company Address]" value={companyAddress} onChange={event => setCompanyAddress(event.target.value)} style={{ ...inputStyle, width: 350, display: 'block', marginBottom: 8, resize: 'vertical', minHeight: 65 }} />
           )}
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>GSTIN:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Enter GSTIN]'} value={gstin} onChange={event => setGstin(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>Kind Attn:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Authorized Person]'} value={employerName} onChange={event => setEmployerName(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>Designation:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Enter Designation]'} value={employerDesig} onChange={event => setEmployerDesig(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
+          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>GSTIN:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Enter GSTIN]'} value={gstin} onChange={event => setGstin?.(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
+          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>Kind Attn:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Authorized Person]'} value={employerName} onChange={event => setEmployerName?.(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
+          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, width: 350 }}><strong>Designation:</strong>{downloadMode ? <span style={{ ...inputStyle, marginLeft: 8, borderBottom: '1px solid #64748b' }} /> : <input type="text" placeholder={isPreparing ? '' : '[Enter Designation]'} value={employerDesig} onChange={event => setEmployerDesig?.(event.target.value)} style={{ ...inputStyle, marginLeft: 8 }} />}</div>
         </div>
 
         <h3 style={{ textAlign: 'center', margin: '22px 0', fontSize: 19, fontWeight: 'bold', color: '#000', letterSpacing: '0.5px' }}>Hiring Partnership Confirmation - IPCS Global</h3>

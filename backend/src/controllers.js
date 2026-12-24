@@ -589,9 +589,10 @@ const getInterviewCcOptionsForBranch = async branch => {
   };
   let staff = [];
   try {
-    // Archive mode exposes the original `User` table through the worksheet
-    // adapter; the normalized admin service queries a `users` table that is
-    // not present in this database.
+    // The archive database exposes the original `User` table through the
+    // worksheet adapter. The normalized admin service queries `users`, which
+    // does not exist in archive mode and creates a noisy fallback on every
+    // interview/placement email.
     if (usesSheetTables()) {
       const directory = await loadStaffAuthCache();
       staff = directory?.users || [];
@@ -673,7 +674,7 @@ const normalizeResumeMailRecipients = value => {
     if (at < 1 || at !== address.lastIndexOf('@')) return false;
     const local = address.slice(0, at);
     const domain = address.slice(at + 1);
-    if (!/^[A-Z0-9.!#$%&'*+/=?^`{|}~-]+$/i.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+    if (!/^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
     const labels = domain.split('.');
     return labels.length > 1 && labels.every(label => /^[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?$/i.test(label));
   };

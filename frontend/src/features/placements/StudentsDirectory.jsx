@@ -33,6 +33,26 @@ const getStandardCourse = (c) => {
 
 const parseDate = dStr => parsePortalDateTime(dStr);
 const normalizeStatus = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+const studentRegistrationMonth = student => {
+  const raw = student?.rawData || {};
+  const normalized = Object.entries(raw).map(([key, value]) => [normalizeStatus(key), value]);
+  const preferredKeys = new Set([
+    'registrationdate', 'dateofregistration', 'registeredat', 'registrationtimestamp',
+    'accountcreatedat', 'accountcreateddate', 'talenzoaccountcreated', 'useraccountcreatedat',
+    'portalaccountcreatedat', 'createdat', 'createdon', 'timestamp'
+  ]);
+  const candidates = [student?.accountCreatedAt, ...normalized
+    .filter(([key]) => preferredKeys.has(key))
+    .map(([, value]) => value)];
+  const fallbackDates = normalized
+    .filter(([key]) => key.includes('date') && !/(birth|dob|interview|deadline|joining|placement)/.test(key))
+    .map(([, value]) => value);
+  for (const value of [...candidates, ...fallbackDates]) {
+    const date = parseDate(value);
+    if (date && !Number.isNaN(date.getTime())) return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+  }
+  return '';
+};
 const coursePercentageOption = value => {
   const parsed = coursePercentageValue(value);
   return `${Math.min(100, Math.max(1, Math.round(parsed || 50)))}% completed`;
@@ -423,10 +443,7 @@ export default function StudentsDirectory() {
 
   const globallyFiltered = scopedStudents.filter(s => {
     let cMatch = courseFilter === 'All' || getStandardCourse(s.course) === getStandardCourse(courseFilter);
-    const dateKey = Object.keys(s.rawData || {}).find(k => k.toLowerCase().includes('timestamp') || k.toLowerCase().includes('date'));
-    const dateVal = dateKey ? s.rawData[dateKey] : null;
-    const dateObj = parseDate(dateVal);
-    const monthKey = dateObj ? `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}` : '';
+    const monthKey = studentRegistrationMonth(s);
     let mMatch = monthFilter === '' || monthKey === monthFilter;
     
     let pMatch = true;
@@ -446,7 +463,7 @@ export default function StudentsDirectory() {
   const matchesDirectorySearch = student => {
     const query = String(searchQuery || '').trim().toLocaleLowerCase('en-US');
     if (!query) return true;
-    if (query.includes('@')) return String(student.email || '').trim().toLocaleLowerCase('en-US') === query;
+    if (query.includes('@')) return String(student.email || '').trim().toLocaleLowerCase('en-US').includes(query);
 
     const phoneQuery = query.replace(/[\s()+.-]/g, '');
     if (/^\d{7,15}$/.test(phoneQuery)) {
@@ -461,9 +478,7 @@ export default function StudentsDirectory() {
   const directorySearchMatches = globallyFiltered.filter(matchesDirectorySearch);
 
   const branchData = {};
-  (searchQuery.trim()
-    ? directorySearchMatches
-    : canViewStudentDirectoryDetails ? scopedStudents : globallyFiltered).forEach(s => {
+  directorySearchMatches.forEach(s => {
     const b = s.branch || 'Unknown';
     branchData[b] = (branchData[b] || 0) + 1;
   });

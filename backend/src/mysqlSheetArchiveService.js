@@ -401,8 +401,9 @@ async function writeRaw(range, matrix, operation = 'update') {
       const [result] = await mysqlPool.query(updateSql, updateValues);
       changed += Number(result.affectedRows || 0);
     } catch (error) {
-      // A reset can happen after MySQL committed but before the client got its
-      // acknowledgement. Read back the row before deciding whether to retry.
+      // A reset can happen after MySQL committed the UPDATE but before the
+      // client received its acknowledgement. Confirm the row state before
+      // retrying so a successful write is never applied blindly.
       const retryable = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'PROTOCOL_CONNECTION_LOST', 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR']);
       if (!retryable.has(error?.code)) throw error;
       let current = await readCurrent();
@@ -410,8 +411,7 @@ async function writeRaw(range, matrix, operation = 'update') {
         changed += 1;
         continue;
       }
-      const previous = headers.map(header => String(old[header] ?? ''));
-      if (!matches(current, previous)) throw error;
+      if (!matches(current, headers.map(header => String(old[header] ?? '')))) throw error;
       try {
         const [result] = await mysqlPool.query(updateSql, updateValues);
         changed += Number(result.affectedRows || 0);
