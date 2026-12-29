@@ -917,6 +917,44 @@ const scheduleResumeDeliveryRetry = reason => {
   if (typeof resumeDeliveryRetryTimer.unref === 'function') resumeDeliveryRetryTimer.unref();
 };
 
+const indiaPeriod = (monthOffset = 0) => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const current = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const shifted = new Date(Date.UTC(Number(current.year), Number(current.month) - 1 + monthOffset, 1));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+
+const runTalentinoDailyReport = async (reason) => {
+  const requestId = randomUUID();
+  logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Talentino branch report started', resource: 'Talentino daily report', result: 'Started', details: { schedule: reason, reportWindow: 'previous IST day and two-day retry window' } });
+  try {
+    const result = await controllers.sendPreviousDayTalentinoReports();
+    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Talentino branch report completed', resource: 'Talentino daily report', result: 'Success', details: result || {} });
+    return result;
+  } catch (error) {
+    console.error('[TALENTINO DAILY REPORT] Scheduled report run failed:', error.message);
+    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Talentino branch report failed', resource: 'Talentino daily report', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
+    return { failed: true, message: String(error.message || error).slice(0, 500) };
+  }
+};
+
+const runMonthlyReferralReport = async (period, reason) => {
+  const requestId = randomUUID();
+  logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report started', resource: 'Referral mail', result: 'Started', details: { schedule: reason, period, reportWindow: 'previous month 26th through current month 25th' } });
+  try {
+    const result = await controllers.sendMonthlyReferralEmails({ period });
+    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report completed', resource: 'Referral mail', result: 'Success', details: result || {} });
+    console.log(`[REFERRAL MAIL] ${result?.period || period} report ${reason}: ${result?.sent || 0} sent, ${result?.queued || 0} queued, ${result?.skipped || 0} skipped.`);
+    return result;
+  } catch (error) {
+    console.error('[REFERRAL MAIL] Monthly report run failed:', error.message);
+    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report failed', resource: 'Referral mail', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
+    return { failed: true, period, message: String(error.message || error).slice(0, 500) };
+  }
+};
+
 if (runsBackgroundJobs) {
   // ⏰ AUTOMATED CRON: Triggers every day at 8:00 AM IST
   cron.schedule('00 08 * * *', async () => {
@@ -939,36 +977,32 @@ if (runsBackgroundJobs) {
   // A branch digest is sent the morning after a Talentino session, once its
   // attendance rows are available. The sheet ledger makes each branch/date
   // delivery idempotent across ordinary cron retries.
-  cron.schedule('30 08 * * *', async () => {
-    const requestId = randomUUID();
-    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Talentino branch report started', resource: 'Talentino daily report', result: 'Started', details: { schedule: '08:30 Asia/Kolkata', reportWindow: 'previous IST day' } });
-    try {
-      const result = await controllers.sendPreviousDayTalentinoReports();
-      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Talentino branch report completed', resource: 'Talentino daily report', result: 'Success', details: result || {} });
-    } catch (error) {
-      console.error('[TALENTINO DAILY REPORT] Scheduled report run failed:', error.message);
-      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Talentino branch report failed', resource: 'Talentino daily report', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
-    }
-  }, { scheduled: true, timezone: 'Asia/Kolkata' });
+  cron.schedule('30 08 * * *', () => runTalentinoDailyReport('08:30 Asia/Kolkata'), { scheduled: true, timezone: 'Asia/Kolkata' });
+  // Retry the last three IST dates after the main run. The report ledger makes
+  // this safe when the 08:30 run already sent or queued a branch report.
+  cron.schedule('15 09 * * *', () => runTalentinoDailyReport('09:15 Asia/Kolkata retry'), { scheduled: true, timezone: 'Asia/Kolkata' });
 
   // Send the rolling referral window on the 25th: previous month 26th through
   // current month 25th. Keep this on the single background worker instance.
-  cron.schedule('59 23 25 * *', async () => {
-    const requestId = randomUUID();
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(new Date());
-    const current = Object.fromEntries(parts.map(part => [part.type, part.value]));
-    const period = `${current.year}-${current.month}`;
-    logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report started', resource: 'Referral mail', result: 'Started', details: { schedule: '23:59 on the 25th Asia/Kolkata', period, reportWindow: 'previous month 26th through current month 25th' } });
-    try {
-      const result = await controllers.sendMonthlyReferralEmails({ period });
-      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report completed', resource: 'Referral mail', result: 'Success', details: result || {} });
-      console.log(`[REFERRAL MAIL] ${result?.period || period} rolling-window report completed: ${result?.sent || 0} sent, ${result?.queued || 0} queued.`);
-    } catch (error) {
-      console.error('[REFERRAL MAIL] Monthly report run failed:', error.message);
-      logPortalAuditEvent({ requestId, actorType: 'Bot', source: 'Automation', action: 'Monthly referral report failed', resource: 'Referral mail', result: 'Error', details: { error: String(error.message || error).slice(0, 500) } });
-    }
-  }, { scheduled: true, timezone: 'Asia/Kolkata' });
-  console.log('[REFERRAL MAIL] Automatic rolling-window report is scheduled for 23:59 Asia/Kolkata on the 25th of each month.');
+  cron.schedule('59 23 25 * *', () => runMonthlyReferralReport(indiaPeriod(), '23:59 Asia/Kolkata'), { scheduled: true, timezone: 'Asia/Kolkata' });
+  // Recover a missed 25th run while the current reporting period is still
+  // recent, and check the prior period on the first of the next month.
+  cron.schedule('5 09 26-31 * *', () => runMonthlyReferralReport(indiaPeriod(), '09:05 Asia/Kolkata catch-up'), { scheduled: true, timezone: 'Asia/Kolkata' });
+  cron.schedule('10 09 1 * *', () => runMonthlyReferralReport(indiaPeriod(-1), '09:10 Asia/Kolkata previous-period catch-up'), { scheduled: true, timezone: 'Asia/Kolkata' });
+  console.log('[REFERRAL MAIL] Automatic report is scheduled at 23:59 IST on the 25th, with catch-up retries.');
+
+  // A production worker restart after the 25th or the daily report window must
+  // not silently lose mail jobs. Existing delivery ledgers keep this idempotent.
+  if (process.env.NODE_ENV === 'production') {
+    const startupRecovery = setTimeout(() => {
+      void runTalentinoDailyReport('production worker startup recovery');
+      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', day: '2-digit' }).formatToParts(new Date());
+      const day = Number(parts.find(part => part.type === 'day')?.value || 0);
+      const period = indiaPeriod(day > 25 ? 0 : -1);
+      void runMonthlyReferralReport(period, 'production worker startup catch-up');
+    }, 20_000);
+    startupRecovery.unref?.();
+  }
 
   // Mail dashboards refresh independently of outgoing mail.
   startMailDashboardRefresh();

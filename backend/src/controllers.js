@@ -648,6 +648,23 @@ const getAllBranchManagerEmails = () => {
   }).map(r => getValByHeader(r, ['mailid', 'email'])).filter(Boolean);
 };
 
+const getAllUsersByRoleEmails = rolePattern => {
+  const recipients = new Set();
+  (getCache()?.users || []).forEach(row => {
+    const role = [getValByHeader(row, ['role', 'accountrole']), getValByHeader(row, ['position', 'designation'])]
+      .filter(Boolean).join(' ').toLowerCase().replace(/[_-]+/g, ' ');
+    const status = String(getValByHeader(row, ['status', 'accountstatus']) || '').trim().toLowerCase();
+    const email = String(getValByHeader(row, ['email', 'mailid', 'workemail']) || '').trim().toLowerCase();
+    if (/inactive|disabled|terminated|resigned|removed|left/.test(status) || !rolePattern.test(role)) return;
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) recipients.add(email);
+  });
+  return [...recipients];
+};
+
+const getAllTechnicalManagerEmails = () => getAllUsersByRoleEmails(/\btechnical manager\b|\btech manager\b/);
+const getAllRegionalTechnicalHeadEmails = () => getAllUsersByRoleEmails(/\brth\b|regional technical head/);
+const getAllTerritoryTechnicalHeadEmails = () => getAllUsersByRoleEmails(/\btth\b|territory technical head/);
+
 const logMailToSheet = async (receiverName, receiverMail, mailType, subject, status) => {
   try {
     const sheet = doc.sheetsByTitle["Mail"];
@@ -1211,13 +1228,11 @@ const collectMonthlyReferralReports = async ({ now = new Date(), period: request
     const status = String(logRow?.Status || getValByHeader(logRow, ['status']) || '').toUpperCase();
     const referralCount = students.reduce((total, student) => total + Number(Boolean(student.friend1Name || student.friend1Phone)) + Number(Boolean(student.friend2Name || student.friend2Phone)), 0);
     const cc = [...new Set([
-      'ajith@ipcsglobal.com',
       'gifty@ipcsglobal.com',
       'rakesh@ipcsglobal.com',
       'jamal@ipcsglobal.com',
       'arun@ipcsglobal.com',
       'ubaid@ipcsglobal.com',
-      'arun@ipcsglobal.com',
     ].map(email => email.toLowerCase()))].filter(email => email !== recipient);
     const subject = `IPCS Global · Monthly referrals · ${branch} · ${monthLabel}`;
     const emailHtml = referralMailHtml(branch, monthLabel, students, referralCount);
@@ -8096,7 +8111,7 @@ const isCachedSheetTalentinoEvent = eventKey => {
 const eventNotificationRecipients = event => {
   const senderEmail = process.env.EMAIL_USER || 'placementcell.ipcs@gmail.com';
   const giftyEmail = getUserEmailById('U003') || 'gifty@ipcsglobal.com';
-  const ajithEmail = getUserEmailById('U001') || 'ajith@ipcsglobal.com';
+  const arunEmail = 'arun@ipcsglobal.com';
   const rakeshEmail = getUserEmailById('U002') || 'rakesh@ipcsglobal.com';
   const eventType = String(event.type || '').toLowerCase();
   let to = [];
@@ -8111,9 +8126,20 @@ const eventNotificationRecipients = event => {
     to = isAllBranches ? getAllBranchManagerEmails() : [branchContact];
     const assignedTpos = isAllBranches ? getAllTpoEmails() : getAssignedTpoEmails(event.branch);
     cc = [giftyEmail, rakeshEmail, getTpoEmailByName(event.tpo), event.schedulerEmail, ...assignedTpos];
+  } else if (eventType.includes('placement drive')) {
+    to = [giftyEmail || senderEmail];
+    cc = [
+      arunEmail,
+      rakeshEmail,
+      ...getAllBranchManagerEmails(),
+      ...getAllTpoEmails(),
+      ...getAllTechnicalManagerEmails(),
+      ...getAllRegionalTechnicalHeadEmails(),
+      ...getAllTerritoryTechnicalHeadEmails(),
+    ];
   } else {
     to = [giftyEmail || senderEmail];
-    cc = [ajithEmail, rakeshEmail];
+    cc = [arunEmail, rakeshEmail];
     bcc = [...getAllBranchManagerEmails(), ...getAllTpoEmails()];
   }
 
@@ -8128,8 +8154,13 @@ const eventNotificationRecipients = event => {
 
 const eventNotificationRecipientsMysql = async event => {
   const isAllBranches = /^(?:all|all branches|global)$/i.test(String(event.branch || '').trim());
-  const contacts = await mysqlEvents.eventRecipients({ branch: event.branch, tpoName: event.tpo, includeAll: isAllBranches });
   const eventType = String(event.type || '').toLowerCase();
+  const isPlacementDrive = eventType.includes('placement drive');
+  const contacts = await mysqlEvents.eventRecipients({
+    branch: isPlacementDrive ? '' : event.branch,
+    tpoName: event.tpo,
+    includeAll: isAllBranches || isPlacementDrive,
+  });
   const giftyEmail = 'gifty@ipcsglobal.com';
   const rakeshEmail = 'rakesh@ipcsglobal.com';
   const valid = values => [...new Set(values.map(value => String(value || '').trim()).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)))];
@@ -8138,9 +8169,21 @@ const eventNotificationRecipientsMysql = async event => {
     to = isAllBranches ? contacts.branchManagers : [contacts.branchManager || contacts.assignedTpo[0]];
     cc = [giftyEmail, rakeshEmail, contacts.namedTpoEmail, event.schedulerEmail, ...contacts.assignedTpo];
     bcc = [];
+  } else if (eventType.includes('placement drive')) {
+    to = [giftyEmail];
+    cc = [
+      'arun@ipcsglobal.com',
+      rakeshEmail,
+      ...contacts.branchManagers,
+      ...contacts.tpos,
+      ...contacts.technicalManagers,
+      ...contacts.regionalTechnicalHeads,
+      ...contacts.territoryTechnicalHeads,
+    ];
+    bcc = [];
   } else {
     to = [giftyEmail];
-    cc = ['ajith@ipcsglobal.com', 'rakesh@ipcsglobal.com'];
+    cc = ['arun@ipcsglobal.com', 'rakesh@ipcsglobal.com'];
     bcc = [...contacts.branchManagers, ...contacts.tpos];
   }
   const toList = valid(to);
@@ -8414,7 +8457,7 @@ exports.addEvent = async (req, res) => {
 
     // 🚨 GUARANTEED EXECUTIVE EMAILS (Fallback to hardcoded if ID lookup fails)
     const giftyEmail = mysqlEventMode ? 'gifty@ipcsglobal.com' : getUserEmailById('U003') || 'gifty@ipcsglobal.com';
-    const ajithEmail = mysqlEventMode ? 'ajith@ipcsglobal.com' : getUserEmailById('U001') || 'ajith@ipcsglobal.com';
+    const arunEmail = 'arun@ipcsglobal.com';
     const rakeshEmail = mysqlEventMode ? 'rakesh@ipcsglobal.com' : getUserEmailById('U002') || 'rakesh@ipcsglobal.com';
 
     const logo1 = "https://lh3.googleusercontent.com/d/1VqmH9-l2lBHErJPW1tCjtCu-SrTEMPtN";
@@ -8427,12 +8470,22 @@ exports.addEvent = async (req, res) => {
       const mysqlRecipients = mysqlEventMode ? await mysqlEvents.eventRecipients({ includeAll: true }) : null;
       const allTpos = mysqlEventMode ? mysqlRecipients.tpos : getAllTpoEmails();
       const allBMs = mysqlEventMode ? mysqlRecipients.branchManagers : getAllBranchManagerEmails();
+      const allTechnicalManagers = mysqlEventMode ? mysqlRecipients.technicalManagers : getAllTechnicalManagerEmails();
+      const allRegionalTechnicalHeads = mysqlEventMode ? mysqlRecipients.regionalTechnicalHeads : getAllRegionalTechnicalHeadEmails();
+      const allTerritoryTechnicalHeads = mysqlEventMode ? mysqlRecipients.territoryTechnicalHeads : getAllTerritoryTechnicalHeadEmails();
       
       const toEmail = giftyEmail || senderEmail;
-      const ccList = [ajithEmail, rakeshEmail].filter(Boolean).join(',');
-      
-      // 🚨 FIX: BCC gets ALL TPOs and ALL Branch Managers (No Super Admins)
-      const bccList = [...new Set([...allBMs, ...allTpos])].filter(Boolean).join(',');
+      const ccList = [...new Set([
+        arunEmail,
+        rakeshEmail,
+        ...allBMs,
+        ...allTpos,
+        ...allTechnicalManagers,
+        ...allRegionalTechnicalHeads,
+        ...allTerritoryTechnicalHeads,
+      ])]
+        .filter(email => email && email.toLowerCase() !== String(toEmail || '').toLowerCase())
+        .join(',');
 
       const html = `
         <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 650px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); background-color: #ffffff;">
@@ -8499,7 +8552,6 @@ exports.addEvent = async (req, res) => {
         from: `"IPCS Placements" <${senderEmail}>`,
         to: toEmail, 
         cc: ccList,
-        bcc: bccList,
         subject: `Placement Drive Notification – ${date} | ${time || 'TBD'} [Ref: ${eventId}]`,
         html: html
       };
@@ -9910,7 +9962,7 @@ exports.assignCorporateTrainingInquiry = async (req, res) => {
       try {
         mailResult = await sendMysqlInquiryMail({
           from: `"IPCS Global Corporate Training" <${process.env.EMAIL_USER || 'placementcell.ipcs@gmail.com'}>`,
-          to: branch.email, cc: ['ajith@ipcsglobal.com', 'rakesh@ipcsglobal.com', 'gifty@ipcsglobal.com'],
+          to: branch.email, cc: ['arun@ipcsglobal.com', 'rakesh@ipcsglobal.com', 'gifty@ipcsglobal.com'],
           replyTo: inquiry.email, subject: `Corporate Training Inquiry Assigned · ${branch.name.replace(/[\r\n]+/g, ' ').slice(0, 100)}`,
           html: buildCorporateTrainingAssignmentEmail(inquiry, branch.name),
         }, {
@@ -9984,7 +10036,7 @@ exports.assignCorporateTrainingInquiry = async (req, res) => {
       const mailResult = await sendMailAndLog({
         from: `"IPCS Global Corporate Training" <${process.env.EMAIL_USER || 'placementcell.ipcs@gmail.com'}>`,
         to: branchEmail,
-        cc: ['ajith@ipcsglobal.com', 'rakesh@ipcsglobal.com', 'gifty@ipcsglobal.com'],
+        cc: ['arun@ipcsglobal.com', 'rakesh@ipcsglobal.com', 'gifty@ipcsglobal.com'],
         replyTo: inquiry.email,
         subject: `Corporate Training Inquiry Assigned · ${subjectBranch}`,
         html: buildCorporateTrainingAssignmentEmail(inquiry, branchName)

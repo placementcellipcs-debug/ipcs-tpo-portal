@@ -113,7 +113,9 @@ const createEmailService = ({ doc, drive, loadDocInfo, refreshCache, formatIndia
     for (const item of values) {
       // Sheet and form values sometimes include sentence punctuation, e.g.
       // "support@example.com.". Remove delimiters before validating/sending.
-      const address = String(item || '').trim().replace(/[\s.,;]+$/, '');
+      let address = String(item || '').trim().replace(/[\s.,;]+$/, '');
+      // Replace the retired address even when it came from a legacy directory row.
+      if (address.toLowerCase() === 'ajith@ipcsglobal.com') address = 'arun@ipcsglobal.com';
       if (isValidAddress(address)) unique.set(address.toLowerCase(), address);
     }
     return [...unique.values()];

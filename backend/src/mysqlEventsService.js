@@ -266,10 +266,16 @@ async function eventRecipients({ branch = '', tpoName = '', includeAll = false, 
     // HR Position can be a corporate designation and may not contain "TPO".
     const tpos = rows.filter(row => row.isContactTpo || /\btpo\b|placement officer/.test(row.role));
     const managers = rows.filter(row => /branch manager/.test(row.role) || /\bbm\b/.test(row.role));
+    const technicalManagers = rows.filter(row => /\btechnical manager\b|\btech manager\b/.test(row.role));
+    const regionalTechnicalHeads = rows.filter(row => /\brth\b|regional technical head/.test(row.role));
+    const territoryTechnicalHeads = rows.filter(row => /\btth\b|territory technical head/.test(row.role));
     const namedTpo = tpos.find(row => normalize(row.name).replace(/\s/g, '') === normalize(tpoName).replace(/\s/g, ''));
     return {
       tpos: valid(tpos),
       branchManagers: valid(managers.filter(branchMatches)),
+      technicalManagers: valid(technicalManagers.filter(branchMatches)),
+      regionalTechnicalHeads: valid(regionalTechnicalHeads.filter(branchMatches)),
+      territoryTechnicalHeads: valid(territoryTechnicalHeads.filter(branchMatches)),
       assignedTpo: valid(tpos.filter(branchMatches)),
       namedTpoEmail: namedTpo ? emailOf(namedTpo) : '',
       branchManager: valid(managers.filter(branchMatches))[0] || '',

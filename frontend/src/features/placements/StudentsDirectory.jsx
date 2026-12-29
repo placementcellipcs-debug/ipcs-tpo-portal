@@ -16,24 +16,15 @@ import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import StatusBadge from '../../components/StatusBadge';
 import { parsePortalDateTime } from '../../utils/dateFormat';
-import { coursePercentageValue, isPlacementEligiblePending } from '../../utils/placementMetrics';
+import { coursePercentageValue, isPlacementEligiblePending, MAIN_PLACEMENT_COURSES, placementMainCourse } from '../../utils/placementMetrics';
 
 const TILE_COLORS = ['#10b981', '#ef4444', '#3b82f6', 'var(--accent-primary)', '#f59e0b', '#ec4899', '#0ea5e9', '#f43f5e'];
 
-const getStandardCourse = (c) => {
-  if (!c) return 'Others';
-  const lower = c.toLowerCase().trim();
-  if (lower.includes('bms') || lower.includes('cctv')) return 'BMS AND CCTV';
-  if (lower.includes('automation') || lower.includes('plc') || lower.includes('scada')) return 'Industrial Automation';
-  if (lower.includes('embed') || lower.includes('iot')) return 'Embedded and IoT';
-  if (lower.includes('digital') || lower.includes('dm') || lower.includes('marketing')) return 'Digital Marketing';
-  if (lower.includes('information technology') || /(^|[^a-z])it([^a-z]|$)/.test(lower) || lower.includes('python') || lower.includes('software') || lower.includes('data science') || lower.includes('data analytics') || lower.includes('artificial intelligence') || lower.includes('cyber security') || lower.includes('web development') || lower.includes('java') || lower.includes('php')) return 'Information technology (IT)';
-  return 'Others';
-};
+const getStandardCourse = placementMainCourse;
 
 const parseDate = dStr => parsePortalDateTime(dStr);
 const normalizeStatus = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
-const studentRegistrationMonth = student => {
+const studentRegistrationDate = student => {
   const raw = student?.rawData || {};
   const normalized = Object.entries(raw).map(([key, value]) => [normalizeStatus(key), value]);
   const preferredKeys = new Set([
@@ -49,9 +40,17 @@ const studentRegistrationMonth = student => {
     .map(([, value]) => value);
   for (const value of [...candidates, ...fallbackDates]) {
     const date = parseDate(value);
-    if (date && !Number.isNaN(date.getTime())) return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    if (date && !Number.isNaN(date.getTime())) return date;
   }
-  return '';
+  return null;
+};
+const studentRegistrationMonth = student => {
+  const date = studentRegistrationDate(student);
+  return date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` : '';
+};
+const studentRegistrationDateKey = student => {
+  const date = studentRegistrationDate(student);
+  return date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : '';
 };
 const coursePercentageOption = value => {
   const parsed = coursePercentageValue(value);
@@ -128,6 +127,8 @@ export default function StudentsDirectory() {
   const [courseFilter, setCourseFilter] = useState('All');
   const [monthFilter, setMonthFilter] = useState('');
   const [placementStatusFilter, setPlacementStatusFilter] = useState('All'); 
+  const [registrationRangeStart, setRegistrationRangeStart] = useState('');
+  const [registrationRangeEnd, setRegistrationRangeEnd] = useState('');
   const [sortOrder, setSortOrder] = useState('newest'); 
   const [viewType, setViewType] = useState('list');
 
@@ -252,10 +253,10 @@ export default function StudentsDirectory() {
     return () => { active = false; };
   }, [reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps -- Load the signed-in account's fixed branch/course scope on mount and explicit reload.
 
-  useEffect(() => { setPage(1); }, [selectedBranch, courseFilter, monthFilter, placementStatusFilter, searchQuery, sortOrder]);
+  useEffect(() => { setPage(1); }, [selectedBranch, courseFilter, monthFilter, placementStatusFilter, registrationRangeStart, registrationRangeEnd, searchQuery, sortOrder]);
 
   const resetFilters = () => {
-    setSearchQuery(''); setCourseFilter('All'); setMonthFilter(''); setPlacementStatusFilter('All'); setSortOrder('newest');
+    setSearchQuery(''); setCourseFilter('All'); setMonthFilter(''); setPlacementStatusFilter('All'); setRegistrationRangeStart(''); setRegistrationRangeEnd(''); setSortOrder('newest');
   };
 
   const resetStudentPassword = async student => {
@@ -445,6 +446,12 @@ export default function StudentsDirectory() {
     let cMatch = courseFilter === 'All' || getStandardCourse(s.course) === getStandardCourse(courseFilter);
     const monthKey = studentRegistrationMonth(s);
     let mMatch = monthFilter === '' || monthKey === monthFilter;
+    const registrationDateKey = studentRegistrationDateKey(s);
+    const registrationRangeActive = Boolean(registrationRangeStart || registrationRangeEnd);
+    const registrationRangeValid = !(registrationRangeStart && registrationRangeEnd && registrationRangeStart > registrationRangeEnd);
+    const dateMatch = !registrationRangeActive || (registrationRangeValid && Boolean(registrationDateKey)
+      && (!registrationRangeStart || registrationDateKey >= registrationRangeStart)
+      && (!registrationRangeEnd || registrationDateKey <= registrationRangeEnd));
     
     let pMatch = true;
     if (placementStatusFilter !== 'All') {
@@ -457,12 +464,14 @@ export default function StudentsDirectory() {
       else if (placementStatusFilter === 'Course Completed') pMatch = isCourseCompleted(s);
     }
     
-    return cMatch && mMatch && pMatch;
+    return cMatch && mMatch && dateMatch && pMatch;
   });
 
   const matchesDirectorySearch = student => {
     const query = String(searchQuery || '').trim().toLocaleLowerCase('en-US');
     if (!query) return true;
+    const searchableValues = [student.name, student.roll, student.email, student.phone, student.course, student.branch,
+      ...(Array.isArray(student.placementHistory) ? student.placementHistory.flatMap(placement => [placement.company, placement.position, placement.location]) : [])];
     if (query.includes('@')) return String(student.email || '').trim().toLocaleLowerCase('en-US').includes(query);
 
     const phoneQuery = query.replace(/[\s()+.-]/g, '');
@@ -472,8 +481,7 @@ export default function StudentsDirectory() {
       return phoneQuery.length >= 10 ? phone.endsWith(wanted) : phone === wanted;
     }
 
-    return [student.name, student.roll]
-      .some(value => String(value || '').toLocaleLowerCase('en-US').includes(query));
+    return searchableValues.some(value => String(value || '').toLocaleLowerCase('en-US').includes(query));
   };
   const directorySearchMatches = globallyFiltered.filter(matchesDirectorySearch);
 
@@ -483,6 +491,8 @@ export default function StudentsDirectory() {
     branchData[b] = (branchData[b] || 0) + 1;
   });
   const branchList = Object.keys(branchData).sort();
+  const availableBranches = [...new Set(scopedStudents.map(student => String(student.branch || 'Unknown').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
 
   const activeStudents = selectedBranch ? globallyFiltered.filter(s => branchKey(s.branch) === branchKey(selectedBranch)) : [];
   const branchStudentsInCourse = selectedBranch ? scopedStudents.filter(s => branchKey(s.branch) === branchKey(selectedBranch)
@@ -554,7 +564,17 @@ export default function StudentsDirectory() {
 
         <div className="header-controls" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginBottom: '1.5rem', alignItems: 'center', background: 'var(--card-bg)', padding: '14px 18px', borderRadius: '12px', border: '1px solid var(--card-border)' }}>
           {(selectedBranch || isSuperAdmin || isTpo) && (
-            <input type="text" className="sleek-input" placeholder="Search name, roll, phone, or email..." style={{ minWidth: '260px', flex: 1 }} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+            <input type="search" className="sleek-input" aria-label="Search students" placeholder="Search name, roll, phone, email, course, or company..." style={{ minWidth: '260px', flex: 1 }} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+          )}
+
+          {availableBranches.length > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Branch:</span>
+              <select aria-label="Filter students by branch" className="sleek-select" style={{ minWidth: '160px' }} value={selectedBranch || 'All'} onChange={event => setSelectedBranch(event.target.value === 'All' ? null : event.target.value)}>
+                <option value="All">All branches</option>
+                {availableBranches.map(branch => <option key={branch} value={branch}>{branch}</option>)}
+              </select>
+            </div>
           )}
 
           {(!isCourseSpecific || assignedCoursesArray.length > 1 || !selectedBranch) && (
@@ -569,11 +589,7 @@ export default function StudentsDirectory() {
                 ) : (
                   <>
                     <option value="All">All Main Courses</option>
-                    <option value="Industrial Automation">Industrial Automation</option>
-                    <option value="BMS AND CCTV">BMS AND CCTV</option>
-                    <option value="Embedded and IoT">Embedded and IoT</option>
-                    <option value="Digital Marketing">Digital Marketing</option>
-                    <option value="Information technology (IT)">Information technology (IT)</option>
+                    {MAIN_PLACEMENT_COURSES.map(course => <option key={course} value={course}>{course}</option>)}
                   </>
                 )}
               </select>
@@ -583,9 +599,20 @@ export default function StudentsDirectory() {
           {!selectedBranch && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Month/Year:</span>
-              <input type="month" className="sleek-input" style={{ minWidth: '150px' }} value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)} />
+              <input type="month" className="sleek-input" style={{ minWidth: '150px' }} value={monthFilter} onChange={(e) => { setRegistrationRangeStart(''); setRegistrationRangeEnd(''); setMonthFilter(e.target.value); }} />
             </div>
           )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Registration date:</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+              From <input aria-label="Registered from date" type="date" className="sleek-input" value={registrationRangeStart} max={registrationRangeEnd || undefined} onChange={event => { setMonthFilter(''); setRegistrationRangeStart(event.target.value); }} />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+              To <input aria-label="Registered to date" type="date" className="sleek-input" value={registrationRangeEnd} min={registrationRangeStart || undefined} onChange={event => { setMonthFilter(''); setRegistrationRangeEnd(event.target.value); }} />
+            </label>
+          </div>
+          {registrationRangeStart && registrationRangeEnd && registrationRangeStart > registrationRangeEnd && <span role="alert" style={{ color: '#fca5a5', fontSize: '.82rem' }}>The end date must be the same as or later than the start date.</span>}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Student status:</span>
@@ -616,7 +643,7 @@ export default function StudentsDirectory() {
             </>
           )}
 
-          {(courseFilter !== 'All' || monthFilter !== '' || placementStatusFilter !== 'All' || searchQuery !== '') && (
+          {(courseFilter !== 'All' || monthFilter !== '' || placementStatusFilter !== 'All' || searchQuery !== '' || registrationRangeStart !== '' || registrationRangeEnd !== '') && (
             <button onClick={resetFilters} style={{ background: 'transparent', border: '1px solid #64748b', color: '#94a3b8', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.85rem' }}>
               <ArrowsClockwise size={14} /> Reset
             </button>
