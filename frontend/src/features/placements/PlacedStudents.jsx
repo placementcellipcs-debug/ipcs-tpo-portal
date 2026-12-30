@@ -113,6 +113,7 @@ export default function PlacedStudents() {
   const isSuperAdmin = String(tpoData?.accessType || '').trim().toLowerCase() === 'superadmin'
     || ['SYSTEM ADMIN', 'GENERAL MANAGER', 'ZONAL PLACEMENT HEAD', 'TECHNICAL HEAD'].includes(upperRole);
   const canEditPlacement = isTpo || isPlacementTeam || isAdmin;
+  const isGifty = /gifty/i.test(`${tpoData?.name || ''} ${tpoData?.email || ''}`);
 
   const isRth = upperRole.includes('RTH') || upperRole.includes('REGIONAL TECHNICAL HEAD');
   const isTth = upperRole.includes('TTH') || upperRole.includes('TERRITORY TECHNICAL HEAD');
@@ -142,10 +143,11 @@ export default function PlacedStudents() {
   const [branchFilter, setBranchFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [courseFilter, setCourseFilter] = useState('All');
+  const [tpoFilter, setTpoFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All'); 
   const [sortOrder, setSortOrder] = useState('newest');
 
-  useEffect(() => { setPage(1); }, [selectedMonth, rangeStart, rangeEnd, courseFilter, statusFilter, branchFilter, placementFilter, searchQuery]);
+  useEffect(() => { setPage(1); }, [selectedMonth, rangeStart, rangeEnd, courseFilter, tpoFilter, statusFilter, branchFilter, placementFilter, searchQuery]);
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -342,7 +344,7 @@ export default function PlacedStudents() {
   useEffect(() => { fetchData(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const resetFilters = () => {
-    setSearchQuery(''); setCourseFilter('All'); setStatusFilter('All'); setBranchFilter('All'); setSortOrder('newest'); setPlacementFilter('All');
+    setSearchQuery(''); setCourseFilter('All'); setTpoFilter('All'); setStatusFilter('All'); setBranchFilter('All'); setSortOrder('newest'); setPlacementFilter('All');
     setRangeStart(''); setRangeEnd('');
   };
 
@@ -359,6 +361,8 @@ export default function PlacedStudents() {
   });
 
   const globallyFiltered = scopedApps.filter(a => {
+    const normalizedTpoName = value => String(value || '').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+    const tpoMatch = tpoFilter === 'All' || normalizedTpoName(a.tpoName) === normalizedTpoName(tpoFilter);
     const internationalMatch = placementFilter === 'All'
       || (placementFilter === 'International' ? a.isInternationalPlacement : !a.isInternationalPlacement);
     let sMatch = true;
@@ -375,8 +379,11 @@ export default function PlacedStudents() {
       else if (statusFilter === 'Placed') sMatch = stat.includes('placed');
     }
     
-    return sMatch && internationalMatch;
+    return sMatch && internationalMatch && tpoMatch;
   });
+  const tpoList = [...new Map(scopedApps.filter(app => String(app.tpoName || '').trim())
+    .map(app => [String(app.tpoName).trim().replace(/\s+/g, ' ').toLocaleLowerCase(), String(app.tpoName).trim().replace(/\s+/g, ' ')]))
+    .entries()].map(([, name]) => name).sort((a, b) => a.localeCompare(b));
   const branchList = [...new Set(globallyFiltered.map(app => app.branch || 'Unknown'))].sort((a, b) => a.localeCompare(b));
   const branchScopedApps = branchFilter === 'All'
     ? globallyFiltered
@@ -682,6 +689,16 @@ export default function PlacedStudents() {
             </div>
           )}
 
+          {isGifty && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>TPO:</span>
+              <select aria-label="Filter placed students by TPO" className="sleek-select" style={{ minWidth: '170px' }} value={tpoFilter} onChange={event => setTpoFilter(event.target.value)}>
+                <option value="All">All TPOs</option>
+                {tpoList.map(name => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </div>
+          )}
+
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Date range:</span>
             <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
@@ -704,7 +721,7 @@ export default function PlacedStudents() {
             </>
           )}
 
-          {(courseFilter !== 'All' || statusFilter !== 'All' || searchQuery !== '' || branchFilter !== 'All' || placementFilter !== 'All' || dateRangeActive) && (
+          {(courseFilter !== 'All' || tpoFilter !== 'All' || statusFilter !== 'All' || searchQuery !== '' || branchFilter !== 'All' || placementFilter !== 'All' || dateRangeActive) && (
             <button onClick={resetFilters} style={{ background: 'transparent', border: '1px solid #64748b', color: '#94a3b8', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.85rem' }}>
               <ArrowsClockwise size={14} /> Reset
             </button>

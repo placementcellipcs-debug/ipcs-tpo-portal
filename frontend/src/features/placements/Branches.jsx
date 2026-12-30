@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { 
   CircleNotch, MapPin, Plus, Trash, PencilSimple, X, WarningCircle, FloppyDisk
@@ -8,6 +9,21 @@ import Layout from '../../layouts/Layout';
 import { API_BASE } from '../../services/apiConfig';
 import { isPortalAdminAccount } from '../../utils/roleAccess';
 import { inAppConfirm } from '../../components/InAppDialogs';
+
+const branchArtwork = (branch, region, index) => {
+  const seed = Array.from(String(branch || index)).reduce((value, character) => (value * 31 + character.charCodeAt(0)) % 360, 0);
+  const sky = `hsl(${seed} 58% 30%)`;
+  const ground = `hsl(${(seed + 34) % 360} 64% 18%)`;
+  const glow = `hsl(${(seed + 12) % 360} 90% 72%)`;
+  const regionKey = String(region || '').toLowerCase();
+  const skyline = regionKey.includes('kerala')
+    ? '<path d="M0 132 Q45 112 88 130 T176 124 T264 130 T360 118 V190 H0Z" fill="#0f766e" opacity=".72"/><path d="M0 151 Q52 139 104 150 T208 146 T360 145 V190 H0Z" fill="#0e7490" opacity=".7"/>'
+    : regionKey.includes('gcc')
+      ? '<path d="M34 154V90h38v64m17 0V61h50v93m17 0V82h32v72m24 0V46h48v108m17 0V96h38v58" fill="#0f172a" opacity=".82"/><path d="M0 155h360v35H0z" fill="#334155" opacity=".7"/>'
+      : `<path d="M${18 + (index % 5) * 3} 155V${96 + (index % 4) * 7}h38v59m17 0V${70 + (index % 6) * 4}h49v79m15 0V${91 + (index % 3) * 5}h31v60m19 0V${54 + (index % 7) * 3}h48v97m15 0V${84 + (index % 4) * 6}h45v67" fill="#0f172a" opacity=".82"/><path d="M0 155h360v35H0z" fill="#334155" opacity=".72"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 190"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${sky}"/><stop offset="1" stop-color="${ground}"/></linearGradient><radialGradient id="r"><stop stop-color="${glow}" stop-opacity=".82"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient></defs><rect width="360" height="190" fill="url(#g)"/><circle cx="278" cy="38" r="100" fill="url(#r)"/>${skyline}<path d="M0 168Q76 145 145 169T290 160T360 166V190H0Z" fill="#020617" opacity=".36"/><circle cx="48" cy="38" r="2" fill="white" opacity=".8"/><circle cx="105" cy="28" r="1.5" fill="white" opacity=".6"/><circle cx="211" cy="50" r="1.4" fill="white" opacity=".7"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+};
 
 export default function Branches() {
   const tpoDataStr = localStorage.getItem('tpoData');
@@ -110,58 +126,22 @@ export default function Branches() {
           </button>
         </div>
 
-        <div className="table-container">
-          <table className="modern-table">
-            <thead>
-              <tr>
-                <th style={{ width: '8%' }}>No.</th>
-                <th style={{ width: '26%' }}>Region / State</th>
-                <th style={{ width: '22%' }}>Branch Location</th>
-                <th style={{ width: '25%' }}>Branch email</th>
-                <th style={{ width: '18%' }}>Latitude / Longitude</th>
-                <th style={{ width: '12%', textAlign: 'center' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '3rem' }}>
-                    <CircleNotch size={32} className="ph-spin" color="var(--accent-primary)" />
-                  </td>
-                </tr>
-              ) : branches.length === 0 ? (
-                <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
-                    No branches found. Add a branch to get started.
-                  </td>
-                </tr>
-              ) : (
-                branches.map((b, i) => (
-                  <tr key={i}>
-                    <td style={{ color: 'var(--text-muted)' }}>{b.no || i + 1}</td>
-                    <td><strong style={{ color: 'var(--text-main)' }}>{b.region}</strong></td>
-                    <td><strong style={{ color: 'var(--accent-primary)' }}>{b.branch}</strong></td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: '.82rem' }}>{b.email || 'Not set (manager/TPO fallback)'}</td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: '.82rem' }}>{b.latitude || b.longitude ? `${b.latitude || '—'}, ${b.longitude || '—'}` : 'Not set'}</td>
-                    <td style={{ textAlign: 'center' }}>
-                      <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-                        <button onClick={() => openEditModal(b)} style={{ background: 'rgba(56, 189, 248, 0.1)', color: 'var(--accent-primary)', border: '1px solid #0284c7', padding: '8px', borderRadius: '8px', cursor: 'pointer' }} title="Edit">
-                          <PencilSimple size={18} weight="bold" />
-                        </button>
-                        <button onClick={() => handleDelete(b.branch)} style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid #ef4444', padding: '8px', borderRadius: '8px', cursor: 'pointer' }} title="Delete Branch">
-                          <Trash size={18} weight="bold" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        {loading ? <div className="table-container" style={{ display: 'grid', placeItems: 'center', minHeight: 220 }}><CircleNotch size={32} className="ph-spin" color="var(--accent-primary)" /></div> : branches.length === 0 ? <div className="table-container" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>No branches found. Add a branch to get started.</div> :
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 270px), 1fr))', gap: 16 }}>
+            {branches.map((b, i) => <article key={`${b.no || i}-${b.branch}`} style={{ minHeight: 230, position: 'relative', overflow: 'hidden', border: '1px solid #334155', borderRadius: 18, background: '#0d1522', boxShadow: '0 14px 35px rgba(0,0,0,.2)' }}>
+              <div aria-hidden="true" style={{ position: 'absolute', inset: 0, backgroundImage: branchArtwork(b.branch, b.region, i), backgroundSize: 'cover', backgroundPosition: 'center', opacity: .9 }} />
+              <div aria-hidden="true" style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(5,10,20,.08), rgba(5,10,20,.35) 36%, rgba(5,10,20,.96) 100%)' }} />
+              <div style={{ position: 'relative', zIndex: 1, minHeight: 230, padding: 18, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start' }}><span style={{ background: 'rgba(2,6,23,.55)', border: '1px solid rgba(255,255,255,.18)', borderRadius: 999, padding: '5px 10px', color: '#cbd5e1', fontSize: '.75rem' }}>{b.region}</span><span style={{ color: '#cbd5e1', fontSize: '.74rem' }}>#{b.no || i + 1}</span></div>
+                <div><h2 style={{ margin: '0 0 5px', fontSize: '1.45rem', color: '#fff', textShadow: '0 2px 16px #020617' }}>{b.branch}</h2><div style={{ color: '#cbd5e1', fontSize: '.78rem', overflowWrap: 'anywhere' }}>{b.email || 'Branch email not set'}</div><div style={{ color: '#94a3b8', fontSize: '.72rem', marginTop: 5 }}>{b.latitude || b.longitude ? `${b.latitude || '—'}, ${b.longitude || '—'}` : 'Coordinates not set'}</div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}><button onClick={() => openEditModal(b)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(14,165,233,.16)', color: '#bae6fd', border: '1px solid rgba(56,189,248,.55)', padding: '8px 11px', borderRadius: 9, cursor: 'pointer' }} title="Edit branch"><PencilSimple size={16} weight="bold" /> Edit</button><button onClick={() => handleDelete(b.branch)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(239,68,68,.14)', color: '#fecaca', border: '1px solid rgba(248,113,113,.55)', padding: '8px 11px', borderRadius: 9, cursor: 'pointer' }} title="Delete branch"><Trash size={16} weight="bold" /> Delete</button></div>
+                </div>
+              </div>
+            </article>)}
+          </div>}
       </div>
 
-      {isModalOpen && (
+      {isModalOpen && createPortal((
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(5px)', zIndex: 99999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }} onClick={event => { if (event.target === event.currentTarget) setIsModalOpen(false); }}>
           <div className="modal-card" style={{ maxWidth: '500px', width: '100%', background: '#0f1523', border: '1px solid var(--card-border)', borderRadius: '16px', padding: '2rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #1e293b', paddingBottom: '1rem', marginBottom: '1.5rem' }}>
@@ -171,7 +151,7 @@ export default function Branches() {
 
             <div style={{ background: 'rgba(245, 158, 11, 0.1)', color: '#f59e0b', padding: '15px', borderRadius: '8px', border: '1px solid rgba(245, 158, 11, 0.3)', marginBottom: '20px', fontSize: '0.8rem', display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
               <WarningCircle size={20} weight="fill" style={{ flexShrink: 0 }} />
-              <div>Changes here will immediately update the Google Sheets database and impact dropdown menus portal-wide.</div>
+              <div>Changes here update the branch master record and portal dropdowns.</div>
             </div>
 
             <form onSubmit={handleSubmit}>
@@ -209,7 +189,7 @@ export default function Branches() {
             </form>
           </div>
         </div>
-      )}
+      ), document.body)}
     </Layout>
   );
 }

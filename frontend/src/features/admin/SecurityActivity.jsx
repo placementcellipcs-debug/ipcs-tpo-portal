@@ -30,6 +30,8 @@ export default function SecurityActivity() {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
   const [deviceFilter, setDeviceFilter] = useState('All');
+  const [selectedRole, setSelectedRole] = useState('');
+  const [activityFilter, setActivityFilter] = useState('All');
   const [selectedUser, setSelectedUser] = useState(null);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
 
@@ -90,7 +92,20 @@ export default function SecurityActivity() {
   });
   
   const uniqueUsersList = Array.from(uniqueUsersMap.values());
-  const uniqueRoles = ['All', ...new Set(uniqueUsersList.map(l => l.role).filter(Boolean))];
+  const uniqueRoles = [...new Set(uniqueUsersList.map(l => l.role).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+  const getLoginAgeDays = user => {
+    const date = parsePortalDateTime(user.lastActivityAt || user.timestamp);
+    return date ? Math.max(0, Math.floor((currentTime - date.getTime()) / 86_400_000)) : null;
+  };
+  const getActivityClass = user => {
+    const age = getLoginAgeDays(user);
+    if (age === 0) return 'Active today';
+    if (age !== null && age > 7) return 'Inactive';
+    if (age !== null) return 'Used this week';
+    return 'No login recorded';
+  };
+  const roleUsers = uniqueUsersList.filter(user => !selectedRole || user.role === selectedRole);
 
   const filteredUsers = uniqueUsersList.filter(log => {
     const q = searchQuery.toLowerCase();
@@ -98,9 +113,10 @@ export default function SecurityActivity() {
                        (log.email || '').toLowerCase().includes(q) ||
                        (log.ipAddress || '').toLowerCase().includes(q) ||
                        (log.branch || '').toLowerCase().includes(q);
-    const matchRole = roleFilter === 'All' || log.role === roleFilter;
+    const matchRole = selectedRole ? log.role === selectedRole : roleFilter === 'All' || log.role === roleFilter;
     const matchDevice = deviceFilter === 'All' || log.device === deviceFilter;
-    return matchQuery && matchRole && matchDevice;
+    const matchActivity = activityFilter === 'All' || getActivityClass(log) === activityFilter;
+    return matchQuery && matchRole && matchDevice && matchActivity;
   });
 
   const getSessionPresence = log => {
@@ -132,7 +148,7 @@ export default function SecurityActivity() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '15px', marginBottom: '25px' }}>
           <div style={{ background: '#0f1523', border: '1px solid #1e293b', padding: '20px', borderRadius: '14px' }}>
             <div style={{ color: '#94a3b8', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '5px' }}>Total Recorded Logins</div>
-            <div style={{ fontSize: '2rem', color: 'var(--accent-primary)', fontWeight: 'bold' }}>{logs.length}</div>
+            <div style={{ fontSize: '2rem', color: 'var(--accent-primary)', fontWeight: 'bold' }}>{logs.filter(log => log.timestamp).length}</div>
           </div>
           <div style={{ background: '#0f1523', border: '1px solid #1e293b', padding: '20px', borderRadius: '14px' }}>
             <div style={{ color: '#94a3b8', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '5px' }}>Unique Staff Accounts</div>
@@ -140,28 +156,47 @@ export default function SecurityActivity() {
           </div>
           <div style={{ background: '#0f1523', border: '1px solid #1e293b', padding: '20px', borderRadius: '14px' }}>
             <div style={{ color: '#94a3b8', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '5px' }}>Desktop Workstations</div>
-            <div style={{ fontSize: '2rem', color: '#f59e0b', fontWeight: 'bold' }}>{logs.filter(l => l.device === 'Desktop').length}</div>
+            <div style={{ fontSize: '2rem', color: '#f59e0b', fontWeight: 'bold' }}>{logs.filter(l => l.timestamp && l.device === 'Desktop').length}</div>
           </div>
           <div style={{ background: '#0f1523', border: '1px solid #1e293b', padding: '20px', borderRadius: '14px' }}>
             <div style={{ color: '#94a3b8', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '5px' }}>Mobile Logins</div>
-            <div style={{ fontSize: '2rem', color: '#a855f7', fontWeight: 'bold' }}>{logs.filter(l => l.device === 'Mobile').length}</div>
+            <div style={{ fontSize: '2rem', color: '#a855f7', fontWeight: 'bold' }}>{logs.filter(l => l.timestamp && l.device === 'Mobile').length}</div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '15px', marginBottom: '20px', flexWrap: 'wrap', alignItems: 'center' }}>
+        <section style={{ marginBottom: 22 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'end', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
+            <div><h2 style={{ margin: 0, fontSize: '1.2rem' }}>Staff by role</h2><p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '.86rem' }}>Choose a role to review its users and login activity.</p></div>
+            {selectedRole && <button className="btn-secondary" onClick={() => { setSelectedRole(''); setRoleFilter('All'); }}>All roles</button>}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
+            {uniqueRoles.map((role, index) => {
+              const members = uniqueUsersList.filter(user => user.role === role);
+              const activeToday = members.filter(user => getActivityClass(user) === 'Active today').length;
+              const inactive = members.filter(user => getActivityClass(user) === 'Inactive').length;
+              return <button key={role} onClick={() => { setSelectedRole(role); setRoleFilter('All'); }} style={{ textAlign: 'left', cursor: 'pointer', padding: 16, borderRadius: 14, border: `1px solid ${selectedRole === role ? '#8b5cf6' : '#26354a'}`, background: selectedRole === role ? 'linear-gradient(135deg, rgba(124,58,237,.2), #101827)' : 'linear-gradient(135deg, rgba(14,165,233,.08), #101827)', color: '#e2e8f0' }}>
+                <div style={{ color: index % 2 ? '#2dd4bf' : '#a78bfa', fontWeight: 800, fontSize: '.76rem', textTransform: 'uppercase', letterSpacing: '.08em' }}>Role</div>
+                <div style={{ fontWeight: 750, fontSize: '1.02rem', margin: '7px 0 12px' }}>{role}</div>
+                <div style={{ display: 'flex', gap: 10, color: '#94a3b8', fontSize: '.8rem' }}><span>{members.length} users</span><span style={{ color: '#34d399' }}>{activeToday} today</span><span style={{ color: '#fb7185' }}>{inactive} inactive</span></div>
+              </button>;
+            })}
+          </div>
+        </section>
+
+        {selectedRole && <div style={{ marginBottom: 12, color: '#cbd5e1', fontWeight: 700 }}>{selectedRole} · {roleUsers.length} users</div>}
+        {selectedRole && <div style={{ display: 'flex', gap: '15px', marginBottom: '20px', flexWrap: 'wrap', alignItems: 'center' }}>
           <input type="text" className="sleek-input" placeholder="Search staff, email, branch, or IP..." style={{ width: '320px' }} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
-          <select className="sleek-select" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
-            {uniqueRoles.map(r => <option key={r} value={r}>{r === 'All' ? 'All Roles' : r}</option>)}
-          </select>
+          {!selectedRole && <select className="sleek-select" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}><option value="All">All Roles</option>{uniqueRoles.map(r => <option key={r} value={r}>{r}</option>)}</select>}
+          <select className="sleek-select" value={activityFilter} onChange={e => setActivityFilter(e.target.value)}><option value="All">All activity</option><option>Active today</option><option>Used this week</option><option>Inactive</option><option>No login recorded</option></select>
           <select className="sleek-select" value={deviceFilter} onChange={(e) => setDeviceFilter(e.target.value)}>
             <option value="All">All Devices</option>
             <option value="Desktop">Desktop Only</option>
             <option value="Mobile">Mobile Only</option>
             <option value="Tablet">Tablet Only</option>
           </select>
-        </div>
+        </div>}
 
-        <div className="table-container">
+        {selectedRole && <div className="table-container">
           <table className="modern-table" style={{ whiteSpace: 'nowrap' }}>
             <thead>
               <tr>
@@ -181,7 +216,9 @@ export default function SecurityActivity() {
               ) : (
                 filteredUsers.map((user, i) => {
                   const presence = getSessionPresence(user);
-                  const isActive = presence === 'Active Now';
+                      const activityClass = getActivityClass(user);
+                      const ageDays = getLoginAgeDays(user);
+                      const activityColor = activityClass === 'Active today' ? '#10b981' : activityClass === 'Inactive' ? '#fb7185' : activityClass === 'Used this week' ? '#f59e0b' : '#94a3b8';
                   const durationTracked = user.activeSeconds !== '' && user.activeSeconds !== null && user.activeSeconds !== undefined;
                   return (
                     <tr key={i}>
@@ -201,9 +238,9 @@ export default function SecurityActivity() {
                         {user.sessionStartedAt && <span className="sub-text">Since {formatPortalDateTime(user.sessionStartedAt, String(user.sessionStartedAt))}</span>}
                       </td>
                       <td>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 10px', borderRadius: '20px', background: isActive ? 'rgba(16, 185, 129, 0.1)' : presence === 'Idle' ? 'rgba(245, 158, 11, 0.1)' : 'rgba(148, 163, 184, 0.1)', color: isActive ? '#10b981' : presence === 'Idle' ? '#f59e0b' : '#94a3b8', fontSize: '0.8rem', fontWeight: 'bold' }}>
-                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: isActive ? '#10b981' : presence === 'Idle' ? '#f59e0b' : '#94a3b8' }}></span>
-                          {presence}
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 10px', borderRadius: '20px', background: `${activityColor}18`, color: activityColor, fontSize: '0.8rem', fontWeight: 'bold' }}>
+                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: activityColor }}></span>
+                          {activityClass}{activityClass === 'Inactive' && ageDays !== null ? ` · ${ageDays} days` : ''}
                         </div>
                       </td>
                       <td style={{ textAlign: 'center' }}>
@@ -220,7 +257,7 @@ export default function SecurityActivity() {
               )}
             </tbody>
           </table>
-        </div>
+        </div>}
 
         {selectedUser && typeof document !== 'undefined' && createPortal(
           <div role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedUser(null); }} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(2,6,14,.78)', backdropFilter: 'blur(7px)', zIndex: 100300, display: 'grid', placeItems: 'center', padding: '18px' }}>
@@ -234,6 +271,33 @@ export default function SecurityActivity() {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '18px 22px 22px', overflowY: 'auto', overscrollBehavior: 'contain' }}>
+                {(() => {
+                  const today = new Date();
+                  const year = today.getFullYear();
+                  const month = today.getMonth();
+                  const firstWeekday = new Date(year, month, 1).getDay();
+                  const daysInMonth = new Date(year, month + 1, 0).getDate();
+                  const usedDays = new Set((selectedUser.history || []).map(item => {
+                    const date = parsePortalDateTime(item.lastActivityAt || item.timestamp);
+                    return date ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : '';
+                  }).filter(Boolean));
+                  return <section style={{ background: '#0d1725', border: '1px solid #26354a', borderRadius: 12, padding: 14, marginBottom: 5 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+                      <strong>{today.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })} login calendar</strong>
+                      <span style={{ color: '#94a3b8', fontSize: '.76rem' }}>Green = login recorded · Red × = no login recorded</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(30px, 1fr))', gap: 5, textAlign: 'center', color: '#94a3b8', fontSize: '.7rem', marginBottom: 5 }}>{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => <span key={day}>{day}</span>)}</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(30px, 1fr))', gap: 5, textAlign: 'center' }}>
+                      {Array.from({ length: firstWeekday }, (_, index) => <span key={`blank-${index}`} />)}
+                      {Array.from({ length: daysInMonth }, (_, index) => {
+                        const day = index + 1;
+                        if (day > today.getDate()) return <span key={day} title="Future date" style={{ minHeight: 32, display: 'grid', placeItems: 'center', borderRadius: 999, color: '#475569', fontSize: '.75rem' }}>{day}</span>;
+                        const used = usedDays.has(`${year}-${month}-${day}`);
+                        return <span key={day} title={used ? 'Login recorded' : 'No login recorded'} style={{ minHeight: 32, display: 'grid', placeItems: 'center', borderRadius: 999, background: used ? 'rgba(16,185,129,.17)' : 'rgba(244,63,94,.1)', border: `1px solid ${used ? 'rgba(16,185,129,.45)' : 'rgba(244,63,94,.25)'}`, color: used ? '#34d399' : '#fb7185', fontSize: '.75rem', fontWeight: 700 }}>{used ? `● ${day}` : `× ${day}`}</span>;
+                      })}
+                    </div>
+                  </section>;
+                })()}
                 {(Array.isArray(selectedUser.history) ? selectedUser.history : []).length ? selectedUser.history.map((item, idx) => (
                   <div key={`${item.timestamp || 'login'}-${idx}`} style={{ background: '#111b2b', border: '1px solid #26354a', borderRadius: '10px', padding: '15px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
                     <div>

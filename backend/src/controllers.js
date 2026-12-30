@@ -2312,9 +2312,11 @@ exports.getStudents = async (req, res) => {
   const { assignedBranchesArray, role, assignedCourse } = req.body;
   const placementUser = req.portalUser || { role, assignedBranchesArray, assignedCourse };
   const directoryRole = String(placementUser?.role || '').toUpperCase();
+  const isGiftyPlacementLead = /gifty/i.test(`${placementUser?.name || ''} ${placementUser?.email || ''}`);
   const canViewStudentDirectoryDetails = String(placementUser?.accessType || '').toLowerCase() === 'superadmin'
     || directoryRole.includes('ADMIN')
     || ['GENERAL MANAGER', 'TECHNICAL HEAD', 'ZONAL PLACEMENT HEAD'].includes(directoryRole)
+    || isGiftyPlacementLead
     || isPlacementTrackerTpo(placementUser);
   let cache = getCache();
   if (useMysqlStudentDirectory()) {
@@ -2389,6 +2391,8 @@ exports.getStudents = async (req, res) => {
       id: `TPO_Log:${record.rowNumber || index + 2}`,
       company: getValByHeader(record, ['companyname', 'company']) || '',
       position: getValByHeader(record, ['position', 'role', 'jobtitle']) || '',
+      tpoName: getValByHeader(record, ['placementofficer', 'tpo', 'tponame']) || '',
+      isInternationalPlacement: /^(?:yes|true|1|international)$/i.test(String(getValByHeader(record, ['internationalplacement']) || '').trim()),
       placedAt: getValByHeader(record, ['dateplaced', 'placeddate', 'placementdate', 'placedat'])
         || placedEvent?.changedAt || placedEvent?.occurredAt || placedEvent?.date || placedEvent?.timestamp
         || getValByHeader(record, ['timestamp', 'date', 'time']) || '',
@@ -10916,19 +10920,27 @@ const findClientByMouToken = async (sheet, token) => {
       const expectedSignature = Buffer.from(createHmac('sha256', signingKey).update(payload).digest('base64url'));
       return suppliedSignature.length === expectedSignature.length && timingSafeEqual(suppliedSignature, expectedSignature);
     });
-    if (!signatureIsValid) {
-      console.warn(`[MOU] Rejected signing token signature for Clients row ${rowNumber}; check that the issuing API and this API use the same stable MOU_SIGNING_SECRET.`);
-      return null;
-    }
-
     await sheet.loadHeaderRow();
-    const rows = await sheet.getRows({ offset: rowNumber - 2, limit: 1 });
-    const row = rows.find(item => Number(item.rowNumber) === rowNumber) || null;
-    if (!row) console.warn(`[MOU] Valid signing token points to missing Clients row ${rowNumber}.`);
+    const normalized = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const tokenHashHeader = (sheet.headerValues || []).find(header => normalized(header) === normalized(LEGACY_MOU_TOKEN_HASH_HEADER));
+    const expiryHeader = (sheet.headerValues || []).find(header => normalized(header) === normalized(MOU_TOKEN_EXPIRY_HEADER));
+    const tokenHash = hashLegacyMouSigningToken(cleanToken);
+    let row = null;
+    if (signatureIsValid) {
+      const rows = await sheet.getRows({ offset: rowNumber - 2, limit: 1 });
+      const candidate = rows.find(item => Number(item.rowNumber) === rowNumber) || null;
+      // The durable token hash lets older links keep working if rows were
+      // inserted/reordered after the link was issued.
+      if (candidate && (!tokenHashHeader || String(candidate.get(tokenHashHeader) || '').trim().toLowerCase() === tokenHash)) row = candidate;
+    } else {
+      console.warn(`[MOU] Signing token signature did not match configured keys for Clients row ${rowNumber}; checking its stored one-time hash for compatibility with key rotation.`);
+    }
+    if (!row && tokenHashHeader) {
+      const rows = await sheet.getRows();
+      row = rows.find(item => String(item.get(tokenHashHeader) || '').trim().toLowerCase() === tokenHash) || null;
+    }
+    if (!row) return null;
     if (row) {
-      const normalized = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const tokenHashHeader = (sheet.headerValues || []).find(header => normalized(header) === normalized(LEGACY_MOU_TOKEN_HASH_HEADER));
-      const expiryHeader = (sheet.headerValues || []).find(header => normalized(header) === normalized(MOU_TOKEN_EXPIRY_HEADER));
       const storedHash = String(tokenHashHeader ? row.get(tokenHashHeader) || '' : '').trim().toLowerCase();
       if (storedHash) {
         if (!/^[a-f0-9]{64}$/.test(storedHash)) return null;
@@ -13500,6 +13512,28 @@ async function recordSecuritySessionStart(user, req) {
 }
 
 async function persistSecuritySessionActivity(user, activity = {}) {
+  if (useMysqlTpoAuth()) {
+    const userId = Number(user?.id || user?.userId);
+    if (!Number.isSafeInteger(userId) || userId < 1) return;
+    const now = Date.now();
+    const start = Date.parse(user.sessionStartedAt || '');
+    const maxSeconds = Number.isFinite(start) ? Math.max(0, Math.floor((now - start) / 1000)) : 0;
+    const requestedSeconds = Number(activity.activeSeconds);
+    const activeSeconds = Math.min(maxSeconds, Math.max(0, Number.isFinite(requestedSeconds) ? requestedSeconds : 0));
+    const activityTime = Date.parse(activity.lastActivityAt || '');
+    const lastActivityAt = Number.isFinite(activityTime) && activityTime <= now + 60_000
+      ? new Date(Math.min(activityTime, now)).toISOString()
+      : new Date(now).toISOString();
+    await mysqlPool.query(
+      `UPDATE audit_events
+          SET details = JSON_SET(CASE WHEN JSON_VALID(details) THEN details ELSE JSON_OBJECT() END,
+            '$.activeSeconds', ?, '$.lastActivityAt', ?)
+        WHERE actor_user_id = ? AND action = 'staff.login'
+        ORDER BY occurred_at DESC LIMIT 1`,
+      [activeSeconds, lastActivityAt, userId],
+    );
+    return;
+  }
   const sessionId = String(user?.securitySessionId || '').trim();
   if (!sessionId) return;
   const cache = getCache();
@@ -13531,13 +13565,12 @@ exports.getSecurityLogs = async (req, res) => {
   try {
     if (useMysqlTpoAuth()) {
       const [rows] = await mysqlPool.query(
-        `SELECT ae.occurred_at, u.email, u.full_name, u.role, u.sitting_branch_id, ae.details
-           FROM audit_events ae
-           JOIN users u ON u.id = ae.actor_user_id
-          WHERE ae.action = 'staff.login'
-            AND JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.source')) IN ('shared_operations:Contact', 'shared_operations:User')
+        `SELECT ae.id AS event_id, ae.occurred_at, u.email, u.full_name, u.role, u.sitting_branch_id, ae.details
+           FROM users u
+           LEFT JOIN audit_events ae ON ae.actor_user_id = u.id AND ae.action = 'staff.login'
+          WHERE JSON_UNQUOTE(JSON_EXTRACT(u.metadata, '$.source')) IN ('shared_operations:Contact', 'shared_operations:User')
           ORDER BY ae.occurred_at DESC
-          LIMIT 1000`,
+          LIMIT 3000`,
       );
       const logs = rows.map(row => {
         const details = row.details && typeof row.details === 'object'
@@ -13546,10 +13579,11 @@ exports.getSecurityLogs = async (req, res) => {
         const ua = parseUserAgent(String(details.userAgent || ''));
         const timestamp = row.occurred_at ? new Date(row.occurred_at).toISOString() : '';
         return {
+          userId: row.event_id ? String(row.email || '').toLowerCase() : String(row.email || '').toLowerCase(),
           timestamp,
           sessionStartedAt: timestamp,
           lastSeenAt: timestamp,
-          lastActivityAt: timestamp,
+          lastActivityAt: details.lastActivityAt || timestamp,
           userName: row.full_name || '',
           email: row.email || '',
           role: String(row.role || '').replace(/_/g, ' '),
@@ -13559,7 +13593,7 @@ exports.getSecurityLogs = async (req, res) => {
           os: ua.os,
           browser: ua.browser,
           status: 'Signed in',
-          activeSeconds: '',
+          activeSeconds: details.activeSeconds ?? '',
         };
       });
       return res.json({ success: true, logs });

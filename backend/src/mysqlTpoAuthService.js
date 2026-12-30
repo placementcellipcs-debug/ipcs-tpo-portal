@@ -130,6 +130,7 @@ function sessionUserFor(row) {
   if (accessType === 'superadmin') assignedBranchesArray = ['all'];
 
   return {
+    id: String(row.id),
     name: clean(row.full_name) || sourceField(fields, 'TPO Name', 'Username', 'Name') || 'User',
     email: normalized(row.normalized_email || row.email),
     loginId: normalized(sourceField(fields, 'Login ID', 'User ID', 'User_Id', 'Employee ID', 'Emp ID', 'Username') || row.email),

@@ -110,6 +110,7 @@ export default function StudentsDirectory() {
   const [page, setPage] = useState(1);
   
   const upperRole = (tpoData?.role || '').toUpperCase();
+  const isGifty = /gifty/i.test(`${tpoData?.name || ''} ${tpoData?.email || ''}`);
   const isSuperAdmin = tpoData?.accessType === 'superadmin' || upperRole.includes('ADMIN') || upperRole.includes('GENERAL MANAGER') || upperRole.includes('ZONAL PLACEMENT HEAD') || upperRole === 'TECHNICAL HEAD';
   const assignedBranchesArray = Array.isArray(tpoData?.assignedBranchesArray) && tpoData.assignedBranchesArray.length
     ? tpoData.assignedBranchesArray
@@ -127,6 +128,8 @@ export default function StudentsDirectory() {
   const [courseFilter, setCourseFilter] = useState('All');
   const [monthFilter, setMonthFilter] = useState('');
   const [placementStatusFilter, setPlacementStatusFilter] = useState('All'); 
+  const [placementTypeFilter, setPlacementTypeFilter] = useState('All');
+  const [tpoFilter, setTpoFilter] = useState('All');
   const [registrationRangeStart, setRegistrationRangeStart] = useState('');
   const [registrationRangeEnd, setRegistrationRangeEnd] = useState('');
   const [sortOrder, setSortOrder] = useState('newest'); 
@@ -253,10 +256,10 @@ export default function StudentsDirectory() {
     return () => { active = false; };
   }, [reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps -- Load the signed-in account's fixed branch/course scope on mount and explicit reload.
 
-  useEffect(() => { setPage(1); }, [selectedBranch, courseFilter, monthFilter, placementStatusFilter, registrationRangeStart, registrationRangeEnd, searchQuery, sortOrder]);
+  useEffect(() => { setPage(1); }, [selectedBranch, courseFilter, monthFilter, placementStatusFilter, placementTypeFilter, tpoFilter, registrationRangeStart, registrationRangeEnd, searchQuery, sortOrder]);
 
   const resetFilters = () => {
-    setSearchQuery(''); setCourseFilter('All'); setMonthFilter(''); setPlacementStatusFilter('All'); setRegistrationRangeStart(''); setRegistrationRangeEnd(''); setSortOrder('newest');
+    setSearchQuery(''); setCourseFilter('All'); setMonthFilter(''); setPlacementStatusFilter('All'); setPlacementTypeFilter('All'); setTpoFilter('All'); setRegistrationRangeStart(''); setRegistrationRangeEnd(''); setSortOrder('newest');
   };
 
   const resetStudentPassword = async student => {
@@ -444,6 +447,12 @@ export default function StudentsDirectory() {
 
   const globallyFiltered = scopedStudents.filter(s => {
     let cMatch = courseFilter === 'All' || getStandardCourse(s.course) === getStandardCourse(courseFilter);
+    const placementHistory = Array.isArray(s.placementHistory) ? s.placementHistory : [];
+    const normalizedTpoName = value => String(value || '').trim().toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
+    const tpoMatch = tpoFilter === 'All' || placementHistory.some(placement => normalizedTpoName(placement.tpoName) === normalizedTpoName(tpoFilter));
+    const placementTypeMatch = placementTypeFilter === 'All' || placementHistory.some(placement => placementTypeFilter === 'International'
+      ? placement.isInternationalPlacement === true
+      : placement.isInternationalPlacement !== true);
     const monthKey = studentRegistrationMonth(s);
     let mMatch = monthFilter === '' || monthKey === monthFilter;
     const registrationDateKey = studentRegistrationDateKey(s);
@@ -464,8 +473,15 @@ export default function StudentsDirectory() {
       else if (placementStatusFilter === 'Course Completed') pMatch = isCourseCompleted(s);
     }
     
-    return cMatch && mMatch && dateMatch && pMatch;
+    return cMatch && mMatch && dateMatch && pMatch && tpoMatch && placementTypeMatch;
   });
+
+  const tpoList = [...new Map(scopedStudents.flatMap(student => Array.isArray(student.placementHistory) ? student.placementHistory : [])
+    .map(placement => String(placement.tpoName || '').trim().replace(/\s+/g, ' '))
+    .filter(Boolean)
+    .map(name => [name.toLocaleLowerCase('en-US'), name])).entries()]
+    .map(([, name]) => name)
+    .sort((a, b) => a.localeCompare(b));
 
   const matchesDirectorySearch = student => {
     const query = String(searchQuery || '').trim().toLocaleLowerCase('en-US');
@@ -628,6 +644,26 @@ export default function StudentsDirectory() {
             </select>
           </div>
 
+          {isGifty && (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Placement:</span>
+                <select aria-label="Filter students by placement type" className="sleek-select" style={{ minWidth: '170px' }} value={placementTypeFilter} onChange={event => setPlacementTypeFilter(event.target.value)}>
+                  <option value="All">All placements</option>
+                  <option value="International">International only</option>
+                  <option value="India">India / domestic only</option>
+                </select>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>TPO:</span>
+                <select aria-label="Filter students by TPO" className="sleek-select" style={{ minWidth: '170px' }} value={tpoFilter} onChange={event => setTpoFilter(event.target.value)}>
+                  <option value="All">All TPOs</option>
+                  {tpoList.map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </div>
+            </>
+          )}
+
           {selectedBranch && (
             <>
               <select className="sleek-select" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)}>
@@ -643,7 +679,7 @@ export default function StudentsDirectory() {
             </>
           )}
 
-          {(courseFilter !== 'All' || monthFilter !== '' || placementStatusFilter !== 'All' || searchQuery !== '' || registrationRangeStart !== '' || registrationRangeEnd !== '') && (
+          {(courseFilter !== 'All' || monthFilter !== '' || placementStatusFilter !== 'All' || placementTypeFilter !== 'All' || tpoFilter !== 'All' || searchQuery !== '' || registrationRangeStart !== '' || registrationRangeEnd !== '') && (
             <button onClick={resetFilters} style={{ background: 'transparent', border: '1px solid #64748b', color: '#94a3b8', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.85rem' }}>
               <ArrowsClockwise size={14} /> Reset
             </button>
