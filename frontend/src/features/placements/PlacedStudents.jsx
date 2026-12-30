@@ -808,6 +808,23 @@ export default function PlacedStudents() {
                       <div style={{ marginTop: '6px' }}><StatusBadge status={app.joiningStatus || 'Joined'} /></div>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      {(app.offerLetter && app.offerLetter !== 'N/A') ? (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '6px 14px', fontSize: '0.75rem', background: 'rgba(56, 189, 248, 0.1)', color: 'var(--accent-primary)', borderColor: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '5px' }}
+                          onClick={() => {
+                            const offerLetterUrl = getDrivePdf(app.offerLetter) || app.offerLetter;
+                            if (offerLetterUrl) window.open(offerLetterUrl, '_blank', 'noopener,noreferrer');
+                          }}
+                          aria-label={`View offer letter for ${app.name || 'student'}`}
+                          title="View offer letter"
+                        >
+                          <FilePdf weight="fill" size={14} /> View offer letter
+                        </button>
+                      ) : !canEditPlacement && (
+                        <span style={{ fontSize: '0.75rem', color: '#64748b' }}>No File</span>
+                      )}
                       {canEditPlacement && (app.rowNumber || app.recordId) ? (
                         <>
                           <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: '0.8rem', display: 'flex', justifyContent: 'center', gap: '6px' }} onClick={() => openEditModal(app)}>
@@ -827,15 +844,7 @@ export default function PlacedStudents() {
                             </button>
                           )}
                         </>
-                      ) : (
-                        (app.offerLetter && app.offerLetter !== 'N/A') ? (
-                          <button className="btn-secondary" style={{ padding: '6px 14px', fontSize: '0.75rem', background: 'rgba(56, 189, 248, 0.1)', color: 'var(--accent-primary)', borderColor: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '5px' }} onClick={() => window.open(getDrivePdf(app.offerLetter) || app.offerLetter, '_blank')}>
-                            <FilePdf weight="fill" size={14} /> Offer Letter
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: '0.75rem', color: '#64748b' }}>No File</span>
-                        )
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 ))}
