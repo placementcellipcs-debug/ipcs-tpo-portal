@@ -51,7 +51,7 @@ const parseDate = dStr => parsePortalDateTime(dStr);
 const getDrivePdf = (url) => {
   if (!url || typeof url !== 'string') return null;
   const match = url.match(/(?:file\/d\/|id=|\/d\/)([\w-]{25,})/);
-  return match ? `https://drive.google.com/file/d/${match[1]}/view` : url;
+  return match ? `https://drive.google.com/file/d/${match[1]}/preview` : url;
 };
 
 const PlacementClassificationGuide = ({ suggestion, selectedStatus }) => {
@@ -149,6 +149,7 @@ export default function PlacedStudents() {
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [offerLetterPreview, setOfferLetterPreview] = useState(null);
   const [selectedApp, setSelectedApp] = useState(null);
   const [savingStatus, setSavingStatus] = useState(false);
   const [deletingRow, setDeletingRow] = useState(null);
@@ -815,7 +816,7 @@ export default function PlacedStudents() {
                           style={{ padding: '6px 14px', fontSize: '0.75rem', background: 'rgba(56, 189, 248, 0.1)', color: 'var(--accent-primary)', borderColor: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '5px' }}
                           onClick={() => {
                             const offerLetterUrl = getDrivePdf(app.offerLetter) || app.offerLetter;
-                            if (offerLetterUrl) window.open(offerLetterUrl, '_blank', 'noopener,noreferrer');
+                            if (offerLetterUrl) setOfferLetterPreview({ name: app.name || 'Student', url: offerLetterUrl, originalUrl: app.offerLetter });
                           }}
                           aria-label={`View offer letter for ${app.name || 'student'}`}
                           title="View offer letter"
@@ -857,6 +858,27 @@ export default function PlacedStudents() {
           </div>
         )}
       </div>
+
+      {offerLetterPreview && createPortal((
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Offer letter for ${offerLetterPreview.name}`}
+          style={{ position: 'fixed', inset: 0, zIndex: 100000, background: 'rgba(2, 6, 23, .86)', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 18 }}
+          onClick={event => { if (event.target === event.currentTarget) setOfferLetterPreview(null); }}
+        >
+          <section style={{ width: 'min(1100px, 100%)', height: 'min(92vh, 900px)', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 16, border: '1px solid var(--card-border)', background: '#0f1523', boxShadow: '0 24px 80px rgba(0,0,0,.5)' }}>
+            <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, padding: '12px 16px', borderBottom: '1px solid var(--card-border)' }}>
+              <div style={{ minWidth: 0 }}><strong style={{ display: 'block', color: '#fff' }}>Offer letter · {offerLetterPreview.name}</strong><small style={{ color: 'var(--text-muted)' }}>Previewing the saved offer letter</small></div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <a className="btn-secondary" href={offerLetterPreview.originalUrl} target="_blank" rel="noopener noreferrer" style={{ padding: '7px 11px', fontSize: '.78rem', textDecoration: 'none' }}>Open original</a>
+                <button type="button" className="btn-secondary" onClick={() => setOfferLetterPreview(null)} aria-label="Close offer letter preview" style={{ padding: '7px 10px' }}><X size={18} /></button>
+              </div>
+            </header>
+            <iframe title={`Offer letter for ${offerLetterPreview.name}`} src={offerLetterPreview.url} style={{ flex: 1, width: '100%', border: 0, background: '#fff' }} />
+          </section>
+        </div>
+      ), document.body)}
 
       {isEditModalOpen && selectedApp && createPortal((
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 99999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }} onClick={(e) => { if(e.target === e.currentTarget) setIsEditModalOpen(false); }}>
