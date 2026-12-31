@@ -207,14 +207,19 @@ function VacancyCreateModal({ onClose, onCreated, currentOfficer, vacancyToEdit 
       const requestUrl = vacancyToEdit
         ? `${API_BASE}/api/tpo/vacancies/${encodeURIComponent(vacancyToEdit.id)}`
         : `${API_BASE}/api/tpo/vacancies/add`;
+      // Let the browser/Axios add the multipart boundary. Setting this header
+      // manually can send a body the server's multipart parser cannot read.
       const response = vacancyToEdit
-        ? await axios.put(requestUrl, payload, { headers: { 'Content-Type': 'multipart/form-data' } })
-        : await axios.post(requestUrl, payload, { headers: { 'Content-Type': 'multipart/form-data' } });
+        ? await axios.put(requestUrl, payload)
+        : await axios.post(requestUrl, payload);
       if (!response.data?.success) throw new Error(response.data?.message || 'The vacancy could not be saved.');
       onCreated(response.data.vacancy, response.data, Boolean(vacancyToEdit));
       onClose();
     } catch (requestError) {
-      setErrorMessage(requestError.response?.data?.message || requestError.message || 'The vacancy could not be saved.');
+      console.error('Failed to save vacancy', requestError);
+      setErrorMessage(requestError.response?.data?.message || (requestError.message === 'Network Error'
+        ? 'Could not reach the openings service. Check your connection or sign in again, then retry.'
+        : requestError.message) || 'The vacancy could not be saved.');
     } finally {
       submitInProgress.current = false;
       setSaving(false);
@@ -332,6 +337,8 @@ function VacanciesContent() {
   }, [rawCourse]);
 
   const [vacancies, setVacancies] = useState([]);
+  const [vacancyLoadError, setVacancyLoadError] = useState('');
+  const [vacancyRetryVersion, setVacancyRetryVersion] = useState(0);
   const [applications, setApplications] = useState([]); 
   const [loading, setLoading] = useState(true);
   const [applicantsLoading, setApplicantsLoading] = useState(true);
@@ -380,6 +387,7 @@ function VacanciesContent() {
     const fetchAllData = async () => {
       const localTpoStr = localStorage.getItem('tpoData');
       if (!localTpoStr) {
+        setVacancyLoadError('Your staff session is missing. Sign in again to load openings.');
         setLoading(false);
         setApplicantsLoading(false);
         return;
@@ -387,6 +395,7 @@ function VacanciesContent() {
       let localTpo;
       try { localTpo = JSON.parse(localTpoStr); }
       catch {
+        setVacancyLoadError('Your saved staff session could not be read. Sign out and sign in again.');
         setLoading(false);
         setApplicantsLoading(false);
         setApplicantsError('Could not read the signed-in account. Sign out and sign back in.');
@@ -400,12 +409,19 @@ function VacanciesContent() {
           if (!active) return;
           if (!vacRes.data?.success) throw new Error(vacRes.data?.message || 'Could not load vacancies.');
           setVacancies(Array.isArray(vacRes.data.vacancies) ? vacRes.data.vacancies : []);
+          setVacancyLoadError('');
           if (vacRes.data.warning) {
             setOpeningNotice(vacRes.data.warning);
             setOpeningNoticeIsError(true);
           }
         })
-        .catch(error => { if (active) console.error('Failed to fetch vacancies', error); })
+        .catch(error => {
+          if (!active) return;
+          console.error('Failed to fetch vacancies', error);
+          setVacancyLoadError(error.response?.data?.message || (error.message === 'Network Error'
+            ? 'Could not reach the openings service. Check your connection and retry.'
+            : error.message) || 'Could not load openings.');
+        })
         .finally(() => { if (active) setLoading(false); });
 
       setApplicantsError('');
@@ -429,7 +445,7 @@ function VacanciesContent() {
     };
     fetchAllData();
     return () => { active = false; };
-  }, []);
+  }, [vacancyRetryVersion]);
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -649,6 +665,13 @@ function VacanciesContent() {
 
         {loading ? (
           <div className="empty-state-card"><CircleNotch size={40} className="ph-spin text-blue" /><p>Fetching vacancies...</p></div>
+        ) : vacancyLoadError ? (
+          <div className="empty-state-card" role="alert" style={{ borderColor: 'rgba(239,68,68,0.45)', color: '#fecaca' }}>
+            <WarningCircle size={36} color="#f87171" weight="fill" />
+            <strong style={{ marginTop: '8px' }}>Openings could not be loaded</strong>
+            <span style={{ color: '#cbd5e1' }}>{vacancyLoadError}</span>
+            <button type="button" className="premium-btn secondary" style={{ marginTop: '12px' }} onClick={() => { setLoading(true); setVacancyLoadError(''); setVacancyRetryVersion(value => value + 1); }}>Retry</button>
+          </div>
         ) : Object.keys(groupedVacs).length === 0 ? (
           <div className="empty-state-card">
             <span style={{ fontSize: '2.5rem', marginBottom: '10px', display: 'block' }}>🔍</span>
