@@ -927,7 +927,18 @@ const sendCompanyOpeningDailyReport = async ({ reportDate, openingRows, cache })
   }
 };
 
+const mergeMailCc = (mailOptions, ...additionalRecipients) => {
+  const normalizeEmails = values => values.flatMap(value => Array.isArray(value) ? value : String(value || '').split(/[;,]+/))
+    .map(value => String(value || '').trim().toLowerCase())
+    .filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
+  const to = new Set(normalizeEmails([mailOptions?.to]));
+  const cc = [...new Set(normalizeEmails([mailOptions?.cc, ...additionalRecipients]))].filter(email => !to.has(email));
+  return { ...mailOptions, cc: cc.join(',') || undefined };
+};
+
 const sendMailAndLog = async (mailOptions, logDetails, sendDetails = {}) => {
+  const actorEmail = sendDetails?.portalUser?.email || logDetails?.portalUser?.email || '';
+  if (actorEmail) mailOptions = mergeMailCc(mailOptions, actorEmail);
   const mysqlEmailPersistence = isMysqlFeatureEnabled('MYSQL_EMAIL_ENABLED');
   try {
     const result = await sendIPCSMail(mailOptions, {
@@ -1514,6 +1525,7 @@ const sendMysqlInquiryMail = async (mailOptions, { category, name, email, type, 
 };
 
 const sendEventMail = async (mailOptions, logDetails) => {
+  if (logDetails?.portalUser?.email) mailOptions = mergeMailCc(mailOptions, logDetails.portalUser.email);
   // Talentino remains Sheet-backed until its schedule and attendance tables
   // are migrated, even when placement-drive events have moved to MySQL.
   if (!useMysqlTpoEvents() || /talentino/i.test(String(logDetails?.type || ''))) return sendMailAndLog(mailOptions, logDetails);
@@ -1591,13 +1603,13 @@ const checkAndSendStudentMails = async (studentData, newStatus, interviewDetails
   let ccArray = [];
 
   if (status === 'interview scheduled') {
-    ccArray = [scheduledTpoEmail, ...assignedTpoEmails, ...requestedStaffCc, branchManagerCc];
+      ccArray = [currentUserEmail, scheduledTpoEmail, ...assignedTpoEmails, ...requestedStaffCc, branchManagerCc];
   } else if (status === 'interview not attended' || status.includes('student rejected') || status.includes('offer rejected')) {
     if ((status === 'interview not attended' && noAttendCount >= 3) || 
         ((status.includes('student rejected') || status.includes('offer rejected')) && rejectCount >= 3)) {
       ccArray = [scheduledTpoEmail, ...assignedTpoEmails, giftyEmail, bmEmail, ...requestedStaffCc, branchManagerCc];
     } else {
-      ccArray = [...assignedTpoEmails, ...requestedStaffCc, branchManagerCc];
+      ccArray = [currentUserEmail, ...assignedTpoEmails, ...requestedStaffCc, branchManagerCc];
     }
   } else {
     ccArray = [currentUserEmail, ...assignedTpoEmails, ...requestedStaffCc, branchManagerCc];
@@ -2902,7 +2914,7 @@ exports.updateStudent = async (req, res) => {
                 </div>
               </div>
             `;
-            sendMailAndLog({ from: `"IPCS Placement Cell" <${process.env.EMAIL_USER}>`, to: sEmail, subject: `Welcome to IPCS Placements! Your Profile is Active [Ref: ${refId}]`, html: html }, { name: sName, email: sEmail, type: 'Course Completion Welcome', category: 'placement' })
+            sendMailAndLog({ from: `"IPCS Placement Cell" <${process.env.EMAIL_USER}>`, to: sEmail, subject: `Welcome to IPCS Placements! Your Profile is Active [Ref: ${refId}]`, html: html }, { name: sName, email: sEmail, type: 'Course Completion Welcome', category: 'placement', portalUser: user })
               .catch(error => console.error('Student welcome email failed:', error.message));
          }
       }
@@ -4781,14 +4793,14 @@ exports.emailStudent = async (req, res) => {
         .filter(emailAddress => allowedCc.has(emailAddress));
       const safeMessage = escapePlacementMailHtml(message).replace(/\r?\n/g, '<br>');
       const html = `<div style="margin:0 auto;max-width:640px;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#334155;background:#fff"><div style="padding:22px 28px;background:#0f172a;border-bottom:4px solid #7c3aed"><div style="font-size:12px;letter-spacing:.16em;color:#93c5fd;font-weight:700">IPCS GLOBAL • PLACEMENT CELL</div><h1 style="margin:10px 0 0;color:#fff;font-size:21px">Placement update</h1></div><div style="padding:26px 28px;font-size:15px;line-height:1.7"><p>Dear ${escapePlacementMailHtml(name)},</p><p>${safeMessage}</p><div style="margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;color:#475569">Regards,<br><strong style="color:#0f172a">${escapePlacementMailHtml(user?.name || 'Placement Officer')}</strong><br>IPCS Global Placement Cell</div></div></div>`;
-      const delivery = await sendIPCSMail({
+      const delivery = await sendIPCSMail(mergeMailCc({
         from: { name: 'IPCS Placement Cell' },
         to: email,
         cc: [...new Set([...requestedCc, branchManagerCc].filter(Boolean))].join(',') || undefined,
         subject: String(subject).trim(),
         text: String(message).trim(),
         html,
-      }, {
+      }, user?.email), {
         category: 'placement',
         relatedEntityType: 'placement_application',
         relatedEntityId: String(recordId),
@@ -4853,7 +4865,7 @@ exports.emailStudent = async (req, res) => {
       .filter(emailAddress => allowedCc.has(emailAddress));
     const html = `<div style="margin:0 auto;max-width:640px;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#334155;background:#fff"><div style="padding:22px 28px;background:#0f172a;border-bottom:4px solid #7c3aed"><div style="font-size:12px;letter-spacing:.16em;color:#93c5fd;font-weight:700">IPCS GLOBAL • PLACEMENT CELL</div><h1 style="margin:10px 0 0;color:#fff;font-size:21px">Placement update</h1></div><div style="padding:26px 28px;font-size:15px;line-height:1.7"><p>Dear ${escapePlacementMailHtml(name)},</p><p>${safeMessage}</p><div style="margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;color:#475569">Regards,<br><strong style="color:#0f172a">${escapePlacementMailHtml(user?.name || 'Placement Officer')}</strong><br>IPCS Global Placement Cell</div></div></div>`;
     const cc = [...new Set([...requestedCc, branchManagerCc].filter(Boolean))].join(',');
-    const mailResult = await sendMailAndLog({ from: `"IPCS Placement Cell" <${process.env.EMAIL_USER}>`, to: email, cc: cc || undefined, subject: String(subject).trim(), html }, { name, email, type: 'TPO Student Email', category: 'placement' });
+    const mailResult = await sendMailAndLog(mergeMailCc({ from: `"IPCS Placement Cell" <${process.env.EMAIL_USER}>`, to: email, cc: cc || undefined, subject: String(subject).trim(), html }, user?.email), { name, email, type: 'TPO Student Email', category: 'placement', portalUser: user });
     return res.json({ success: true, queued: Boolean(mailResult?.queued), message: mailResult?.queued ? `Email to ${name} was queued for delivery.` : `Email sent to ${name}.` });
   } catch (error) {
     console.error('TPO student email failed:', error);
@@ -8673,6 +8685,7 @@ exports.addEvent = async (req, res) => {
             email: mailOptions.to,
             type: evType.includes('talentino') ? 'Talentino Event Notification' : 'Event Notification',
             category: 'placement',
+            portalUser: authenticatedUser,
             queueContext: { eventId, statusPrefix: '' }
           });
           if (mailResult?.queued) deliveryError = null;
@@ -8790,6 +8803,7 @@ const updateEventStatus = async (req, res, nextStatus) => {
           name: existingEvent.branch || existingEvent.title,
           email: [recipients.to, recipients.cc, recipients.bcc].filter(Boolean).join(','),
           type: `${nextStatus} Event Notification`, category: 'placement',
+          portalUser: user,
           queueContext: { eventId: existingEvent.eventId || existingEvent.eventKey, statusPrefix: `${nextStatus.toUpperCase()} NOTICE` },
         });
         emailQueued = Boolean(mailResult?.queued);
@@ -8895,6 +8909,7 @@ const updateEventStatus = async (req, res, nextStatus) => {
         email: [recipients.to, recipients.cc, recipients.bcc].filter(Boolean).join(','),
         type: `${nextStatus} Event Notification`,
         category: String(event.type || '').toLowerCase().includes('talentino') ? 'portal' : 'placement',
+        portalUser: user,
         queueContext: { eventId: event.eventId || event.eventKey, statusPrefix: `${nextStatus.toUpperCase()} NOTICE` }
       });
       emailQueued = Boolean(mailResult?.queued);
@@ -11216,6 +11231,7 @@ exports.requestMou = async (req, res) => {
         email: companyEmail,
         type: 'MOU Request',
         category: 'company',
+        portalUser: req.portalUser,
         queueContext: {
           sheetName: 'Clients', rowNumber: clientRow.rowNumber,
           statusHeader: mailStatusHeader,

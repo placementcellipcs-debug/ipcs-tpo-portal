@@ -1345,7 +1345,7 @@ async function sendIPCSMail(mailOptions, sendDetails) {
   return emailService.sendMail(mailOptions, sendDetails || { category });
 }
 module.exports = { 
-  doc, drive, google, serviceAccountAuth, getCache, refreshCache, isCacheRefreshInProgress, waitForCacheReady, loadDocInfo, hasAccess, getFuzzyHeader, syncPlacedStudent,
+  doc, drive, google, serviceAccountAuth, createLiveSheetsClient: auth => googleSheetsFactory({ version: 'v4', auth }), getCache, refreshCache, isCacheRefreshInProgress, waitForCacheReady, loadDocInfo, hasAccess, getFuzzyHeader, syncPlacedStudent,
   createArchiveSpreadsheet,
   getSpreadsheetIdForSheetName, getPreferredSheetForTitle, getActiveSpreadsheetIds, ensureSpreadsheetDateFormats, rebuildPlacedStudentsFromTpoLogs,
   logPortalAuditEvent, flushPortalAuditEvents,

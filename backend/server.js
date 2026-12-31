@@ -29,6 +29,7 @@ const {
   flushPortalAuditEvents
 } = require('./src/config');
 const { isAssetCacheReady } = require('./src/assetConfig');
+const { startMysqlToSheetsBackup } = require('./src/mysqlSheetsBackupService');
 
 const isMysqlAssetManagementEnabled = () => mysqlAssetManagement.isMySqlMode();
 const assetController = (mysqlHandler, sheetHandler) => (req, res, next) => {
@@ -1047,6 +1048,7 @@ const httpServer = app.listen(PORT, () => {
   console.log(`🚀 IPCS Backend is running on http://localhost:${PORT}`);
   logPortalAuditEvent({ actorType: 'Bot', source: 'Automation', action: 'Portal backend started', resource: 'Portal backend', result: 'Success', details: { serviceRole: portalServiceRole, backendInstanceId, processId: process.pid, environment: process.env.NODE_ENV || 'development' } });
   if (runsBackgroundJobs) {
+    startMysqlToSheetsBackup();
     startEmailWorker();
     // Avoid overnight catch-up on boot. Before the morning slot, wait until
     // 08:15 IST. After the slot, retry within five minutes instead of waiting
