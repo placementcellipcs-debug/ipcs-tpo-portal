@@ -1016,13 +1016,14 @@ const getReferralBranchRecipient = async branch => {
   if (cached && Date.now() - cached.cachedAt < 60000) return cached.email;
   // The legacy User table remains the source of branch-manager email even
   // when the rest of the portal is still using its archive compatibility mode.
-  const recipient = await mysqlEvents.branchManagerEmail({ branch }).then(referralEmailAddress).catch(error => {
+  const legacyRecipient = await mysqlEvents.branchManagerEmail({ branch }).then(referralEmailAddress).catch(error => {
     console.warn(`[REFERRAL MAIL] Could not resolve the User-table branch manager for ${branch}:`, error.message);
     return '';
-  }) || await mysqlReferralBranchManagerEmail(wanted).catch(error => {
+  });
+  const recipient = legacyRecipient || (!usesSheetTables() ? await mysqlReferralBranchManagerEmail(wanted).catch(error => {
     console.warn(`[REFERRAL MAIL] Could not resolve the normalized MySQL branch manager for ${branch}:`, error.message);
     return '';
-  });
+  }) : '');
   if (recipient) referralRecipientCache.set(wanted, { email: recipient, cachedAt: Date.now() });
   return recipient;
 };

@@ -66,58 +66,59 @@ async function ensureBackupTabs(sheets, spreadsheetId, tables) {
   }
   return byTitle;
 }
-async function readTable(table) {
+async function getTableShape(table) {
   const [columns] = await mysqlPool.query(`SHOW COLUMNS FROM ${quote(table)}`);
   const headers = columns.map(column => String(column.Field));
-  const [rows] = await mysqlPool.query(`SELECT * FROM ${quote(table)}`);
-  const values = [headers, ...rows.map(row => headers.map(header => asCell(row[header])))];
-  const hash = crypto.createHash('sha256').update(JSON.stringify(values)).digest('hex');
-  return { headers, values, hash, rowCount: rows.length };
+  const [[count]] = await mysqlPool.query(`SELECT COUNT(*) AS row_count FROM ${quote(table)}`);
+  return { headers, rowCount: Number(count.row_count) || 0 };
 }
-async function expandBackupTab(sheets, spreadsheetId, properties, rowCount, columnCount) {
-  const currentRows = Number(properties.gridProperties?.rowCount || 1000);
-  const currentColumns = Number(properties.gridProperties?.columnCount || 26);
-  const nextRows = Math.max(currentRows, rowCount + 1);
-  const nextColumns = Math.max(currentColumns, columnCount);
-  if (nextRows === currentRows && nextColumns === currentColumns) return;
-  await sheets.spreadsheets.batchUpdate({
-    spreadsheetId,
-    requestBody: { requests: [{ updateSheetProperties: { properties: { sheetId: properties.sheetId, gridProperties: { rowCount: nextRows, columnCount: nextColumns } }, fields: 'gridProperties.rowCount,gridProperties.columnCount' } }] },
-  });
-  properties.gridProperties = { ...properties.gridProperties, rowCount: nextRows, columnCount: nextColumns };
+async function forEachMysqlRow(table, callback) {
+  const connection = await mysqlPool.getPool().getConnection();
+  try {
+    const stream = connection.query(`SELECT * FROM ${quote(table)}`).stream({ highWaterMark: 32 });
+    for await (const row of stream) await callback(row);
+  } finally {
+    connection.release();
+  }
 }
-async function writeChangedTabs(sheets, spreadsheetId, pending, propertiesByTitle) {
-  if (!pending.length) return;
-  const dimensionRequests = pending.map(item => {
-    const properties = propertiesByTitle.get(item.title);
-    const rowCount = Math.max(Number(properties.gridProperties?.rowCount || 1000), item.tableData.values.length);
-    const columnCount = Math.max(Number(properties.gridProperties?.columnCount || 26), item.tableData.headers.length);
-    properties.gridProperties = { ...properties.gridProperties, rowCount, columnCount };
-    return { updateSheetProperties: { properties: { sheetId: properties.sheetId, gridProperties: { rowCount, columnCount } }, fields: 'gridProperties.rowCount,gridProperties.columnCount' } };
+async function hashTable(table, headers) {
+  const hash = crypto.createHash('sha256');
+  hash.update(JSON.stringify(headers));
+  await forEachMysqlRow(table, row => hash.update(`\n${JSON.stringify(headers.map(header => asCell(row[header])))}`));
+  return hash.digest('hex');
+}
+async function writeTableSnapshot(sheets, spreadsheetId, table, title, shape, properties) {
+  const propertiesRowCount = Number(properties.gridProperties?.rowCount || 1000);
+  const propertiesColumnCount = Number(properties.gridProperties?.columnCount || 26);
+  const neededRows = Math.max(propertiesRowCount, shape.rowCount + 1);
+  const neededColumns = Math.max(propertiesColumnCount, shape.headers.length);
+  if (neededRows !== propertiesRowCount || neededColumns !== propertiesColumnCount) {
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ updateSheetProperties: { properties: { sheetId: properties.sheetId, gridProperties: { rowCount: neededRows, columnCount: neededColumns } }, fields: 'gridProperties.rowCount,gridProperties.columnCount' } }] } });
+    properties.gridProperties = { ...properties.gridProperties, rowCount: neededRows, columnCount: neededColumns };
+  }
+  const quotedTitle = `'${title.replace(/'/g, "''")}'`;
+  await sheets.spreadsheets.values.clear({ spreadsheetId, range: `${quotedTitle}!A:ZZ` });
+  const width = Math.max(1, shape.headers.length);
+  const endColumn = columnName(width - 1);
+  await sheets.spreadsheets.values.update({ spreadsheetId, range: `${quotedTitle}!A1:${endColumn}1`, valueInputOption: 'RAW', requestBody: { values: [shape.headers] } });
+  const pageRows = Math.max(100, Math.min(1000, Math.floor(60000 / width)));
+  let page = [], pageStart = 2, pageBytes = 0;
+  const flush = async () => {
+    if (!page.length) return;
+    const endRow = pageStart + page.length - 1;
+    await sheets.spreadsheets.values.update({ spreadsheetId, range: `${quotedTitle}!A${pageStart}:${endColumn}${endRow}`, valueInputOption: 'RAW', requestBody: { values: page } });
+    pageStart = endRow + 1;
+    page = [];
+    pageBytes = 0;
+  };
+  await forEachMysqlRow(table, async row => {
+    const cells = shape.headers.map(header => asCell(row[header]));
+    const bytes = Buffer.byteLength(JSON.stringify(cells));
+    if (page.length && (page.length >= pageRows || pageBytes + bytes > 1_500_000)) await flush();
+    page.push(cells);
+    pageBytes += bytes;
   });
-  await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: dimensionRequests } });
-  const clearRanges = pending.map(item => `'${item.title.replace(/'/g, "''")}'!A:ZZ`);
-  await sheets.spreadsheets.values.batchClear({ spreadsheetId, requestBody: { ranges: clearRanges } });
-  const chunks = [];
-  let data = [], bytes = 0;
-  const maxChunkBytes = 4 * 1024 * 1024;
-  for (const item of pending) {
-    const width = Math.max(1, item.tableData.headers.length);
-    const title = `'${item.title.replace(/'/g, "''")}'`;
-    const pageRows = Math.max(100, Math.floor(80000 / width));
-    for (let start = 0; start < item.tableData.values.length; start += pageRows) {
-      const values = item.tableData.values.slice(start, start + pageRows);
-      const range = `${title}!A${start + 1}:${columnName(width - 1)}${start + values.length}`;
-      const request = { range, values };
-      const size = Buffer.byteLength(JSON.stringify(request));
-      if (data.length && bytes + size > maxChunkBytes) { chunks.push(data); data = []; bytes = 0; }
-      data.push(request); bytes += size;
-    }
-  }
-  if (data.length) chunks.push(data);
-  for (const batch of chunks) {
-    await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: 'RAW', data: batch } });
-  }
+  await flush();
 }
 let syncPromise;
 async function syncMysqlToSheetsBackup({ force = false } = {}) {
@@ -136,21 +137,31 @@ async function syncMysqlToSheetsBackup({ force = false } = {}) {
       const priorHashes = await readIndex(sheets, spreadsheetId);
       const pending = [];
       const indexRows = [['MySQL table', 'Rows', 'Columns', 'SHA-256', 'Last synced at (UTC)']];
+      const indexRowByTable = new Map();
       for (const table of groupTables) {
         try {
-          const tableData = await readTable(table);
+          const shape = await getTableShape(table);
+          const hash = await hashTable(table, shape.headers);
           const title = backupTitle(table);
-          if (force || priorHashes.get(table) !== tableData.hash) pending.push({ table, title, tableData });
+          if (force || priorHashes.get(table) !== hash) pending.push({ table, title, shape, hash });
           else summary.unchanged += 1;
-          indexRows.push([table, tableData.rowCount, tableData.headers.length, tableData.hash, new Date().toISOString()]);
+          indexRowByTable.set(table, [table, shape.rowCount, shape.headers.length, hash, new Date().toISOString()]);
         } catch (error) {
           summary.failures.push({ group, table, error: String(error.message || error).slice(0, 180) });
         }
       }
       if (pending.length) {
-        await writeChangedTabs(sheets, spreadsheetId, pending, propertiesByTitle);
-        summary.updated += pending.length;
+        for (const item of pending) {
+          try {
+            await writeTableSnapshot(sheets, spreadsheetId, item.table, item.title, item.shape, propertiesByTitle.get(item.title));
+            summary.updated += 1;
+          } catch (error) {
+            summary.failures.push({ group, table: item.table, error: String(error.message || error).slice(0, 180) });
+            indexRowByTable.delete(item.table);
+          }
+        }
       }
+      indexRows.push(...indexRowByTable.values());
       if (indexRows.length > 1) {
         const title = `'${indexTab}'`;
         await sheets.spreadsheets.values.clear({ spreadsheetId, range: `${title}!A:E` });
