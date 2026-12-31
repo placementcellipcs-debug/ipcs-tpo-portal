@@ -368,8 +368,10 @@ app.use('/api', async (req, res, next) => {
       || mysqlFeatureEnabled('MYSQL_PLACEMENT_TRACKER_ENABLED'))) return next();
 
   const mysqlVacancyPath = requestPath.startsWith('/api/tpo/vacancies');
-  if (mysqlVacancyPath
-    && mysqlFeatureEnabled('MYSQL_VACANCY_MANAGEMENT_ENABLED')) return next();
+  // Vacancy handlers have their own data path: MySQL when enabled, otherwise
+  // a focused NewsLetter read/write. Do not make them wait for the unrelated
+  // full portal cache, which can be slow or unavailable during sheet syncs.
+  if (mysqlVacancyPath) return next();
 
   const mysqlSupportIssuePath = requestPath === '/api/tpo/issues' || requestPath === '/api/tpo/issues/update';
   const mysqlTpoSessionEnabled = ['MYSQL_TPO_AUTH_ENABLED', 'MYSQL_TPO_USER_MANAGEMENT_ENABLED']
