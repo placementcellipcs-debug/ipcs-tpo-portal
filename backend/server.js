@@ -344,6 +344,7 @@ app.use('/api', async (req, res, next) => {
   if (requestPath.startsWith('/api/public/') || requestPath === '/api/audit/interactions' || requestPath === '/api/audit/automation-events') return next();
 
   const mysqlTrackerPath = requestPath === '/api/tpo/applications'
+    || requestPath === '/api/tpo/applications/add'
     || requestPath === '/api/tpo/applications/update'
     || requestPath === '/api/tpo/applications/email-student'
     || requestPath === '/api/tpo/placed-students'

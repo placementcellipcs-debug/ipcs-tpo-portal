@@ -495,7 +495,7 @@ export default function PlacedStudents() {
       if (editForm.offerLetterFile) formData.append('offerLetterFile', editForm.offerLetterFile);
 
       const updatePath = selectedApp.sourceSheet === 'Placed_Students' ? 'update-placed' : selectedApp.sourceSheet === 'TPO_Log' ? 'update-log' : 'update';
-      const response = await axios.post(`${API_BASE}/api/tpo/applications/${updatePath}`, formData, { headers: { 'Content-Type': 'multipart/form-data' }});
+      const response = await axios.post(`${API_BASE}/api/tpo/applications/${updatePath}`, formData);
       if (!response.data?.success) throw new Error(response.data?.message || 'The placement update was rejected.');
       setIsEditModalOpen(false);
       if (response.data.warning) alert(`Placement updated. ${response.data.warning}`);
@@ -581,7 +581,8 @@ export default function PlacedStudents() {
       formData.append('appData', JSON.stringify(appData));
       if (addForm.offerLetterFile) formData.append('offerLetterFile', addForm.offerLetterFile);
 
-      const response = await axios.post(`${API_BASE}/api/tpo/applications/add`, formData, { headers: { 'Content-Type': 'multipart/form-data' }});
+      // Axios must generate the multipart boundary for the browser request.
+      const response = await axios.post(`${API_BASE}/api/tpo/applications/add`, formData);
       if (!response.data?.success) throw new Error(response.data?.message || 'The placement could not be added.');
       setIsAddModalOpen(false);
       setAddForm({ name: '', phone: '', email: '', roll: '', course: 'Industrial Automation', branch: '', company: '', position: '', placementLocation: '', status: 'Placed', remarks: '', resume: '', branchManagerCcBranch: '', selectedCcEmails: [], datePlaced: getTodayPortalDateInput(), packageLpa: '', joiningStatus: 'Joined', offerLetterFile: null });
