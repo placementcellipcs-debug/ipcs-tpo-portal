@@ -382,7 +382,7 @@ export default function StudentsDirectory() {
     }
     setSavingStatus(true);
     try {
-      const response = await axios.post(`${API_BASE}/api/tpo/students/update-student`, {
+      const updatePayload = {
         rowNumber: selectedStudent.rowIdx,
         vacOpen: localVacState, 
         ...(placementStatusChanged ? { placementStatus: localPlacementState } : {}),
@@ -391,7 +391,18 @@ export default function StudentsDirectory() {
         examAccess: localExamAccess,
         courseStatus: localCourseStatus,
         coursePercentage: localCoursePercentage
-      });
+      };
+      let response;
+      try {
+        response = await axios.post(`${API_BASE}/api/tpo/students/update-student`, updatePayload, { timeout: 45000 });
+      } catch (firstError) {
+        // Browser network failures can be transient while the portal API wakes
+        // up or a connection is reset. This update is safe to repeat: the
+        // server checks current student and placement state before applying it.
+        if (firstError.response || firstError.code !== 'ERR_NETWORK') throw firstError;
+        await new Promise(resolve => window.setTimeout(resolve, 1200));
+        response = await axios.post(`${API_BASE}/api/tpo/students/update-student`, updatePayload, { timeout: 45000 });
+      }
       
       if (response.data.success) {
         const updatedStudents = rawStudents.map(s => {
@@ -433,7 +444,11 @@ export default function StudentsDirectory() {
         throw new Error(response.data.message || 'The student update was not saved.');
       }
     } catch (error) {
-      const message = error.response?.data?.message || error.message || 'The student update could not be saved.';
+      const message = error.response?.data?.message
+        || (!error.response && ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error.code)
+          ? 'Could not reach the portal service to confirm the save. Reload this student first; the update may already have been saved.'
+          : error.message)
+        || 'The student update could not be saved.';
       alert(`Failed to update student data: ${message}`);
     } finally { setSavingStatus(false); }
   };
