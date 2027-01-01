@@ -77,7 +77,7 @@ async function forEachMysqlRow(table, callback) {
   try {
     // Keep a smaller MySQL stream buffer on the shared low-memory Render
     // instance while the portal cache and Sheets backup work are both active.
-    const stream = connection.query(`SELECT * FROM ${quote(table)}`).stream({ highWaterMark: 8 });
+    const stream = connection.query(`SELECT * FROM ${quote(table)}`).stream({ highWaterMark: 1 });
     for await (const row of stream) await callback(row);
   } finally {
     connection.release();
@@ -116,7 +116,7 @@ async function writeTableSnapshot(sheets, spreadsheetId, table, title, shape, pr
   await forEachMysqlRow(table, async row => {
     const cells = shape.headers.map(header => asCell(row[header]));
     const bytes = Buffer.byteLength(JSON.stringify(cells));
-    if (page.length && (page.length >= pageRows || pageBytes + bytes > 1_000_000)) await flush();
+    if (page.length && (page.length >= pageRows || pageBytes + bytes > 512_000)) await flush();
     page.push(cells);
     pageBytes += bytes;
   });

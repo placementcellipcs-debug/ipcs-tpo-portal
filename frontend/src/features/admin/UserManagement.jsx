@@ -86,7 +86,7 @@ export default function UserManagement() {
   const [loadError, setLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [showInactive, setShowInactive] = useState(false);
+  const [userStatusScope, setUserStatusScope] = useState('active');
   
   const [selectedRole, setSelectedRole] = useState(null); 
   const [viewType, setViewType] = useState('list');
@@ -427,14 +427,17 @@ export default function UserManagement() {
 
   const validUsers = (users || []).filter(u => String(u.email || '').toLowerCase() !== String(tpoData.email).toLowerCase());
 
+  const isInactiveUser = user => /^(inactive|disabled|suspended|terminated|left|revoked)$/i.test(String(user?.status || '').trim());
+  const activeStaffUsers = validUsers.filter(user => !isInactiveUser(user));
+  const inactiveStaffUsers = validUsers.filter(isInactiveUser);
+  const visibleUsers = userStatusScope === 'inactive' ? inactiveStaffUsers : activeStaffUsers;
   const roleData = {};
-  validUsers.forEach(u => {
+  visibleUsers.forEach(u => {
     const r = u.role || 'Unassigned';
     roleData[r] = (roleData[r] || 0) + 1;
   });
   const roleList = Object.keys(roleData).sort();
 
-  const visibleUsers = showInactive ? validUsers : validUsers.filter(user => !/^inactive$/i.test(String(user.status || '')));
   const activeUsers = selectedRole ? visibleUsers.filter(u => (u.role || 'Unassigned') === selectedRole) : [];
   const filteredUsers = activeUsers.filter(u => 
     String(u.userName || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
@@ -460,12 +463,31 @@ export default function UserManagement() {
                 <h1 style={{ fontSize: '2rem', margin: '0 0 5px 0', display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <Users color="var(--accent-primary)" weight="fill" /> User Management
                 </h1>
-                <p style={{ color: 'var(--text-muted)', margin: 0 }}>Select a position below to view and manage assigned staff members.</p>
+                <p style={{ color: 'var(--text-muted)', margin: 0 }}>Choose Active or Inactive, then select a position to manage those staff accounts.</p>
               </div>
               <button className="btn-action" onClick={openAddModal} style={{ width: 'auto', padding: '0.8rem 1.5rem' }}>
                 <UserPlus size={20} weight="bold" /> Add New User
               </button>
             </div>
+
+            <section aria-label="User account status" style={{ margin: '0 0 22px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+                {[
+                  { key: 'active', label: 'Active users', count: activeStaffUsers.length, color: '#10b981', hint: 'Can sign in and use the portal' },
+                  { key: 'inactive', label: 'Inactive users', count: inactiveStaffUsers.length, color: '#f97373', hint: 'Sign-in and portal access blocked' },
+                ].map(item => (
+                  <button key={item.key} type="button" aria-pressed={userStatusScope === item.key}
+                    onClick={() => { setUserStatusScope(item.key); setPage(1); }}
+                    style={{ textAlign: 'left', padding: '18px 20px', borderRadius: 16, cursor: 'pointer', border: `1px solid ${userStatusScope === item.key ? item.color : 'var(--card-border)'}`, background: userStatusScope === item.key ? `linear-gradient(135deg, ${item.color}22, var(--card-bg))` : 'var(--card-bg)', color: 'var(--text-main)', boxShadow: userStatusScope === item.key ? `0 8px 24px ${item.color}18` : 'none', transition: 'border-color .18s ease, transform .18s ease' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                      <strong style={{ fontSize: '1rem' }}>{item.label}</strong>
+                      <strong style={{ color: item.color, fontSize: '1.5rem' }}>{item.count}</strong>
+                    </span>
+                    <small style={{ display: 'block', color: 'var(--text-muted)', marginTop: 7 }}>{item.hint}</small>
+                  </button>
+                ))}
+              </div>
+            </section>
 
             {loading && users.length === 0 ? (
               <div style={{ textAlign: 'center', marginTop: '3rem', color: 'var(--accent-primary)' }}><CircleNotch size={40} className="ph-spin" /><p>Fetching portal users...</p></div>
@@ -509,8 +531,8 @@ export default function UserManagement() {
                   <CaretLeft weight="bold" size={18} /> Back to Roles
                 </button>
                 <div>
-                  <h1 style={{ fontSize: '1.8rem', margin: 0 }}>{selectedRole} Directory</h1>
-                  <p style={{ color: 'var(--text-muted)', margin: 0 }}>Manage access, reset passwords, or remove personnel.</p>
+                  <h1 style={{ fontSize: '1.8rem', margin: 0 }}>{selectedRole} · {userStatusScope === 'inactive' ? 'Inactive' : 'Active'} Users</h1>
+                  <p style={{ color: 'var(--text-muted)', margin: 0 }}>{userStatusScope === 'inactive' ? 'These accounts cannot sign in or use the portal.' : 'Manage active staff access, reset passwords, or update profiles.'}</p>
                 </div>
               </div>
               <button className="btn-action" onClick={openAddModal} style={{ width: 'auto', padding: '0.8rem 1.5rem' }}>
@@ -531,9 +553,10 @@ export default function UserManagement() {
                   onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
                 />
               </div>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--text-muted)', fontSize: '0.85rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={showInactive} onChange={event => { setShowInactive(event.target.checked); setPage(1); }} style={{ width: 'auto' }} /> Show inactive
-              </label>
+              <div role="group" aria-label="Filter users by account status" style={{ display: 'inline-flex', gap: 7, padding: 4, borderRadius: 12, border: '1px solid var(--card-border)', background: 'var(--card-bg)' }}>
+                <button type="button" aria-pressed={userStatusScope === 'active'} onClick={() => { setUserStatusScope('active'); setPage(1); }} className={userStatusScope === 'active' ? 'btn-action' : 'btn-secondary'} style={{ width: 'auto', padding: '8px 12px' }}>Active · {activeStaffUsers.length}</button>
+                <button type="button" aria-pressed={userStatusScope === 'inactive'} onClick={() => { setUserStatusScope('inactive'); setPage(1); }} className={userStatusScope === 'inactive' ? 'btn-action' : 'btn-secondary'} style={{ width: 'auto', padding: '8px 12px' }}>Inactive · {inactiveStaffUsers.length}</button>
+              </div>
               <div className="view-toggles">
                 <button className={`view-btn ${viewType === 'grid' ? 'active' : ''}`} onClick={() => setViewType('grid')}><SquaresFour weight="fill" /></button>
                 <button className={`view-btn ${viewType === 'list' ? 'active' : ''}`} onClick={() => setViewType('list')}><List weight="bold" /></button>

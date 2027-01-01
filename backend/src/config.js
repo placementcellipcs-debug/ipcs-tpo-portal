@@ -220,8 +220,12 @@ const sheetGroups = {
     'Attendance_Corrections', 'Audit_Log'
   ],
   operations: [
+    // Placement_Audit_Log is append-only and contains hundreds of thousands
+    // of rows. It is queried directly for audit work and backed up separately;
+    // including the whole log in every portal cache refresh exhausted the
+    // API's small heap and caused student/placement requests to lose the API.
     'Issues', 'Contact', 'User', 'Branches', 'Mail', 'EmailQueue', 'EmailQuotaUsage', 'MailDeliveryAttempts', 'Mail_Usage_Dashboard', 'Mail_Usage_History', 'Security_Logs',
-    'Auth_Sessions', 'Password_Reset_Tokens', 'Trainer/TL_Log', 'Placement_Audit_Log', 'TPO_Delete_Requests', 'Student_Edit_Requests'
+    'Auth_Sessions', 'Password_Reset_Tokens', 'Trainer/TL_Log', 'TPO_Delete_Requests', 'Student_Edit_Requests'
   ],
   gamepal: ['GamePal_Stats', 'GamePal_Logs', 'GamePal_Challenges', 'GamePal_Rooms', 'GamePal_Room_Members'],
 };
