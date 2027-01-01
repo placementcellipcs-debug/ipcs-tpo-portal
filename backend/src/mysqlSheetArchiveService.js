@@ -232,7 +232,8 @@ async function values(range) {
   const lastRow = p.startRow === 1 ? data.rows.length + 1 : p.startRow + data.rows.length - 1;
   for (let rowNum = p.startRow; rowNum <= (p.endRow || lastRow); rowNum++) {
     const cells = rowNum === 1 ? data.headers : (data.rows[rowNum - 2 - Math.max(0,p.startRow - 2)] || []);
-    output.push(cells.slice(p.startColumn, p.endColumn == null ? undefined : p.endColumn + 1));
+    const requestsWholeRow = p.startColumn === 0 && (p.endColumn == null || p.endColumn >= data.headers.length);
+    output.push(requestsWholeRow ? cells : cells.slice(p.startColumn, p.endColumn == null ? undefined : p.endColumn + 1));
   }
   return output;
 }

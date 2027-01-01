@@ -805,23 +805,27 @@ function setWorksheetHeaderValues(sheet, values) {
   return headers;
 }
 
+const cachedRowPrototype = {
+  get(header) {
+    const columnIndex = (this._worksheet?.headerValues || []).indexOf(header);
+    return columnIndex < 0 ? undefined : (this._rawData[columnIndex] ?? '');
+  },
+  toObject() {
+    const headers = this._worksheet?.headerValues || [];
+    return Object.fromEntries(headers
+      .map((header, columnIndex) => [header, this._rawData[columnIndex] ?? ''])
+      .filter(([header]) => Boolean(header)));
+  },
+};
+
 function createCachedRows(sheet, values, headerValues) {
   const headers = Array.isArray(headerValues)
     ? setWorksheetHeaderValues(sheet, headerValues)
     : (sheet.headerValues || []);
-  return (values || []).map((rawData, index) => ({
+  return (values || []).map((rawData, index) => Object.assign(Object.create(cachedRowPrototype), {
     _worksheet: sheet,
     _rawData: rawData,
     rowNumber: index + 2,
-    get(header) {
-      const columnIndex = headers.indexOf(header);
-      return columnIndex < 0 ? undefined : (rawData[columnIndex] ?? '');
-    },
-    toObject() {
-      return Object.fromEntries(headers
-        .map((header, columnIndex) => [header, rawData[columnIndex] ?? ''])
-        .filter(([header]) => Boolean(header)));
-    },
   }));
 }
 
