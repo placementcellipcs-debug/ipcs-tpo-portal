@@ -42,8 +42,11 @@ const SCHEMA_CACHE_TTL_MS = 5 * 60 * 1000;
 // Keep archive snapshots across refresh cycles to avoid a full-table query
 // fan-out each time; writes invalidate the changed table immediately.
 const RECORD_CACHE_TTL_MS = 150000;
-const RECORD_CACHE_MAX_BYTES = 24 * 1024 * 1024;
-const RECORD_CACHE_MAX_TABLE_BYTES = 8 * 1024 * 1024;
+// Keep worksheet-compatible reads from accumulating most of the small Render
+// instance's heap. The main portal cache already retains its active rows, so
+// this secondary cache only needs to help small repeated lookups.
+const RECORD_CACHE_MAX_BYTES = 6 * 1024 * 1024;
+const RECORD_CACHE_MAX_TABLE_BYTES = 2 * 1024 * 1024;
 let tableCache = null;
 let tableCacheLoadedAt = 0;
 let tableCachePromise = null;
