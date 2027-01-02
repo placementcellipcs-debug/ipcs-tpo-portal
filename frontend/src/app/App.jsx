@@ -56,6 +56,7 @@ const SecurityActivity = lazyRoute(() => import('../features/admin/SecurityActiv
 const PlacementReconciliation = lazyRoute(() => import('../features/admin/PlacementReconciliation'));
 const DeleteApprovals = lazyRoute(() => import('../features/placements/DeleteApprovals'));
 const StudentEditApprovals = lazyRoute(() => import('../features/placements/StudentEditApprovals'));
+const StudentAccountDeletionApprovals = lazyRoute(() => import('../features/placements/StudentAccountDeletionApprovals'));
 const CorporateTrainingInquiries = lazyRoute(() => import('../features/admin/CorporateTrainingInquiries'));
 const HiringInquiries = lazyRoute(() => import('../features/admin/HiringInquiries'));
 const CorporateMailbox = lazyRoute(() => import('../features/admin/CorporateMailbox'));
@@ -161,6 +162,15 @@ function StudentEditApprovalsRoute() {
   if (!account) return <Navigate to="/login" replace />;
   return String(account.email || '').trim().toLowerCase() === 'gifty@ipcsglobal.com'
     ? <StudentEditApprovals />
+    : <Navigate to="/dashboard" replace />;
+}
+
+function StudentAccountDeletionApprovalsRoute() {
+  let account = null;
+  try { account = JSON.parse(localStorage.getItem('tpoData') || 'null'); } catch { /* Invalid local session data will return to sign in. */ }
+  if (!account) return <Navigate to="/login" replace />;
+  return String(account.email || '').trim().toLowerCase() === 'gifty@ipcsglobal.com'
+    ? <StudentAccountDeletionApprovals />
     : <Navigate to="/dashboard" replace />;
 }
 
@@ -293,6 +303,7 @@ function RoutedContent() {
         <Route path="/placement-reconciliation" element={<PlacementReconciliationRoute />} />
         <Route path="/delete-approvals" element={<DeleteApprovalsRoute />} />
         <Route path="/student-edit-approvals" element={<StudentEditApprovalsRoute />} />
+        <Route path="/student-account-deletion-approvals" element={<StudentAccountDeletionApprovalsRoute />} />
         <Route path="/admin/corporate-training" element={<CorporateTrainingInquiries />} />
         <Route path="/hiring-inquiries" element={<HiringInquiries />} />
         <Route path="/corporate-mailbox" element={<CorporateMailbox />} />

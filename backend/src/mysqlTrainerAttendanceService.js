@@ -149,12 +149,18 @@ async function importRecords(records = []) {
       const tuple = '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'Master Attendance Database\')';
       const valueSql = Array(batch.length).fill(tuple).join(',');
       const values = batch.flat();
-      const [result] = await connection.execute(`INSERT IGNORE INTO trainer_attendance_records (
+      const [result] = await connection.execute(`INSERT INTO trainer_attendance_records (
         attendance_hash, student_id, student_name, main_course, sub_course, branch, attendance_date,
         status_code, attendance_status, marking_method, verified, verified_by, remarks,
         master_course, batch_name, course_duration, syllabus_completed, mode_of_class,
         student_status, placement_status, imported_from
-      ) VALUES ${valueSql}`, values);
+      ) VALUES ${valueSql}
+      ON DUPLICATE KEY UPDATE student_name=VALUES(student_name), main_course=VALUES(main_course),
+        sub_course=VALUES(sub_course), status_code=VALUES(status_code), attendance_status=VALUES(attendance_status),
+        marking_method=VALUES(marking_method), verified=1, verified_by=VALUES(verified_by), remarks=VALUES(remarks),
+        master_course=VALUES(master_course), batch_name=VALUES(batch_name), course_duration=VALUES(course_duration),
+        syllabus_completed=VALUES(syllabus_completed), mode_of_class=VALUES(mode_of_class),
+        student_status=VALUES(student_status), placement_status=VALUES(placement_status), imported_from=VALUES(imported_from)`, values);
       imported += Number(result.affectedRows || 0);
     }
     return imported;

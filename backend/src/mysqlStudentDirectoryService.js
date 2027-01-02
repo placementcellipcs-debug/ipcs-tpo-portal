@@ -815,6 +815,374 @@ async function reviewStudentEditRequest({ requestId, decision, reviewer, decisio
   }
 }
 
+async function ensureAccountDeletionRequests(connection) {
+  await connection.execute(`CREATE TABLE IF NOT EXISTS student_account_deletion_requests (
+    request_id VARCHAR(80) NOT NULL PRIMARY KEY,
+    student_profile_id VARCHAR(64) NULL,
+    source_row_number INT NULL,
+    student_roll_number VARCHAR(160) NULL,
+    student_name VARCHAR(200) NOT NULL,
+    student_branch VARCHAR(160) NULL,
+    student_course VARCHAR(160) NULL,
+    requested_by_user_id VARCHAR(64) NULL,
+    requested_by_name VARCHAR(160) NULL,
+    requested_by_email VARCHAR(254) NOT NULL,
+    requested_by_role VARCHAR(100) NULL,
+    reason VARCHAR(1000) NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'Pending',
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by_user_id VARCHAR(64) NULL,
+    reviewed_by_name VARCHAR(160) NULL,
+    reviewed_by_email VARCHAR(254) NULL,
+    reviewed_at TIMESTAMP NULL,
+    decision_notes VARCHAR(1000) NULL,
+    execution_message VARCHAR(1000) NULL,
+    KEY idx_student_account_delete_status (status, requested_at),
+    KEY idx_student_account_delete_profile (student_profile_id, source_row_number)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+}
+
+function accountDeletionRequestShape(row) {
+  return {
+    requestId: row.request_id,
+    status: row.status,
+    requestedAt: row.requested_at,
+    requestedByName: row.requested_by_name || '',
+    requestedByEmail: row.requested_by_email || '',
+    requestedByRole: row.requested_by_role || '',
+    studentProfileId: row.student_profile_id || '',
+    studentRowNumber: Number(row.source_row_number) || 0,
+    studentRollNumber: row.student_roll_number || '',
+    studentName: row.student_name || 'Student record',
+    studentBranch: row.student_branch || '',
+    studentCourse: row.student_course || '',
+    reason: row.reason || '',
+    reviewedByName: row.reviewed_by_name || '',
+    reviewedByEmail: row.reviewed_by_email || '',
+    reviewedAt: row.reviewed_at || '',
+    decisionNotes: row.decision_notes || '',
+    executionMessage: row.execution_message || '',
+  };
+}
+
+function deletionField(fields, aliases) {
+  const keys = new Set(aliases.map(compact));
+  const match = Object.entries(fields || {}).find(([key]) => keys.has(compact(key)));
+  return text(match?.[1]);
+}
+
+function studentCourseFamily(value) {
+  const key = compact(value);
+  if (key.includes('bms') || key.includes('cctv')) return 'bmscctv';
+  if (key.includes('industrialautomation') || key.includes('automation') || key.includes('plc')) return 'industrialautomation';
+  if (key.includes('embedded') || key.includes('iot')) return 'embeddediot';
+  if (key.includes('digital') || key.includes('marketing') || key.includes('accdm')) return 'digitalmarketing';
+  if (key.includes('informationtechnology') || key === 'it' || key.includes('python') || key.includes('data') || key.includes('software')) return 'informationtechnology';
+  return key;
+}
+
+async function createStudentAccountDeletionRequest({ studentId = '', sourceRowNumber = 0, requester = {}, reason = '' }) {
+  const connection = await mysqlPool.getPool().getConnection();
+  const requestId = `STU-DELETE-${crypto.randomBytes(10).toString('hex').toUpperCase()}`;
+  try {
+    await ensureAccountDeletionRequests(connection);
+    await connection.beginTransaction();
+    const student = await findStudent({ studentId: String(studentId).startsWith('SOURCE-ROW-') ? '' : studentId, rowNumber: sourceRowNumber, connection, forUpdate: true });
+    const [sourceRows] = student ? [[]] : await connection.execute(
+      `SELECT sheet_row_number, row_data_json FROM source_sheet_records
+       WHERE source_key = 'shared_student_data' AND tab_name = 'Data' AND sheet_row_number = ? LIMIT 1 FOR UPDATE`,
+      [Number(sourceRowNumber)],
+    );
+    if (!student && !sourceRows.length) throw Object.assign(new Error('This student is no longer in the shared directory. Refresh the page and try again.'), { status: 404 });
+    const fields = student ? student.fields : sourceFields(sourceRows[0]);
+    const studentName = deletionField(fields, ['Student Name', 'Name']) || text(student?.full_name) || 'Student record';
+    const studentRollNumber = deletionField(fields, ['IPCS Roll Number', 'Roll Number', 'Roll No']) || text(student?.roll_number);
+    const studentBranch = deletionField(fields, ['Branch', 'Sitting Branch']) || text(student?.branch_name);
+    const studentCourse = deletionField(fields, ['Course', 'Main Course', 'Program']) || text(student?.course_name);
+    const requesterEmail = normalized(requester.email);
+    const [users] = await connection.execute('SELECT id FROM users WHERE normalized_email = ? LIMIT 1', [requesterEmail]);
+    if (!users.length) throw Object.assign(new Error('Your staff account is not linked to the shared database.'), { status: 409 });
+    const [pending] = await connection.execute(
+      `SELECT request_id FROM student_account_deletion_requests
+       WHERE LOWER(status) = 'pending' AND ((student_profile_id = ? AND ? <> '') OR (student_profile_id IS NULL AND source_row_number = ?)) LIMIT 1`,
+      [student?.student_id || '', student?.student_id || '', Number(sourceRowNumber)],
+    );
+    if (pending.length) throw Object.assign(new Error('A deletion request for this student is already waiting for Gifty.'), { status: 409 });
+    await connection.execute(
+      `INSERT INTO student_account_deletion_requests
+       (request_id, student_profile_id, source_row_number, student_roll_number, student_name, student_branch, student_course,
+        requested_by_user_id, requested_by_name, requested_by_email, requested_by_role, reason, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')`,
+      [requestId, student?.student_id || null, Number(sourceRowNumber) || Number(student?.profileMetadata?.sourceRow) || null,
+        studentRollNumber || null, studentName.slice(0, 200), studentBranch.slice(0, 160) || null, studentCourse.slice(0, 160) || null,
+        users[0].id, text(requester.name).slice(0, 160) || null, requesterEmail, text(requester.role).slice(0, 100) || null,
+        text(reason).slice(0, 1000) || null],
+    );
+    await connection.execute(
+      `INSERT INTO portal_notifications (id, user_id, notification_type, title, message, data_json)
+       SELECT ?, id, 'student_account_deletion_request', 'Student account deletion needs review', ?, ?
+       FROM users WHERE normalized_email = ? LIMIT 1`,
+      [crypto.randomUUID(), `${studentName} (${studentRollNumber || 'no roll number'}) was submitted for account deletion review by ${text(requester.name) || requesterEmail}.`, JSON.stringify({ requestId, studentName, studentRollNumber }), 'gifty@ipcsglobal.com'],
+    );
+    await connection.execute(
+      `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, request_id, details)
+       VALUES (?, ?, 'student_account.deletion_requested', 'student_profile', ?, UTC_TIMESTAMP(), ?, ?)`,
+      [crypto.randomUUID(), users[0].id, student?.student_id || `source-row:${Number(sourceRowNumber)}`, requestId,
+        JSON.stringify({ studentName, studentRollNumber, branch: studentBranch, course: studentCourse })],
+    );
+    await connection.commit();
+    return { requestId, status: 'Pending' };
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally { connection.release(); }
+}
+
+async function listStudentAccountDeletionRequests(status = '') {
+  const connection = await mysqlPool.getPool().getConnection();
+  try {
+    await ensureAccountDeletionRequests(connection);
+    const filter = text(status);
+    const [rows] = await connection.execute(
+      `SELECT * FROM student_account_deletion_requests ${filter && filter.toLowerCase() !== 'all' ? 'WHERE LOWER(status) = LOWER(?)' : ''}
+       ORDER BY requested_at DESC, request_id DESC LIMIT 1000`,
+      filter && filter.toLowerCase() !== 'all' ? [filter] : [],
+    );
+    return rows.map(accountDeletionRequestShape);
+  } finally { connection.release(); }
+}
+
+async function deleteSourceRowsForStudent(connection, rollNumber) {
+  const roll = compact(rollNumber);
+  if (!roll) return 0;
+  const [rows] = await connection.execute('SELECT source_key, tab_name, sheet_row_number, row_data_json FROM source_sheet_records');
+  const matches = rows.filter(row => {
+    const fields = sourceFields(row);
+    return Object.entries(fields).some(([key, value]) =>
+      /^(ipcsrollnumber|rollnumber|rollno)$/.test(compact(key)) && compact(value) === roll);
+  });
+  for (const row of matches) {
+    await connection.execute(
+      'DELETE FROM student_directory_source_overrides WHERE source_key = ? AND source_tab = ? AND source_row_number = ?',
+      [row.source_key, row.tab_name, row.sheet_row_number],
+    );
+    await connection.execute(
+      'DELETE FROM source_sheet_records WHERE source_key = ? AND tab_name = ? AND sheet_row_number = ?',
+      [row.source_key, row.tab_name, row.sheet_row_number],
+    );
+  }
+  return matches.length;
+}
+
+async function deleteForeignKeyChildren(connection, parentTable, parentColumn, parentValue, visited = new Set()) {
+  if (parentValue == null || parentValue === '') return;
+  const relationKey = `${parentTable}.${parentColumn}:${String(parentValue)}`;
+  if (visited.has(relationKey)) return;
+  visited.add(relationKey);
+  const [relations] = await connection.execute(
+    `SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name
+     FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+     WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME = ? AND REFERENCED_COLUMN_NAME = ?
+       AND TABLE_NAME <> 'student_account_deletion_requests'`,
+    [parentTable, parentColumn],
+  );
+  for (const relation of relations) {
+    const table = String(relation.table_name || '');
+    const column = String(relation.column_name || '');
+    if (!/^[a-zA-Z0-9_]+$/.test(table) || !/^[a-zA-Z0-9_]+$/.test(column)) continue;
+    const [primaryKeys] = await connection.execute(
+      `SELECT COLUMN_NAME AS column_name FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY' ORDER BY ORDINAL_POSITION`,
+      [table],
+    );
+    if (primaryKeys.length === 1) {
+      const primaryKey = String(primaryKeys[0].column_name || '');
+      if (/^[a-zA-Z0-9_]+$/.test(primaryKey)) {
+        const [children] = await connection.execute(`SELECT \`${primaryKey}\` AS child_id FROM \`${table}\` WHERE \`${column}\` = ?`, [parentValue]);
+        for (const child of children) await deleteForeignKeyChildren(connection, table, primaryKey, child.child_id, visited);
+      }
+    }
+    await connection.execute(`DELETE FROM \`${table}\` WHERE \`${column}\` = ?`, [parentValue]);
+  }
+}
+
+async function importStudentReportDetails(records = []) {
+  return mysqlPool.withTransaction(async transaction => {
+      const [actors] = await transaction.execute('SELECT id FROM users WHERE normalized_email = ? LIMIT 1', ['gifty@ipcsglobal.com']);
+      const importedByUserId = actors[0]?.id || null;
+      const [sourceRows] = await transaction.execute(
+        `SELECT sheet_row_number, row_data_json FROM source_sheet_records
+         WHERE source_key = 'shared_student_data' AND tab_name = 'Data'`,
+      );
+      const sourceByRoll = new Map();
+      const sourceByPhone = new Map();
+      for (const sourceRow of sourceRows) {
+        const fields = sourceFields(sourceRow);
+        const roll = compact(deletionField(fields, ['IPCS Roll Number', 'Roll Number', 'Roll No']));
+        const phone = deletionField(fields, ['Phone No.', 'Contact Number', 'Phone']).replace(/\D/g, '').slice(-10);
+        const stored = { ...sourceRow, _fields: fields };
+        if (roll) {
+          const current = sourceByRoll.get(roll) || [];
+          current.push(stored);
+          sourceByRoll.set(roll, current);
+        }
+        if (phone.length === 10) {
+          const current = sourceByPhone.get(phone) || [];
+          current.push(stored);
+          sourceByPhone.set(phone, current);
+        }
+      }
+      let updated = 0;
+      let unmatched = 0;
+      let ambiguous = 0;
+      for (const item of records) {
+        const roll = compact(item?.roll);
+        const phone = text(item?.phone).replace(/\D/g, '').slice(-10);
+        if ((!roll && phone.length !== 10) || !text(item?.courseFamily)) { unmatched += 1; continue; }
+        const profilesQuery = roll
+          ? `SELECT sp.id, sp.metadata, c.name AS course_name, c.category AS course_category
+             FROM student_profiles sp LEFT JOIN courses c ON c.id = sp.course_id
+             WHERE REPLACE(LOWER(sp.normalized_roll_number), ' ', '') = ? FOR UPDATE`
+          : `SELECT sp.id, sp.metadata, c.name AS course_name, c.category AS course_category
+             FROM student_profiles sp LEFT JOIN users u ON u.id = sp.user_id LEFT JOIN courses c ON c.id = sp.course_id
+             WHERE RIGHT(REGEXP_REPLACE(COALESCE(sp.phone, u.phone, ''), '[^0-9]', ''), 10) = ? FOR UPDATE`;
+        let [profiles] = await transaction.execute(profilesQuery, [roll || phone]);
+        if (roll && profiles.length === 0 && phone.length === 10) {
+          const [phoneProfiles] = await transaction.execute(
+            `SELECT sp.id, sp.metadata, c.name AS course_name, c.category AS course_category
+             FROM student_profiles sp LEFT JOIN users u ON u.id = sp.user_id LEFT JOIN courses c ON c.id = sp.course_id
+             WHERE RIGHT(REGEXP_REPLACE(COALESCE(sp.phone, u.phone, ''), '[^0-9]', ''), 10) = ? FOR UPDATE`, [phone],
+          );
+          profiles = phoneProfiles;
+        }
+        const targetFamily = studentCourseFamily(item.courseFamily);
+        const matchingProfiles = profiles.filter(profile => studentCourseFamily(profile.course_category || '') === targetFamily
+          || studentCourseFamily(profile.course_name || '') === targetFamily
+          || studentCourseFamily(deletionField(parseJson(profile.metadata).fields || {}, ['Course', 'Program'])) === targetFamily);
+        if (matchingProfiles.length > 1) { ambiguous += 1; continue; }
+        const updates = {
+          ...(text(item.roll) ? { 'IPCS Roll Number|Roll Number|Roll No': text(item.roll) } : {}),
+          'Course|Program': text(item.courseFamily),
+          'Branch|Sitting Branch': text(item.branch || 'Bangalore'),
+          ...(text(item.joiningDate) ? { 'Joining Date|Date of Joining': text(item.joiningDate) } : {}),
+        };
+        if (matchingProfiles.length) {
+          const metadata = parseJson(matchingProfiles[0].metadata);
+          const fields = { ...(metadata.fields || {}) };
+          for (const [aliases, value] of Object.entries(updates)) putField(fields, aliases.split('|'), value);
+          await transaction.execute(
+            `UPDATE student_profiles SET roll_number = COALESCE(NULLIF(?, ''), roll_number),
+             normalized_roll_number = COALESCE(NULLIF(?, ''), normalized_roll_number), metadata = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?`,
+            [text(item.roll), roll, JSON.stringify({ ...metadata, fields }), matchingProfiles[0].id],
+          );
+          updated += 1;
+          continue;
+        }
+        const rollCandidates = roll ? (sourceByRoll.get(roll) || []) : [];
+        const sourceCandidates = rollCandidates.length ? rollCandidates : (sourceByPhone.get(phone) || []);
+        const candidates = sourceCandidates.filter(sourceRow => studentCourseFamily(deletionField(sourceRow._fields, ['Course', 'Program'])) === targetFamily);
+        if (candidates.length !== 1) { if (candidates.length > 1) ambiguous += 1; else unmatched += 1; continue; }
+        const rowNumber = Number(candidates[0].sheet_row_number);
+        const [overrides] = await transaction.execute(
+          `SELECT fields_json FROM student_directory_source_overrides
+           WHERE source_key = 'shared_student_data' AND source_tab = 'Data' AND source_row_number = ? FOR UPDATE`, [rowNumber],
+        );
+        const fields = { ...candidates[0]._fields, ...(overrides.length ? parseJson(overrides[0].fields_json) : {}) };
+        for (const [aliases, value] of Object.entries(updates)) putField(fields, aliases.split('|'), value);
+        await transaction.execute(
+          `INSERT INTO student_directory_source_overrides (source_key, source_tab, source_row_number, fields_json, updated_by_user_id)
+           VALUES ('shared_student_data', 'Data', ?, ?, ?)
+           ON DUPLICATE KEY UPDATE fields_json = VALUES(fields_json), updated_by_user_id = VALUES(updated_by_user_id), updated_at = UTC_TIMESTAMP()`,
+          [rowNumber, JSON.stringify(fields), importedByUserId],
+        );
+        updated += 1;
+      }
+      invalidateDirectoryRowsCache();
+      return { updated, unmatched, ambiguous };
+  });
+}
+
+async function reviewStudentAccountDeletionRequest({ requestId, decision, reviewer, decisionNotes = '' }) {
+  const connection = await mysqlPool.getPool().getConnection();
+  try {
+    await ensureAccountDeletionRequests(connection);
+    await connection.beginTransaction();
+    const [requests] = await connection.execute('SELECT * FROM student_account_deletion_requests WHERE request_id = ? FOR UPDATE', [text(requestId)]);
+    if (!requests.length) throw Object.assign(new Error('The student account deletion request was not found.'), { status: 404 });
+    const request = accountDeletionRequestShape(requests[0]);
+    if (request.status.toLowerCase() !== 'pending') throw Object.assign(new Error(`This request is already ${request.status.toLowerCase()}.`), { status: 409 });
+    const reviewerEmail = normalized(reviewer?.email);
+    if (reviewerEmail !== 'gifty@ipcsglobal.com') throw Object.assign(new Error('Only Gifty can review student account deletion requests.'), { status: 403 });
+    const [reviewers] = await connection.execute('SELECT id FROM users WHERE normalized_email = ? LIMIT 1', [reviewerEmail]);
+    if (!reviewers.length) throw Object.assign(new Error('Gifty’s account is not linked to the shared database.'), { status: 409 });
+    let executionMessage = 'The student account and records were not changed.';
+    if (decision === 'approve') {
+      const student = request.studentProfileId
+        ? await findStudent({ studentId: request.studentProfileId, connection, forUpdate: true })
+        : null;
+      if (request.studentProfileId && !student) throw Object.assign(new Error('The student profile is already missing. Refresh the request list before reviewing it.'), { status: 409 });
+      const roll = request.studentRollNumber || text(student?.roll_number);
+      const userId = student?.user_id || null;
+      if (roll) {
+        await connection.execute('DELETE FROM trainer_attendance_records WHERE student_id = ?', [roll]);
+        await deleteSourceRowsForStudent(connection, roll);
+      }
+      if (request.studentRowNumber) {
+        await connection.execute("DELETE FROM source_sheet_records WHERE source_key = 'shared_student_data' AND tab_name = 'Data' AND sheet_row_number = ?", [request.studentRowNumber]);
+        await connection.execute("DELETE FROM student_directory_source_overrides WHERE source_key = 'shared_student_data' AND source_tab = 'Data' AND source_row_number = ?", [request.studentRowNumber]);
+      }
+      if (student) {
+        await connection.execute('DELETE FROM student_profile_change_requests WHERE student_profile_id = ?', [student.student_id]);
+        await connection.execute('DELETE FROM trainer_attendance_records WHERE student_id = ?', [student.student_id]);
+        await connection.execute('DELETE FROM placement_tracker_records WHERE student_id = ? OR roll_number = ?', [student.student_id, roll || '']);
+        await deleteForeignKeyChildren(connection, 'student_profiles', 'id', student.student_id);
+        await connection.execute('DELETE FROM student_profiles WHERE id = ?', [student.student_id]);
+      }
+      if (userId) {
+        await deleteForeignKeyChildren(connection, 'users', 'id', userId);
+        await connection.execute('DELETE FROM users WHERE id = ?', [userId]);
+      }
+      executionMessage = 'Gifty approved the deletion. The student account, directory rows, placement records, and attendance rows were removed from MySQL.';
+    }
+    await connection.execute(
+      `UPDATE student_account_deletion_requests SET status = ?, reviewed_by_user_id = ?, reviewed_by_name = ?, reviewed_by_email = ?,
+       reviewed_at = UTC_TIMESTAMP(), decision_notes = ?, execution_message = ? WHERE request_id = ?`,
+      [decision === 'approve' ? 'Approved' : 'Rejected', reviewers[0].id, text(reviewer?.name).slice(0, 160) || null,
+        reviewerEmail, text(decisionNotes).slice(0, 1000) || null, executionMessage, requestId],
+    );
+    if (requests[0].requested_by_user_id) {
+      await connection.execute(
+        `INSERT INTO portal_notifications (id, user_id, notification_type, title, message, data_json)
+         VALUES (?, ?, 'student_account_deletion_decision', ?, ?, ?)`,
+        [crypto.randomUUID(), requests[0].requested_by_user_id,
+          decision === 'approve' ? 'Student account deleted' : 'Student account deletion rejected',
+          decision === 'approve' ? 'The requested student account deletion was approved by Gifty.' : `The student account deletion request was rejected by Gifty.${decisionNotes ? ` Note: ${text(decisionNotes)}` : ''}`,
+          JSON.stringify({ requestId, decision: decision === 'approve' ? 'Approved' : 'Rejected', ...(decision === 'reject' ? { studentName: request.studentName } : {}) })],
+      );
+    }
+    await connection.execute(
+      `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, request_id, details)
+       VALUES (?, ?, ?, 'student_account_deletion_request', ?, UTC_TIMESTAMP(), ?, ?)`,
+      [crypto.randomUUID(), reviewers[0].id, `student_account.deletion_${decision === 'approve' ? 'approved' : 'rejected'}`,
+        requestId, requestId, JSON.stringify({ deletedStudentAccount: decision === 'approve', notes: text(decisionNotes).slice(0, 1000) })],
+    );
+    if (decision === 'approve') {
+      await connection.execute(
+        `UPDATE student_account_deletion_requests SET student_profile_id = NULL, source_row_number = NULL,
+         student_roll_number = NULL, student_name = 'Deleted student account', student_branch = NULL,
+         student_course = NULL, requested_by_name = NULL WHERE request_id = ?`,
+        [requestId],
+      );
+    }
+    await connection.commit();
+    invalidateDirectoryRowsCache();
+    return { requestId, status: decision === 'approve' ? 'Approved' : 'Rejected', executionMessage };
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally { connection.release(); }
+}
+
 async function listPortalNotifications(email, limit = 20) {
   const normalizedEmail = normalized(email);
   const safeLimit = Math.max(1, Math.min(50, Number(limit) || 20));
@@ -841,8 +1209,10 @@ async function listPortalNotifications(email, limit = 20) {
 }
 
 module.exports = {
-  createStudentEditRequest, findStudent, listPortalNotifications, listStudentEditRequests,
+  createStudentEditRequest, createStudentAccountDeletionRequest, findStudent, listPortalNotifications, listStudentEditRequests,
   invalidateDirectoryRowsCache, loadDirectoryRows, lookupStudent, reviewStudentEditRequest, rowFromFields,
+  listStudentAccountDeletionRequests, reviewStudentAccountDeletionRequest,
+  importStudentReportDetails,
   updateDirectoryFields, updateStudentAccess, updateStudentProfileFields, hashStudentPortalPassword,
   resetStudentPassword,
 };

@@ -6862,6 +6862,70 @@ exports.reviewStudentEditRequest = async (req, res) => {
   }
 };
 
+exports.submitStudentAccountDeletionRequest = async (req, res) => {
+  const requester = req.portalUser || {};
+  if (!isPlacementTrackerTpo(requester)) return res.status(403).json({ success: false, message: 'Only an assigned TPO can request a student account deletion.' });
+  if (!useMysqlStudentDirectory()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL student directory.' });
+  try {
+    const studentId = String(req.body?.studentId || '').trim();
+    const sourceRowNumber = Number(req.body?.sourceRowNumber || req.body?.rowNumber || 0);
+    if (!studentId && !sourceRowNumber) return res.status(400).json({ success: false, message: 'Select a student record before requesting deletion.' });
+    const directory = await mysqlStudentDirectory.loadDirectoryRows({ skipCache: true });
+    const student = directory.students.find(row => (studentId && String(row.studentId) === studentId) || (sourceRowNumber && Number(row.rowNumber) === sourceRowNumber));
+    if (!student) return res.status(404).json({ success: false, message: 'That student could not be found. Reload the directory and try again.' });
+    const fields = student.fields || student.toObject?.() || {};
+    const getField = aliases => {
+      const wanted = aliases.map(value => String(value).toLowerCase().replace(/[^a-z0-9]/g, ''));
+      const found = Object.entries(fields).find(([key]) => wanted.includes(String(key).toLowerCase().replace(/[^a-z0-9]/g, '')));
+      return String(found?.[1] || '').trim();
+    };
+    const branch = getField(['Branch', 'Sitting Branch']);
+    const course = getField(['Course', 'Main Course', 'Program']);
+    if (!hasAccess(branch, course, requester.role, requester.assignedBranchesArray, requester.assignedCourse, requester.department)) {
+      return res.status(403).json({ success: false, message: 'This student is outside your assigned branch and course.' });
+    }
+    const result = await mysqlStudentDirectory.createStudentAccountDeletionRequest({
+      studentId: student.sourceRecordOnly ? '' : student.studentId,
+      sourceRowNumber: Number(student.rowNumber) || sourceRowNumber,
+      requester,
+      reason: req.body?.reason || '',
+    });
+    return res.status(201).json({ success: true, ...result, message: 'Deletion request sent to Gifty for approval. The student account is still active until she approves it.' });
+  } catch (error) {
+    console.error('Student account deletion request failed:', error.message);
+    return res.status(error.status || 503).json({ success: false, message: error.message || 'Could not send this deletion request to Gifty.' });
+  }
+};
+
+exports.getStudentAccountDeletionRequests = async (req, res) => {
+  if (!isTpoDeleteApprover(req.portalUser || {})) return res.status(403).json({ success: false, message: 'Only Gifty can review student account deletion requests.' });
+  if (!useMysqlStudentDirectory()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL student directory.' });
+  try {
+    const requests = await mysqlStudentDirectory.listStudentAccountDeletionRequests(req.query?.status || '');
+    return res.json({ success: true, requests });
+  } catch (error) {
+    console.error('Student account deletion requests could not be loaded:', error.message);
+    return res.status(503).json({ success: false, message: 'Could not load student account deletion requests from MySQL.' });
+  }
+};
+
+exports.reviewStudentAccountDeletionRequest = async (req, res) => {
+  const reviewer = req.portalUser || {};
+  if (!isTpoDeleteApprover(reviewer)) return res.status(403).json({ success: false, message: 'Only Gifty can review student account deletion requests.' });
+  if (!useMysqlStudentDirectory()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL student directory.' });
+  const decision = String(req.body?.decision || '').trim().toLowerCase();
+  if (!['approve', 'reject'].includes(decision)) return res.status(400).json({ success: false, message: 'Choose approve or reject.' });
+  try {
+    const result = await mysqlStudentDirectory.reviewStudentAccountDeletionRequest({
+      requestId: req.params.requestId, decision, reviewer, decisionNotes: req.body?.decisionNotes || '',
+    });
+    return res.json({ success: true, ...result, message: result.executionMessage });
+  } catch (error) {
+    console.error('Student account deletion decision failed:', error.message);
+    return res.status(error.status || 503).json({ success: false, message: error.message || 'Could not complete the deletion review.' });
+  }
+};
+
 exports.getTpoDeleteRequests = async (req, res) => {
   const user = req.portalUser || {};
   const isApprover = isTpoDeleteApprover(user);

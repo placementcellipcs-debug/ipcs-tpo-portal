@@ -657,6 +657,7 @@ app.post('/api/tpo/students', controllers.getStudents);
 app.post('/api/tpo/students/reset-password', controllers.resetStudentPassword);
 app.post('/api/tpo/students/lookup', controllers.lookupTpoStudent);
 app.post('/api/tpo/students/edit-requests', controllers.submitStudentEditRequest);
+app.post('/api/tpo/students/delete-requests', controllers.submitStudentAccountDeletionRequest);
 app.post('/api/tpo/students/update-student', controllers.updateStudent);
 app.post('/api/tpo/applications', controllers.getApplications);
 app.post('/api/tpo/applications/update', upload.single('offerLetterFile'), controllers.updateApplication);
@@ -689,6 +690,8 @@ app.get('/api/tpo/delete-requests', requireSession('portal'), controllers.getTpo
 app.post('/api/tpo/delete-requests/:requestId/review', requireSession('portal'), controllers.reviewTpoDeleteRequest);
 app.get('/api/admin/student-edit-requests', requireSession('portal'), controllers.getStudentEditRequests);
 app.post('/api/admin/student-edit-requests/:requestId/review', requireSession('portal'), controllers.reviewStudentEditRequest);
+app.get('/api/admin/student-account-deletion-requests', requireSession('portal'), controllers.getStudentAccountDeletionRequests);
+app.post('/api/admin/student-account-deletion-requests/:requestId/review', requireSession('portal'), controllers.reviewStudentAccountDeletionRequest);
 app.post('/api/tpo/talentino', controllers.getTalentino);
 app.post('/api/tpo/talentino/online-attendance/:requestId/review', requireSession('portal'), controllers.reviewOnlineTalentinoAttendance);
 app.post('/api/tpo/clients', controllers.getClients);

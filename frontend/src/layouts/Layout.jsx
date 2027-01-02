@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import axios from 'axios';
 import { 
-  Bell, X, SquaresFour, Trophy, ListChecks, ShieldCheck,
+  Bell, X, SquaresFour, Trophy, ListChecks, ShieldCheck, UserMinus,
   UserCheck, Gear, Users, Briefcase, Files, CalendarStar, ChartBar, Handshake,
   Book, FileText, Bookmarks, IdentificationCard, CaretLeft, MapPin, ClipboardText,
   WarningCircle, Package, CheckCircle, XCircle, PencilSimple,
@@ -391,6 +391,7 @@ export default function Layout({ children }) {
                 {isHiringInboxOwner && <div className={`pd-nav-item ${isActive('/corporate-mailbox') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/corporate-mailbox')}><EnvelopeSimple size={22} weight={isActive('/corporate-mailbox') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Corporate Mail</span></div>}
                 {isHiringInboxOwner && <div className={`pd-nav-item ${isActive('/delete-approvals') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/delete-approvals')}><ShieldCheck size={22} weight={isActive('/delete-approvals') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Delete record approvals</span></div>}
                 {isHiringInboxOwner && <div className={`pd-nav-item ${isActive('/student-edit-approvals') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/student-edit-approvals')}><PencilSimple size={22} weight={isActive('/student-edit-approvals') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Student detail approvals</span></div>}
+                {isHiringInboxOwner && <div className={`pd-nav-item ${isActive('/student-account-deletion-approvals') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/student-account-deletion-approvals')}><UserMinus size={22} weight={isActive('/student-account-deletion-approvals') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Student account deletion</span></div>}
                 <div className={`pd-nav-item ${isActive('/vacancies') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/vacancies')}><Briefcase size={22} weight={isActive('/vacancies') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Vacancies</span></div>
                 {canViewPlacementDrives && (!isTpo || isSuperAdmin) && <div className={`pd-nav-item ${isActive('/placement-drives') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/placement-drives')}><IdentificationCard size={22} weight={isActive('/placement-drives') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Placement Drives</span></div>}
                 {canViewClients && <div className={`pd-nav-item ${isActive('/clients') === 'var(--accent-primary)' ? 'active' : ''}`} onClick={() => handleNav('/clients')}><Handshake size={22} weight={isActive('/clients') === 'var(--accent-primary)' ? 'fill' : 'regular'} /> <span>Clients & Partners</span></div>}

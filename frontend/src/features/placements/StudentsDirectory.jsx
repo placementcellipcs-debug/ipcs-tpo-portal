@@ -15,6 +15,7 @@ import { API_BASE } from '../../services/apiConfig';
 import { isPlacementOfficerAccount } from '../../utils/roleAccess';
 import withCacheSyncRetry from '../../services/cacheSyncRetry';
 import StatusBadge from '../../components/StatusBadge';
+import { PortalConfirmDialog, PortalToast } from '../../components/PortalFeedback';
 import { parsePortalDateTime } from '../../utils/dateFormat';
 import { coursePercentageValue, isPlacementEligiblePending, MAIN_PLACEMENT_COURSES, placementMainCourse } from '../../utils/placementMetrics';
 
@@ -144,6 +145,9 @@ export default function StudentsDirectory() {
   const [savingStatus, setSavingStatus] = useState(false);
   const [internationalPromptOpen, setInternationalPromptOpen] = useState(false);
   const [resettingPasswordFor, setResettingPasswordFor] = useState('');
+  const [accountDeleteDialogOpen, setAccountDeleteDialogOpen] = useState(false);
+  const [accountDeleteBusy, setAccountDeleteBusy] = useState(false);
+  const [accountDeleteToast, setAccountDeleteToast] = useState(null);
   
   const [localVacState, setLocalVacState] = useState('');
   const [localPlacementState, setLocalPlacementState] = useState('');
@@ -354,6 +358,23 @@ export default function StudentsDirectory() {
     } finally {
       setSubmittingFullEditRequest(false);
     }
+  };
+
+  const submitAccountDeletionRequest = async () => {
+    if (!selectedStudent || accountDeleteBusy) return;
+    setAccountDeleteBusy(true);
+    try {
+      const response = await axios.post(`${API_BASE}/api/tpo/students/delete-requests`, {
+        studentId: selectedStudent.studentId || '',
+        sourceRowNumber: Number(selectedStudent.rowIdx) || 0,
+        reason: 'Requested from the TPO Student Directory.',
+      }, { timeout: 45000 });
+      if (!response.data?.success) throw new Error(response.data?.message || 'Could not send the deletion request.');
+      setAccountDeleteDialogOpen(false);
+      setAccountDeleteToast({ type: 'success', title: 'Request sent to Gifty', message: `${selectedStudent.name}’s account stays active until Gifty reviews the request.` });
+    } catch (error) {
+      setAccountDeleteToast({ type: 'error', title: 'Request could not be sent', message: error.response?.data?.message || error.message || 'Please retry after the portal connection is restored.' });
+    } finally { setAccountDeleteBusy(false); }
   };
 
   const handleCoursePercentageChange = (e) => {
@@ -899,6 +920,7 @@ export default function StudentsDirectory() {
                   </button>
                 )}
                 {isTpo && <button type="button" onClick={openFullEditRequest} style={{ border: '1px solid rgba(45,212,191,.45)', background: 'rgba(13,148,136,.16)', color: '#99f6e4', borderRadius: 9, padding: '8px 12px', fontWeight: 800, cursor: 'pointer' }}><PencilSimple size={16} weight="bold" /> Request full detail edit</button>}
+                {isTpo && <button type="button" onClick={() => setAccountDeleteDialogOpen(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid rgba(248,113,113,.45)', background: 'rgba(127,29,29,.2)', color: '#fca5a5', borderRadius: 9, padding: '8px 12px', fontWeight: 800, cursor: 'pointer' }}><UserMinus size={16} weight="bold" /> Request account deletion</button>}
                 <X size={28} style={{ cursor: 'pointer', color: 'var(--text-muted)', marginLeft: 'auto' }} onClick={() => setIsModalOpen(false)} />
               </div>
             </div>
@@ -1180,6 +1202,17 @@ export default function StudentsDirectory() {
           void saveStudentUpdates(choice);
         }}
       />
+      <PortalConfirmDialog
+        open={accountDeleteDialogOpen}
+        title="Send a student account deletion request?"
+        message={`${selectedStudent?.name || 'This student'}’s request will go to Gifty for review. The account will remain active unless she approves the deletion.`}
+        confirmLabel="Send request to Gifty"
+        tone="danger"
+        busy={accountDeleteBusy}
+        onCancel={() => setAccountDeleteDialogOpen(false)}
+        onConfirm={submitAccountDeletionRequest}
+      />
+      <PortalToast toast={accountDeleteToast} onDismiss={() => setAccountDeleteToast(null)} />
     </Layout>
   );
 }
