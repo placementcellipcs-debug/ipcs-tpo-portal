@@ -1,0 +1,1 @@
+const pool=require('../backend/src/mysqlPool').getPool();(async()=>{const [rows]=await pool.query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME");console.log('count',rows.length);console.log(rows.map(x=>x.TABLE_NAME).join('\n'));})().finally(()=>pool.end());
