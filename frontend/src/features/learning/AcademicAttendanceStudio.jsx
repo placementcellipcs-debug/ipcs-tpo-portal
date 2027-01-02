@@ -4,7 +4,7 @@ import { ArrowDownRight, ArrowUpRight, BookOpen, Buildings, CalendarBlank, Calen
 import Layout from '../../layouts/Layout';
 import AcademicTopNav from './AcademicTopNav';
 import { API_BASE } from '../../services/apiConfig';
-import { getTrainerAssignments, normalizeAcademicBranch, standardizeAcademicCourse } from './academicScope';
+import { normalizeAcademicBranch, standardizeAcademicCourse } from './academicScope';
 import './AcademicAttendanceStudio.css';
 
 const MONTHS = Array.from({ length: 12 }, (_, index) => new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(2020, index, 1)));
@@ -33,20 +33,14 @@ const profileFields = [
 ];
 
 export default function AcademicAttendanceStudio() {
-  const user = useMemo(() => { try { return JSON.parse(localStorage.getItem('tpoData') || '{}'); } catch { return {}; } }, []);
-  const scope = useMemo(() => getTrainerAssignments(user), [user]);
-  const branchOptions = useMemo(() => [...new Set(scope.branches.filter(value => !/^all( branches)?$/i.test(value)))], [scope.branches]);
-  const courseOptions = useMemo(() => [...new Set((scope.courses.length ? scope.courses : [user.department || '']).filter(Boolean))], [scope.courses, user.department]);
   const now = todayIndia();
-  const [branch, setBranch] = useState(branchOptions.includes(user.sittingBranch) ? user.sittingBranch : branchOptions[0] || '');
-  const [course, setCourse] = useState(courseOptions[0] || '');
   const [month, setMonth] = useState(Number(now.slice(5, 7)));
   const [year, setYear] = useState(Number(now.slice(0, 4)));
   const [day, setDay] = useState(Number(now.slice(8, 10)));
   const [register, setRegister] = useState(null);
   const [draft, setDraft] = useState({});
   const [search, setSearch] = useState('');
-  const [view, setView] = useState('day');
+  const [view, setView] = useState('month');
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [progressDraft, setProgressDraft] = useState(0);
   const [showTopicForm, setShowTopicForm] = useState(false);
@@ -64,11 +58,10 @@ export default function AcademicAttendanceStudio() {
   const years = Array.from({ length: Math.max(8, Number(now.slice(0, 4)) - 2019) }, (_, index) => Number(now.slice(0, 4)) - index);
 
   useEffect(() => {
-    if (!branch || !course) { setLoading(false); return undefined; }
     let active = true;
     setLoading(true);
     setError('');
-    axios.get(`${API_BASE}/api/academic/attendance/register`, { params: { branch, course, month, year } })
+    axios.get(`${API_BASE}/api/academic/attendance/register`, { params: { month, year } })
       .then(response => {
         if (!active || !response.data?.success) return;
         setRegister(response.data);
@@ -77,7 +70,7 @@ export default function AcademicAttendanceStudio() {
       .catch(requestError => { if (active) setError(requestError.response?.data?.message || 'Could not load this monthly attendance register.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [branch, course, month, year]);
+  }, [month, year]);
 
   useEffect(() => {
     if (!register?.students?.length) return;
@@ -105,7 +98,7 @@ export default function AcademicAttendanceStudio() {
   const completedTopics = topics.filter(topic => selectedStudent?.topicProgress?.some(progress => progress.topicId === topic.topicId && String(progress.completed).toLowerCase() === 'yes')).length;
 
   const reloadRegister = async () => {
-    const response = await axios.get(`${API_BASE}/api/academic/attendance/register`, { params: { branch, course, month, year } });
+    const response = await axios.get(`${API_BASE}/api/academic/attendance/register`, { params: { month, year } });
     if (response.data?.success) {
       setRegister(response.data);
     setDraft(Object.fromEntries((response.data.students || []).map(student => [String(student.studentId), defaultMarkForDay(student.monthlyAttendance?.dayMarks?.[day], year, month, day)])));
@@ -113,11 +106,11 @@ export default function AcademicAttendanceStudio() {
   };
 
   const saveDay = async () => {
-    const marks = (register?.students || []).map(student => ({ studentId: student.studentId, status: draft[String(student.studentId)] || '' }));
+    const marks = (register?.students || []).map(student => ({ studentId: student.studentId, branch: student.branch, course: student.mainCourse, status: draft[String(student.studentId)] || '' }));
     if (!marks.length) { setError('Choose an attendance mark for at least one learner first.'); return; }
     setSaving(true); setError(''); setNotice('');
     try {
-      const response = await axios.post(`${API_BASE}/api/academic/attendance/mark-day`, { date: selectedDate, branch, course, marks });
+      const response = await axios.post(`${API_BASE}/api/academic/attendance/mark-day`, { date: selectedDate, marks });
       setNotice(`${response.data?.message || `${marks.length} attendance marks saved.`} · ${selectedDate}`);
       await reloadRegister();
     } catch (requestError) { setError(requestError.response?.data?.message || 'Could not save the daily register.'); }
@@ -136,7 +129,7 @@ export default function AcademicAttendanceStudio() {
     if (!selectedStudent) return;
     setSavingProgress(true); setError(''); setNotice('');
     try {
-      const response = await axios.post(`${API_BASE}/api/academic/students/update`, { studentId: selectedStudent.studentId, branch, course, coursePercentage: Number(progressDraft) });
+      const response = await axios.post(`${API_BASE}/api/academic/students/update`, { studentId: selectedStudent.studentId, branch: selectedStudent.branch, course: selectedStudent.mainCourse, coursePercentage: Number(progressDraft) });
       setNotice(response.data?.message || 'Course completion saved.');
       await reloadRegister();
     } catch (requestError) { setError(requestError.response?.data?.message || 'Could not save course completion.'); }
@@ -147,7 +140,7 @@ export default function AcademicAttendanceStudio() {
     if (!selectedStudent) return;
     setError(''); setNotice('');
     try {
-      const response = await axios.post(`${API_BASE}/api/academic/students/update`, { studentId: selectedStudent.studentId, branch, course, topicId: topic.topicId, completed });
+      const response = await axios.post(`${API_BASE}/api/academic/students/update`, { studentId: selectedStudent.studentId, branch: selectedStudent.branch, course: selectedStudent.mainCourse, topicId: topic.topicId, completed });
       setNotice(response.data?.message || 'Topic progress saved.');
       await reloadRegister();
     } catch (requestError) { setError(requestError.response?.data?.message || 'Could not update this topic.'); }
@@ -159,7 +152,7 @@ export default function AcademicAttendanceStudio() {
     setSavingTopic(true); setError(''); setNotice('');
     try {
       const response = await axios.post(`${API_BASE}/api/academic/topics/add`, {
-        branch, course, subCourse: selectedStudent.subCourse || 'General', courseDuration: topicDraft.courseDuration,
+        branch: selectedStudent.branch, course: selectedStudent.mainCourse, subCourse: selectedStudent.subCourse || 'General', courseDuration: topicDraft.courseDuration,
         module: topicDraft.module, topic: topicDraft.topic, plannedHours: topicDraft.plannedHours,
       });
       setNotice(response.data?.message || 'Topic added to this course plan.');
@@ -177,22 +170,18 @@ export default function AcademicAttendanceStudio() {
         <AcademicTopNav title="Attendance & progress" subtitle="Mark a day, follow each learner’s syllabus, and review the monthly register in one connected workspace." statLabel="Assigned learners" statValue={register?.students?.length || 0} />
 
         <section className="attendance-command-bar">
-          <div className="attendance-command-copy"><span><CalendarCheck size={15} weight="fill" /> TRAINER REGISTER</span><h2>{MONTHS[month - 1]} <em>{year}</em></h2><p>{branch || 'Branch'} <i /> {course || 'Course'} <i /> {register?.markCount ? `${register.markCount.toLocaleString()} attendance marks saved in MySQL.` : 'No attendance marks have been saved for this month yet.'}</p></div>
-          <div className="attendance-command-filters">
-            <label><small>BRANCH</small><select value={branch} onChange={event => setBranch(event.target.value)}>{branchOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>
-            <label><small>COURSE</small><select value={course} onChange={event => setCourse(event.target.value)}>{courseOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>
-          </div>
+          <div className="attendance-command-copy"><span><CalendarCheck size={15} weight="fill" /> TRAINER REGISTER</span><h2>{MONTHS[month - 1]} <em>{year}</em></h2><p>{register?.branches?.length || 0} assigned branches <i /> {register?.courses?.length || 0} courses <i /> {register?.markCount ? `${register.markCount.toLocaleString()} attendance marks saved in MySQL.` : 'No attendance marks have been saved for this month yet.'}</p></div>
           <div className="attendance-command-art"><div className="attendance-orbit orbit-a" /><div className="attendance-orbit orbit-b" /><span><CalendarCheck size={28} weight="duotone" /></span></div>
         </section>
 
         <section className="attendance-filter-row">
           <div className="attendance-period-control"><CalendarBlank size={17} /><select aria-label="Month" value={month} onChange={event => { setMonth(Number(event.target.value)); setDay(1); }}>{MONTHS.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}</select><select aria-label="Year" value={year} onChange={event => { setYear(Number(event.target.value)); setDay(1); }}>{years.map(value => <option key={value}>{value}</option>)}</select></div>
-          <div className="attendance-view-switch" role="tablist" aria-label="Attendance view"><button type="button" className={view === 'day' ? 'selected' : ''} onClick={() => setView('day')}>Day register</button><button type="button" className={view === 'month' ? 'selected' : ''} onClick={() => setView('month')}>Month matrix</button></div>
+          <div className="attendance-view-switch" role="tablist" aria-label="Attendance view"><button type="button" className={view === 'month' ? 'selected' : ''} onClick={() => setView('month')}>Month calendar</button><button type="button" className={view === 'day' ? 'selected' : ''} onClick={() => setView('day')}>Mark selected day</button></div>
           <label className="attendance-search"><MagnifyingGlass size={16} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Find learner or roll number" /></label>
         </section>
 
         <section className="attendance-insight-grid">
-          <article className="attendance-insight tone-learners"><span><UsersFour size={17} /></span><small>LEARNERS IN SCOPE</small><b>{register?.students?.length || 0}</b><i>Assigned to this course</i></article>
+          <article className="attendance-insight tone-learners"><span><UsersFour size={17} /></span><small>LEARNERS IN SCOPE</small><b>{register?.students?.length || 0}</b><i>Across your assigned courses</i></article>
           <article className="attendance-insight tone-present"><span><CheckCircle size={17} /></span><small>PRESENT · DAY {day}</small><b>{presentToday}</b><i>{register?.monthLabel || MONTHS[month - 1]} register</i></article>
           <article className="attendance-insight tone-absent"><span><ArrowDownRight size={17} /></span><small>ABSENT · DAY {day}</small><b>{absentToday}</b><i>Review before submit</i></article>
           <article className="attendance-insight tone-syllabus"><span><BookOpen size={17} /></span><small>TOPICS IN THIS PLAN</small><b>{register?.topics?.length || 0}</b><i>Filtered by course, branch, and duration</i></article>
@@ -202,7 +191,7 @@ export default function AcademicAttendanceStudio() {
           <div className="attendance-ledger-head">
             <div><span>{view === 'day' ? 'DAILY CLASSROOM' : 'MONTHLY OVERVIEW'}</span><h2>{view === 'day' ? 'Take today’s register' : `${register?.monthLabel || MONTHS[month - 1]} attendance`}</h2><p>{view === 'day' ? 'Select the day, open a learner for their profile, then mark the class register.' : 'Review attendance history imported from the master sheet and marks recorded in the portal.'}</p></div>
             <div className="attendance-ledger-actions">
-              {view === 'day' && <label className="attendance-day-select"><small>DAY</small><select value={Math.min(day, daysInMonth)} onChange={event => setDay(Number(event.target.value))}>{Array.from({ length: daysInMonth }, (_, index) => index + 1).map(value => <option key={value}>{value}</option>)}</select><span>{new Intl.DateTimeFormat('en', { weekday: 'short' }).format(new Date(year, month - 1, Math.min(day, daysInMonth)))}</span></label>}
+              <label className="attendance-day-select"><small>SELECTED DAY</small><select value={Math.min(day, daysInMonth)} onChange={event => setDay(Number(event.target.value))}>{Array.from({ length: daysInMonth }, (_, index) => index + 1).map(value => <option key={value}>{value}</option>)}</select><span>{new Intl.DateTimeFormat('en', { weekday: 'short' }).format(new Date(year, month - 1, Math.min(day, daysInMonth)))}</span></label>
               <button type="button" className="attendance-mark-all" onClick={markAllPresent} disabled={loading || !register?.students?.length}><Check size={15} /> Mark remaining present</button>
               <button type="button" className="attendance-save-button" onClick={saveDay} disabled={saving || loading || !markedCount}>{saving ? <span className="attendance-loader" /> : <FloppyDisk size={17} />} Save day’s register <ArrowUpRight size={15} /></button>
             </div>
@@ -244,13 +233,13 @@ export default function AcademicAttendanceStudio() {
 
       {selectedStudent && <div className="attendance-profile-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedStudentId(''); }}><aside className="attendance-profile-drawer" aria-label={`${selectedStudent.studentName} student details`}>
         <header className="attendance-profile-head"><button type="button" className="attendance-profile-close" aria-label="Close student details" onClick={() => setSelectedStudentId('')}><X size={18} /></button><span className="attendance-profile-avatar">{initials(selectedStudent.studentName)}</span><div><span>LEARNER PROFILE</span><h2>{selectedStudent.studentName}</h2><p>{selectedStudent.studentId} · {selectedStudent.courseStatus || selectedStudent.status || 'Enrolled'}</p></div></header>
-        <div className="attendance-profile-course"><span><GraduationCap size={17} /> ASSIGNED COURSE</span><b>{selectedStudent.mainCourse || course}</b><small>{selectedStudent.subCourse || 'General track'} · {selectedStudent.branch || branch}</small></div>
+        <div className="attendance-profile-course"><span><GraduationCap size={17} /> ASSIGNED COURSE</span><b>{selectedStudent.mainCourse || 'Course not set'}</b><small>{selectedStudent.subCourse || 'General track'} · {selectedStudent.branch || 'Branch not set'}</small></div>
         <section className="attendance-progress-editor"><div className="attendance-drawer-section-title"><span>COURSE COMPLETION</span><b>{Math.round(progressDraft)}%</b></div><div className="attendance-slider-track"><input type="range" min="0" max="100" value={progressDraft} onChange={event => setProgressDraft(Number(event.target.value))} aria-label="Course completion percentage" style={{ '--completion': `${progressDraft}%` }} /></div><div className="attendance-progress-editor-foot"><small>{selectedStudent.syllabusCompleted || selectedStudent.training?.progress || 'No percentage recorded'}</small><button type="button" onClick={saveProgress} disabled={savingProgress}>{savingProgress ? 'Saving…' : 'Save percentage'} <ArrowUpRight size={14} /></button></div></section>
         <section className="attendance-profile-facts"><div className="attendance-drawer-section-title"><span>STUDENT DETAILS</span><small>{selectedStudent.courseDuration || 'COURSE PROFILE'}</small></div><div className="attendance-fact-grid">{profileFields.map(([label, key, Icon, extra]) => { const value = selectedStudent[key]; const tail = extra ? selectedStudent[extra] : ''; if (!value && !tail) return null; return <article key={key}><span><Icon size={14} />{label}</span>{key === 'email' && value ? <a href={`mailto:${value}`}>{value}</a> : key === 'phone' && value ? <a href={`tel:${value}`}>{value}</a> : <b>{value || '—'}{tail ? ` – ${tail}` : ''}</b>}</article>; })}</div></section>
         <section className="attendance-syllabus-section"><div className="attendance-drawer-section-title"><span>SYLLABUS TRACKER</span><small>{completedTopics}/{topics.length} TOPICS</small><button type="button" className="attendance-add-topic" onClick={() => setShowTopicForm(open => !open)}>{showTopicForm ? 'Close' : 'Add topic'}</button></div>
           {showTopicForm && <form className="attendance-topic-form" onSubmit={addTopic}><label className="topic-duration-field"><span>COURSE DURATION</span><input value={topicDraft.courseDuration} onChange={event => setTopicDraft(current => ({ ...current, courseDuration: event.target.value }))} placeholder="e.g. 6 Months" required /></label><label><span>MODULE</span><input value={topicDraft.module} onChange={event => setTopicDraft(current => ({ ...current, module: event.target.value }))} placeholder="Module name" /></label><label className="topic-title-field"><span>TOPIC</span><input value={topicDraft.topic} onChange={event => setTopicDraft(current => ({ ...current, topic: event.target.value }))} placeholder="Topic to add to this plan" required /></label><label><span>HOURS</span><input type="number" min="0" step="0.5" value={topicDraft.plannedHours} onChange={event => setTopicDraft(current => ({ ...current, plannedHours: event.target.value }))} placeholder="Optional" /></label><button type="submit" disabled={savingTopic}>{savingTopic ? 'Saving…' : 'Add for this duration'}</button></form>}
           {topics.length ? <div className="attendance-topic-checklist">{topics.map((topic, index) => { const completed = selectedStudent.topicProgress?.some(progress => progress.topicId === topic.topicId && String(progress.completed).toLowerCase() === 'yes'); return <label key={topic.topicId || `${topic.topic}-${index}`} className={completed ? 'topic-complete' : ''}><span className="topic-check-number">{completed ? <Check size={13} weight="bold" /> : String(topic.sequence || index + 1).padStart(2, '0')}</span><span className="topic-check-copy"><b>{topic.topic}</b><small>{topic.module || 'COURSE MODULE'}{topic.plannedHours ? ` · ${topic.plannedHours}H` : ''}</small></span><input type="checkbox" checked={Boolean(completed)} onChange={event => toggleTopic(topic, event.target.checked)} aria-label={`${topic.topic} completed`} /></label>; })}</div> : <div className="attendance-topics-empty"><BookOpen size={18} /><span>No syllabus topics match this learner’s course, branch, track, and duration. Add a topic to create this duration-specific plan.</span></div>}</section>
-        <footer className="attendance-profile-footer"><span><Buildings size={14} /> {selectedStudent.branch || branch}</span><span><CalendarCheck size={14} /> {selectedStudent.attendedDays || selectedStudent.monthlyAttendance?.present || 0} attended days</span></footer>
+        <footer className="attendance-profile-footer"><span><Buildings size={14} /> {selectedStudent.branch || 'Branch not set'}</span><span><CalendarCheck size={14} /> {selectedStudent.attendedDays || selectedStudent.monthlyAttendance?.present || 0} attended days</span></footer>
       </aside></div>}
     </Layout>
   );

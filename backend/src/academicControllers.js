@@ -4,10 +4,12 @@ const { formatIndiaTimestamp } = require('./utils/dateTime');
 const { createHash } = require('crypto');
 const mysqlAcademicLeave = require('./mysqlAcademicLeaveService');
 const mysqlTrainerAttendance = require('./mysqlTrainerAttendanceService');
+const mysqlStudentDirectory = require('./mysqlStudentDirectoryService');
 const { guardGoogleSpreadsheet } = require('./mysqlSheetsWriteGuard');
 const { isMysqlFeatureEnabled } = require('./mysqlFeatureFlags');
 
 const usesMysqlAcademicLeave = () => isMysqlFeatureEnabled('MYSQL_STUDENT_LEAVE_ENABLED');
+const usesMysqlStudentDirectory = () => isMysqlFeatureEnabled('MYSQL_STUDENT_DIRECTORY_ENABLED');
 
 let loadPromise;
 let cachedData;
@@ -180,6 +182,8 @@ function mapStudent(row) {
   };
   return {
     studentId: read(['ipcsrollnumber', 'rollnumber', 'roll']),
+    directoryStudentId: cleanText(row.studentId),
+    directoryRowNumber: Number(row.rowNumber) || 0,
     studentName: read(['studentname', 'name']),
     mainCourse: read(['course', 'maincourse']),
     subCourse: read(['subcourse', 'specialization']),
@@ -223,7 +227,8 @@ async function readAllAcademicData(force = false, options = {}) {
   const currentCache = includeAttendance ? cachedData : cachedWorkspaceData;
   const currentCacheAt = includeAttendance ? cachedAt : workspaceCachedAt;
   const currentPromise = includeAttendance ? dataPromise : workspaceDataPromise;
-  if (!force && currentCache && Date.now() - currentCacheAt < CACHE_TTL_MS) return currentCache;
+  const activeCacheTtl = usesMysqlStudentDirectory() ? 15_000 : CACHE_TTL_MS;
+  if (!force && currentCache && Date.now() - currentCacheAt < activeCacheTtl) return currentCache;
   if (currentPromise) return currentPromise;
   const promise = (async () => {
     await loadAcademicDoc();
@@ -241,7 +246,9 @@ async function readAllAcademicData(force = false, options = {}) {
     const progressRows = rowsByKey.topicProgress || [];
     const diaryRows = rowsByKey.diary || [];
     const leaveRows = rowsByKey.leaveRequests || [];
-    const masterStudents = getCache()?.students || [];
+    const masterStudents = usesMysqlStudentDirectory()
+      ? (await mysqlStudentDirectory.loadDirectoryRows()).students
+      : getCache()?.students || [];
     const students = masterStudents.map(mapStudent).filter(student => student.studentId);
     const studentMap = new Map(students.map(student => [String(student.studentId).trim().toLowerCase(), student]));
 
@@ -626,13 +633,12 @@ function mergeLegacyStudentProfiles(legacyRoster, scopedStudents) {
 exports.getAttendanceRegister = async (req, res) => {
   try {
     const scopedData = scopeAcademicData(await readAllAcademicData(), req.portalUser);
-    const branches = trainerBranches(req.portalUser, scopedData.students);
-    const branch = cleanText(req.query.branch) || branches[0] || '';
-    if (!branch || !canAccessAcademicRecord(req.portalUser, { branch, mainCourse: cleanText(req.query.course) || req.portalUser?.assignedCourse || req.portalUser?.department })) {
-      return res.status(403).json({ success: false, message: 'Choose a branch and course inside your trainer assignment.' });
+    const requestedBranch = cleanText(req.query.branch);
+    const requestedCourse = cleanText(req.query.course);
+    if (requestedBranch && !canAccessAcademicRecord(req.portalUser, { branch: requestedBranch, mainCourse: requestedCourse || req.portalUser?.assignedCourse || req.portalUser?.department })) {
+      return res.status(403).json({ success: false, message: 'That branch is outside your trainer assignment.' });
     }
-    const course = cleanText(req.query.course);
-    if (course && !canAccessAcademicRecord(req.portalUser, { branch, mainCourse: course })) return res.status(403).json({ success: false, message: 'That course is outside your trainer assignment.' });
+    if (requestedCourse && requestedBranch && !canAccessAcademicRecord(req.portalUser, { branch: requestedBranch, mainCourse: requestedCourse })) return res.status(403).json({ success: false, message: 'That course is outside your trainer assignment.' });
 
     const dateInput = cleanText(req.query.date);
     const requestedKey = dateInput.match(/^\d{4}-\d{2}-\d{2}$/)
@@ -641,7 +647,10 @@ exports.getAttendanceRegister = async (req, res) => {
     const [year, month] = requestedKey.split('-').map(Number);
     if (!year || month < 1 || month > 12) return res.status(400).json({ success: false, message: 'Choose a valid month and year.' });
 
-    let roster = scopedData.students.filter(student => normalizeAttendanceBranch(student.branch) === normalizeAttendanceBranch(branch));
+    let roster = scopedData.students.filter(student =>
+      (!requestedBranch || normalizeAttendanceBranch(student.branch) === normalizeAttendanceBranch(requestedBranch)) &&
+      (!requestedCourse || standardizeAttendanceCourse(student.mainCourse) === standardizeAttendanceCourse(requestedCourse))
+    );
     const sourceSheet = 'trainer_attendance_records';
     const sourceWorkbookTitle = '';
     let sourceType = 'MySQL';
@@ -656,8 +665,8 @@ exports.getAttendanceRegister = async (req, res) => {
     })[normalize(value)] || '';
     scopedData.attendance
       .filter(record => monthYearKey(record.date) === requestedKey &&
-        normalizeAttendanceBranch(record.branch) === normalizeAttendanceBranch(branch) &&
-        (!course || standardizeAttendanceCourse(record.mainCourse) === standardizeAttendanceCourse(course)))
+        (!requestedBranch || normalizeAttendanceBranch(record.branch) === normalizeAttendanceBranch(requestedBranch)) &&
+        (!requestedCourse || standardizeAttendanceCourse(record.mainCourse) === standardizeAttendanceCourse(requestedCourse)))
       .forEach(record => {
         const student = rosterById.get(normalizeAttendanceStudentId(record.studentId));
         if (!student) return;
@@ -676,11 +685,13 @@ exports.getAttendanceRegister = async (req, res) => {
       });
     monthlyRecords = [...attendanceByStudent.values()];
     const daysInMonth = new Date(year, month, 0).getDate();
-    const mysqlMarks = await mysqlTrainerAttendance.listMonth({
-      branch, course,
+    const attendanceBranches = [...new Set(roster.map(student => cleanText(student.branch)).filter(Boolean))];
+    const mysqlMarkGroups = await Promise.all(attendanceBranches.map(branch => mysqlTrainerAttendance.listMonth({
+      branch, course: requestedCourse,
       from: `${requestedKey}-01`,
       to: `${requestedKey}-${String(daysInMonth).padStart(2, '0')}`,
-    });
+    })));
+    const mysqlMarks = mysqlMarkGroups.flat();
     const studentNameCourseKey = (name, mainCourse, subCourse) => [normalize(name), standardizeAttendanceCourse(mainCourse), normalizeAttendanceBranch(subCourse)].join('|');
     const rosterByNameCourse = new Map();
     for (const student of roster) {
@@ -711,8 +722,7 @@ exports.getAttendanceRegister = async (req, res) => {
     }
     monthlyRecords = [...attendanceByStudent.values()];
 
-    if (course) roster = roster.filter(student => standardizeAttendanceCourse(student.mainCourse) === standardizeAttendanceCourse(course));
-    roster = roster.filter(student => canAccessAcademicRecord(req.portalUser, { branch, mainCourse: student.mainCourse }));
+    roster = roster.filter(student => canAccessAcademicRecord(req.portalUser, student));
     const recordById = new Map(monthlyRecords.map(record => [cleanText(record.studentId).toLowerCase(), record]));
     const trainingById = new Map(scopedData.training.map(record => [cleanText(record.studentId).toLowerCase(), record]));
     const progressByStudent = new Map();
@@ -721,19 +731,27 @@ exports.getAttendanceRegister = async (req, res) => {
       if (!progressByStudent.has(key)) progressByStudent.set(key, []);
       progressByStudent.get(key).push(record);
     });
-    const students = roster.map(student => ({
-      ...student,
-      monthlyAttendance: recordById.get(cleanText(student.studentId).toLowerCase()) || null,
-      training: trainingById.get(cleanText(student.studentId).toLowerCase()) || null,
-      topicProgress: progressByStudent.get(cleanText(student.studentId).toLowerCase()) || [],
-    }));
-    const topics = scopedData.topics.filter(topic =>
-      standardizeAttendanceCourse(topic.mainCourse) === standardizeAttendanceCourse(course || req.portalUser?.assignedCourse || req.portalUser?.department) &&
-      (!topic.branch || normalizeAttendanceBranch(topic.branch) === normalizeAttendanceBranch(branch))
-    );
+    const students = roster.map(student => {
+      const { directoryStudentId, directoryRowNumber, ...publicStudent } = student;
+      return {
+        ...publicStudent,
+        monthlyAttendance: recordById.get(cleanText(student.studentId).toLowerCase()) || null,
+        training: trainingById.get(cleanText(student.studentId).toLowerCase()) || null,
+        topicProgress: progressByStudent.get(cleanText(student.studentId).toLowerCase()) || [],
+      };
+    });
+    const rosterCourses = new Set(roster.map(student => standardizeAttendanceCourse(student.mainCourse)));
+    const rosterBranches = new Set(roster.map(student => normalizeAttendanceBranch(student.branch)));
+    const topics = scopedData.topics.filter(topic => rosterCourses.has(standardizeAttendanceCourse(topic.mainCourse)) &&
+      (!topic.branch || rosterBranches.has(normalizeAttendanceBranch(topic.branch))));
     const markCount = monthlyRecords.reduce((count, record) => count + Object.values(record.dayMarks || {}).filter(Boolean).length, 0);
     res.json({
-      success: true, branch, course, month: String(month).padStart(2, '0'), year, monthKey: requestedKey,
+      success: true,
+      branch: requestedBranch || (attendanceBranches.length === 1 ? attendanceBranches[0] : ''),
+      course: requestedCourse || (rosterCourses.size === 1 ? roster[0]?.mainCourse || '' : ''),
+      branches: attendanceBranches,
+      courses: [...new Map(roster.map(student => [standardizeAttendanceCourse(student.mainCourse), student.mainCourse])).values()],
+      month: String(month).padStart(2, '0'), year, monthKey: requestedKey,
       monthLabel: monthYearLabel(requestedKey), daysInMonth,
       sourceSheet, dailySheet, sourceWorkbookTitle, sourceType, sourceUrl: '',
       canMark: true, students, topics, markCount,
@@ -865,50 +883,71 @@ exports.markDailyAttendance = async (req, res) => {
   try {
     const body = req.body || {};
     const date = cleanText(body.date);
-    const branch = cleanText(body.branch);
-    const course = cleanText(body.course);
+    const requestedBranch = cleanText(body.branch);
+    const requestedCourse = cleanText(body.course);
     const marks = Array.isArray(body.marks) ? body.marks : [];
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !branch || !course || !marks.length) return res.status(400).json({ success: false, message: 'Choose a date, course, and at least one student mark.' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !marks.length) return res.status(400).json({ success: false, message: 'Choose a date and at least one student mark.' });
     const [dateYear, dateMonth, dateDay] = date.split('-').map(Number);
     if (new Date(Date.UTC(dateYear, dateMonth - 1, dateDay)).toISOString().slice(0, 10) !== date) return res.status(400).json({ success: false, message: 'Choose a valid attendance date.' });
     if (date > indiaTodayKey()) return res.status(400).json({ success: false, message: 'Attendance cannot be recorded for a future date.' });
-    if (!canAccessAcademicRecord(req.portalUser, { branch, mainCourse: course })) return res.status(403).json({ success: false, message: 'That branch or course is outside your trainer assignment.' });
     const allowedMarks = new Set(['', 'P', 'A', 'H', 'HH', 'S', 'X', 'AA']);
     if (marks.some(item => !item || !allowedMarks.has(cleanText(item.status).toUpperCase()))) return res.status(400).json({ success: false, message: 'Attendance marks must be P, A, H, HH, S, X, AA, or blank.' });
 
     const scopedData = scopeAcademicData(await readAllAcademicData(), req.portalUser);
-    const allowedStudents = new Map(scopedData.students
-      .filter(student => normalizeAttendanceBranch(student.branch) === normalizeAttendanceBranch(branch) && standardizeAttendanceCourse(student.mainCourse) === standardizeAttendanceCourse(course))
-      .map(student => [cleanText(student.studentId).toLowerCase(), student]));
-    const marksById = new Map();
+    const allowedStudents = new Map(scopedData.students.map(student => [cleanText(student.studentId).toLowerCase(), student]));
+    const groups = new Map();
     for (const item of marks) {
       const studentId = cleanText(item.studentId).toLowerCase();
-      const student = allowedStudents.get(studentId);
-      if (!student || !canAccessAcademicRecord(req.portalUser, { branch, mainCourse: student.mainCourse })) return res.status(403).json({ success: false, message: 'One or more learners are outside your assigned scope.' });
-      if (marksById.has(studentId)) return res.status(400).json({ success: false, message: 'A learner can only have one attendance mark per save.' });
-      marksById.set(studentId, { status: cleanText(item.status).toUpperCase(), remarks: cleanText(item.remarks) });
+      const masterStudent = allowedStudents.get(studentId);
+      const branch = cleanText(item.branch || requestedBranch || masterStudent?.branch);
+      const course = cleanText(item.course || requestedCourse || masterStudent?.mainCourse);
+      const student = masterStudent && normalizeAttendanceBranch(masterStudent.branch) === normalizeAttendanceBranch(branch) &&
+        standardizeAttendanceCourse(masterStudent.mainCourse) === standardizeAttendanceCourse(course) ? masterStudent : null;
+      if (!student || !branch || !course || !canAccessAcademicRecord(req.portalUser, student)) return res.status(403).json({ success: false, message: 'One or more learners are outside your assigned course or branch.' });
+      if (!groups.has(`${normalizeAttendanceBranch(branch)}|${standardizeAttendanceCourse(course)}`)) groups.set(`${normalizeAttendanceBranch(branch)}|${standardizeAttendanceCourse(course)}`, { branch, course, students: [], marksById: new Map() });
+      const group = groups.get(`${normalizeAttendanceBranch(branch)}|${standardizeAttendanceCourse(course)}`);
+      if (group.marksById.has(studentId)) return res.status(400).json({ success: false, message: 'A learner can only have one attendance mark per save.' });
+      group.students.push(student);
+      group.marksById.set(studentId, { status: cleanText(item.status).toUpperCase(), remarks: cleanText(item.remarks) });
     }
-    if (!allowedStudents.size) return res.status(400).json({ success: false, message: 'No assigned learners are available for this course.' });
+    if (!groups.size) return res.status(400).json({ success: false, message: 'No assigned learners are available to mark.' });
     const isSunday = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay)).getUTCDay() === 0;
-    const roster = [...allowedStudents.values()].map(student => ({
-      ...student,
-      status: marksById.get(cleanText(student.studentId).toLowerCase())?.status || '',
-    }));
-    if (isSunday) roster.forEach(student => {
-      if (!student.status) {
-        student.status = 'S';
-        marksById.set(cleanText(student.studentId).toLowerCase(), { status: 'S', remarks: '' });
+    let saved = 0;
+    for (const group of groups.values()) {
+      if (isSunday) group.students.forEach(student => {
+        const studentId = cleanText(student.studentId).toLowerCase();
+        const mark = group.marksById.get(studentId) || { status: '', remarks: '' };
+        if (!mark.status) group.marksById.set(studentId, { status: 'S', remarks: '' });
+      });
+      if (!group.students.some(student => group.marksById.get(cleanText(student.studentId).toLowerCase())?.status)) continue;
+      saved += await mysqlTrainerAttendance.saveMarks({
+        date, branch: group.branch, course: group.course, students: group.students, marksById: group.marksById,
+        actor: req.portalUser?.name || req.portalUser?.email,
+      });
+    }
+    if (!saved) return res.status(400).json({ success: false, message: 'Choose at least one attendance mark before saving.' });
+    if (usesMysqlStudentDirectory()) {
+      const markedStudents = [...new Map([...groups.values()].flatMap(group => group.students)
+        .map(student => [cleanText(student.studentId).toLowerCase(), student])).values()];
+      try {
+        const totals = await mysqlTrainerAttendance.countPresentByStudent(markedStudents.map(student => student.studentId));
+        await Promise.all(markedStudents.filter(student => student.directoryStudentId).map(student =>
+          mysqlStudentDirectory.updateDirectoryFields({
+            studentId: student.directoryStudentId,
+            rowNumber: student.directoryRowNumber,
+            actor: req.portalUser,
+            requestId: req.requestId,
+            changes: { 'Total Number of Days Attended the Class': String(totals.get(cleanText(student.studentId).toLowerCase()) || 0) },
+          }),
+        ));
+      } catch (error) {
+        console.warn('Attendance saved, but the student directory attendance totals could not be refreshed:', error.message);
       }
-    });
-    if (!roster.some(student => student.status)) return res.status(400).json({ success: false, message: 'Choose at least one attendance mark before saving.' });
-    const saved = await mysqlTrainerAttendance.saveMarks({
-      date, branch, course, students: roster, marksById,
-      actor: req.portalUser?.name || req.portalUser?.email,
-    });
+    }
     const destination = 'trainer_attendance_records (MySQL)';
 
     invalidateAcademicCache();
-    return res.json({ success: true, saved, date, branch, course, destination, message: `${saved} attendance marks saved to MySQL.` });
+    return res.json({ success: true, saved, date, destination, message: `${saved} attendance marks saved to MySQL across ${groups.size} course and branch group${groups.size === 1 ? '' : 's'}.` });
   } catch (error) {
     console.error('Daily attendance MySQL save failed:', error.message);
     return res.status(503).json({ success: false, message: 'Could not save attendance to MySQL. Check the database connection and trainer attendance table migration.' });
@@ -1315,6 +1354,18 @@ exports.updateStudentAcademics = async (req, res) => {
         }
       } catch (error) {
         console.warn('Portal course progress was saved, but the legacy course roster could not be updated:', error.message);
+      }
+      if (usesMysqlStudentDirectory() && student.directoryStudentId) {
+        await mysqlStudentDirectory.updateDirectoryFields({
+          studentId: student.directoryStudentId,
+          rowNumber: student.directoryRowNumber,
+          actor: req.portalUser,
+          requestId: req.requestId,
+          changes: {
+            'Syllabus Completed': `${coursePercentage}%`,
+            ...(coursePercentage === 100 ? { 'Course Status': 'Completed', 'Course Completed Date': indiaTodayKey() } : {}),
+          },
+        });
       }
     }
 

@@ -108,6 +108,20 @@ async function saveMarks({ date, branch, course, students, marksById, actor }) {
   });
 }
 
+async function countPresentByStudent(studentIds = []) {
+  const ids = [...new Set(studentIds.map(text).filter(Boolean))];
+  if (!ids.length) return new Map();
+  await ensureTable();
+  const placeholders = ids.map(() => '?').join(', ');
+  const [rows] = await mysqlPool.query(
+    `SELECT student_id, COUNT(DISTINCT attendance_date) AS attended_days
+     FROM trainer_attendance_records
+     WHERE status_code = 'P' AND student_id IN (${placeholders})
+     GROUP BY student_id`, ids,
+  );
+  return new Map(rows.map(row => [text(row.student_id).toLowerCase(), Number(row.attended_days) || 0]));
+}
+
 async function importRecords(records = []) {
   await ensureTable();
   return mysqlPool.withTransaction(async connection => {
@@ -147,4 +161,4 @@ async function importRecords(records = []) {
   });
 }
 
-module.exports = { ensureTable, identity, importRecords, listMonth, saveMarks, statusLabels };
+module.exports = { countPresentByStudent, ensureTable, identity, importRecords, listMonth, saveMarks, statusLabels };

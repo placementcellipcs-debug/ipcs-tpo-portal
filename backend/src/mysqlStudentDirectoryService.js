@@ -49,6 +49,7 @@ function rowFromFields(fields, rowNumber, studentId = '') {
     studentId,
     _worksheet: { headerValues },
     _rawData: headerValues.map(header => fields[header] == null ? '' : String(fields[header])),
+    get: header => fields[header] == null ? '' : String(fields[header]),
     toObject: () => ({ ...fields }),
   };
   return row;
@@ -531,6 +532,56 @@ async function updateStudentProfileFields({ rowNumber = 0, studentId = '', actor
   }
 }
 
+async function updateDirectoryFields({ studentId = '', rowNumber = 0, actor = {}, changes = {}, requestId = '' }) {
+  const id = text(studentId);
+  const sourceRow = Number(rowNumber) || Number(id.match(/^SOURCE-ROW-(\d+)$/i)?.[1]) || 0;
+  if (!sourceRow) {
+    return updateStudentProfileFields({ studentId: id, actor, changes, requestId });
+  }
+  const connection = await mysqlPool.getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [records] = await connection.execute(
+      `SELECT row_data_json FROM source_sheet_records
+       WHERE source_key = 'shared_student_data' AND tab_name = 'Data' AND sheet_row_number = ?
+       LIMIT 1 FOR UPDATE`, [sourceRow],
+    );
+    if (!records.length) {
+      const error = new Error('The student row could not be found in the shared MySQL directory.');
+      error.status = 404;
+      throw error;
+    }
+    const [overrides] = await connection.execute(
+      `SELECT fields_json FROM student_directory_source_overrides
+       WHERE source_key = 'shared_student_data' AND source_tab = 'Data' AND source_row_number = ? FOR UPDATE`, [sourceRow],
+    );
+    const currentFields = { ...sourceFields(records[0]), ...(overrides.length ? parseJson(overrides[0].fields_json) : {}) };
+    const nextFields = { ...currentFields, ...changes };
+    const [actorRows] = await connection.execute('SELECT id FROM users WHERE normalized_email = ? LIMIT 1', [normalized(actor.email)]);
+    await connection.execute(
+      `INSERT INTO student_directory_source_overrides
+        (source_key, source_tab, source_row_number, fields_json, updated_by_user_id)
+       VALUES ('shared_student_data', 'Data', ?, ?, ?)
+       ON DUPLICATE KEY UPDATE fields_json = VALUES(fields_json), updated_by_user_id = VALUES(updated_by_user_id), updated_at = UTC_TIMESTAMP()`,
+      [sourceRow, JSON.stringify(nextFields), actorRows[0]?.id || null],
+    );
+    await connection.execute(
+      `INSERT INTO audit_events (id, actor_user_id, action, entity_type, entity_id, occurred_at, request_id, details)
+       VALUES (?, ?, 'student_profile.academics.updated', 'student_source_row', ?, UTC_TIMESTAMP(), ?, ?)`,
+      [crypto.randomUUID(), actorRows[0]?.id || null, String(sourceRow), text(requestId) || null,
+        JSON.stringify({ changedFields: Object.keys(changes), source: 'trainer_academics' })],
+    );
+    await connection.commit();
+    invalidateDirectoryRowsCache();
+    return { studentId: id, rowNumber: sourceRow, fields: nextFields };
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 function requestShape(row) {
   const json = value => {
     if (value && typeof value === 'object') return value;
@@ -792,6 +843,6 @@ async function listPortalNotifications(email, limit = 20) {
 module.exports = {
   createStudentEditRequest, findStudent, listPortalNotifications, listStudentEditRequests,
   invalidateDirectoryRowsCache, loadDirectoryRows, lookupStudent, reviewStudentEditRequest, rowFromFields,
-  updateStudentAccess, updateStudentProfileFields, hashStudentPortalPassword,
+  updateDirectoryFields, updateStudentAccess, updateStudentProfileFields, hashStudentPortalPassword,
   resetStudentPassword,
 };

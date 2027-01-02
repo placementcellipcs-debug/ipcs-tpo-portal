@@ -81,3 +81,41 @@
 .trainer-portal-shell .academic-attendee span { color:#d0dced; }
 .trainer-portal-shell .academic-attendee small { color:#7e91a8; }
 .trainer-portal-shell .academic-secondary-button { border-color:#38465d; color:#acb9cc; background:#151f2e; }
+
+/* Keep every trainer tab readable at narrow widths and prevent long labels from colliding. */
+.trainer-portal-shell .academic-workspace,
+.trainer-portal-shell .academic-workspace section,
+.trainer-portal-shell .academic-workspace article,
+.trainer-portal-shell .academic-workspace header,
+.trainer-portal-shell .academic-workspace footer { min-width:0; }
+.trainer-portal-shell .academic-module-banner-copy,
+.trainer-portal-shell .academic-session-main,
+.trainer-portal-shell .academic-student-title,
+.trainer-portal-shell .academic-batch-body,
+.trainer-portal-shell .academic-diary-content { min-width:0; }
+.trainer-portal-shell .academic-module-banner-copy h2,
+.trainer-portal-shell .academic-module-banner-copy p,
+.trainer-portal-shell .academic-session-main h3,
+.trainer-portal-shell .academic-session-main > p,
+.trainer-portal-shell .academic-training-card h3,
+.trainer-portal-shell .academic-topic-card h3,
+.trainer-portal-shell .academic-batch-body h3,
+.trainer-portal-shell .academic-diary-content h3 { overflow-wrap:anywhere; }
+.trainer-portal-shell .academic-responsive-table-wrap,
+.trainer-portal-shell .academic-table-wrap { max-width:100%; overflow-x:auto; overscroll-behavior-inline:contain; }
+.trainer-portal-shell .academic-modal { max-width:calc(100vw - 24px); }
+@media(max-width:760px) {
+  .trainer-portal-shell .academic-workspace { padding-right:0; padding-left:0; }
+  .trainer-portal-shell .academic-module-banner { gap:14px; padding:20px; }
+  .trainer-portal-shell .academic-module-banner-copy { flex:1 1 220px; }
+  .trainer-portal-shell .academic-module-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .trainer-portal-shell .academic-module-metrics article { min-width:0; }
+  .trainer-portal-shell .academic-modal { width:min(620px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:auto; }
+}
+@media(max-width:480px) {
+  .trainer-portal-shell .academic-module-banner { padding:16px; }
+  .trainer-portal-shell .academic-module-banner-copy h2 { font-size:1.55rem; line-height:1.12; }
+  .trainer-portal-shell .academic-module-metrics { gap:8px; }
+  .trainer-portal-shell .academic-module-metrics article { padding:11px; }
+  .trainer-portal-shell .academic-module-metrics article > small { overflow-wrap:anywhere; }
+}
