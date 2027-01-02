@@ -6865,7 +6865,7 @@ exports.reviewStudentEditRequest = async (req, res) => {
 exports.submitStudentAccountDeletionRequest = async (req, res) => {
   const requester = req.portalUser || {};
   if (!isPlacementTrackerTpo(requester)) return res.status(403).json({ success: false, message: 'Only an assigned TPO can request a student account deletion.' });
-  if (!useMysqlStudentDirectory()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL student directory.' });
+  if (!mysqlPool.isEnabled()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL database connection.' });
   try {
     const studentId = String(req.body?.studentId || '').trim();
     const sourceRowNumber = Number(req.body?.sourceRowNumber || req.body?.rowNumber || 0);
@@ -6899,7 +6899,7 @@ exports.submitStudentAccountDeletionRequest = async (req, res) => {
 
 exports.getStudentAccountDeletionRequests = async (req, res) => {
   if (!isTpoDeleteApprover(req.portalUser || {})) return res.status(403).json({ success: false, message: 'Only Gifty can review student account deletion requests.' });
-  if (!useMysqlStudentDirectory()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL student directory.' });
+  if (!mysqlPool.isEnabled()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL database connection.' });
   try {
     const requests = await mysqlStudentDirectory.listStudentAccountDeletionRequests(req.query?.status || '');
     return res.json({ success: true, requests });
@@ -6912,7 +6912,7 @@ exports.getStudentAccountDeletionRequests = async (req, res) => {
 exports.reviewStudentAccountDeletionRequest = async (req, res) => {
   const reviewer = req.portalUser || {};
   if (!isTpoDeleteApprover(reviewer)) return res.status(403).json({ success: false, message: 'Only Gifty can review student account deletion requests.' });
-  if (!useMysqlStudentDirectory()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL student directory.' });
+  if (!mysqlPool.isEnabled()) return res.status(503).json({ success: false, message: 'Student account deletion requests require the MySQL database connection.' });
   const decision = String(req.body?.decision || '').trim().toLowerCase();
   if (!['approve', 'reject'].includes(decision)) return res.status(400).json({ success: false, message: 'Choose approve or reject.' });
   try {
